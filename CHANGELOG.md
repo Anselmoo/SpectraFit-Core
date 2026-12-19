@@ -26,6 +26,15 @@ This project follows repository release policy enforced by `repo-release-tools`.
 
 ### Changed
 
+- **Cite the SoftwareX article.** The article describing SpectraFit-Core is
+  published: A. W. Hahn, *SoftwareX* 37 (2027) 103310,
+  doi:10.1016/j.softx.2026.103310. `CITATION.cff` gives it as
+  `preferred-citation`, so GitHub's "Cite this repository" button returns the
+  article; the software entry and its Zenodo concept DOI stay for citing a
+  specific release. The README and the documentation home page cite the article
+  with a BibTeX entry, `codemeta.json` records it as `referencePublication`,
+  and `.zenodo.json` links it with `isDescribedBy` from the next release on.
+
 - **Benchmark gate summary in the documentation.** The homepage proof strip
   and the performance page recompute the default gate verdict with the
   known-failure list of `benchmark_gate` (`oracles.known_failures`) and show
