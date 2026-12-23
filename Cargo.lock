@@ -795,7 +795,7 @@ dependencies = [
  "num-complex",
  "num-traits",
  "simba",
- "thiserror",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1520,7 +1520,7 @@ dependencies = [
  "serde_json",
  "spectrafit-models",
  "spectrafit-types",
- "thiserror",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1531,7 +1531,7 @@ dependencies = [
  "faer",
  "spectrafit-trust-region",
  "spectrafit-types",
- "thiserror",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1570,7 +1570,7 @@ dependencies = [
  "spectrafit-newton-cg",
  "spectrafit-types",
  "spectrafit-varpro",
- "thiserror",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1588,7 +1588,7 @@ version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1660,7 +1660,7 @@ dependencies = [
  "byteorder",
  "enum-as-inner",
  "libc",
- "thiserror",
+ "thiserror 1.0.69",
  "walkdir",
 ]
 
@@ -1676,7 +1676,16 @@ version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
 dependencies = [
- "thiserror-impl",
+ "thiserror-impl 1.0.69",
+]
+
+[[package]]
+name = "thiserror"
+version = "2.0.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
+dependencies = [
+ "thiserror-impl 2.0.24",
 ]
 
 [[package]]
@@ -1688,6 +1697,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "2.0.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.3",
 ]
 
 [[package]]
@@ -1783,7 +1803,7 @@ dependencies = [
  "nalgebra",
  "nalgebra-lapack",
  "num-traits",
- "thiserror",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
