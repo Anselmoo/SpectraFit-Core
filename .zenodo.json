@@ -27,6 +27,12 @@
             "identifier": "https://anselmoo.github.io/SpectraFit-Core/",
             "relation": "isDocumentedBy",
             "scheme": "url"
+        },
+        {
+            "identifier": "10.1016/j.softx.2026.103310",
+            "relation": "isDescribedBy",
+            "resource_type": "publication-article",
+            "scheme": "doi"
         }
     ]
 }

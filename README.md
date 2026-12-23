@@ -19,6 +19,7 @@
 ![license: MIT](https://img.shields.io/badge/license-MIT-blue)
 ![python: 3.13+](https://img.shields.io/badge/python-3.13%2B-blue)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23043544.svg)](https://doi.org/10.5281/zenodo.23043544)
+[![SoftwareX](https://img.shields.io/badge/SoftwareX-10.1016%2Fj.softx.2026.103310-blue)](https://doi.org/10.1016/j.softx.2026.103310)
 
 > **Status: beta (`0.1.3`).** APIs and the benchmark contract may still change before the stable 1.0 release. See [LIMITATIONS.md](LIMITATIONS.md) for disclosed gaps.
 
@@ -194,10 +195,31 @@ in sync automatically.
 
 ## Citing
 
-If you use SpectraFit-Core in academic work, please cite it via
-[`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository" button reads it).
-Every release is archived on Zenodo; the concept DOI
-[10.5281/zenodo.23043544](https://doi.org/10.5281/zenodo.23043544) always
+If you use SpectraFit-Core in academic work, please cite the article that
+describes it:
+
+> Anselm W. Hahn, SpectraFit-Core: a Rust-cored nonlinear curve-fitting library
+> validated against the NIST Statistical Reference Datasets, *SoftwareX* **37**
+> (2027) 103310. [doi:10.1016/j.softx.2026.103310](https://doi.org/10.1016/j.softx.2026.103310)
+
+```bibtex
+@article{Hahn2027SpectraFitCore,
+  author  = {Hahn, Anselm W.},
+  title   = {{SpectraFit-Core}: a {Rust}-cored nonlinear curve-fitting library
+             validated against the {NIST} {Statistical} {Reference} {Datasets}},
+  journal = {SoftwareX},
+  volume  = {37},
+  pages   = {103310},
+  year    = {2027},
+  issn    = {2352-7110},
+  doi     = {10.1016/j.softx.2026.103310},
+}
+```
+
+GitHub's "Cite this repository" button gives the same reference, read from
+[`CITATION.cff`](CITATION.cff). To cite the exact version of the software you
+used, cite its Zenodo archive: every release is archived there, and the concept
+DOI [10.5281/zenodo.23043544](https://doi.org/10.5281/zenodo.23043544) always
 resolves to the latest version.
 
 ## License

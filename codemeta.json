@@ -79,5 +79,30 @@
     "pydantic >= 2.13.3",
     "Rust toolchain >= 1.87 (source builds only; not required to install a released wheel)"
   ],
-  "buildInstructions": "https://github.com/Anselmoo/SpectraFit-Core/blob/main/CONTRIBUTING.md"
+  "buildInstructions": "https://github.com/Anselmoo/SpectraFit-Core/blob/main/CONTRIBUTING.md",
+  "referencePublication": {
+    "@type": "ScholarlyArticle",
+    "@id": "https://doi.org/10.1016/j.softx.2026.103310",
+    "identifier": "https://doi.org/10.1016/j.softx.2026.103310",
+    "name": "SpectraFit-Core: a Rust-cored nonlinear curve-fitting library validated against the NIST Statistical Reference Datasets",
+    "author": [
+      {
+        "@type": "Person",
+        "givenName": "Anselm W.",
+        "familyName": "Hahn",
+        "@id": "https://orcid.org/0000-0003-4543-4833"
+      }
+    ],
+    "isPartOf": {
+      "@type": "PublicationVolume",
+      "volumeNumber": "37",
+      "isPartOf": {
+        "@type": "Periodical",
+        "name": "SoftwareX",
+        "issn": "2352-7110"
+      }
+    },
+    "pagination": "103310",
+    "datePublished": "2027"
+  }
 }

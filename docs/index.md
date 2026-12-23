@@ -44,9 +44,33 @@ is planned for a future version, not something already shipped.
 
 ## Citing
 
-If you use spectrafit-core in academic work, please cite it via
+If you use spectrafit-core in academic work, please cite the article that
+describes it:
+
+> Anselm W. Hahn, SpectraFit-Core: a Rust-cored nonlinear curve-fitting library
+> validated against the NIST Statistical Reference Datasets, *SoftwareX* **37**
+> (2027) 103310. [doi:10.1016/j.softx.2026.103310](https://doi.org/10.1016/j.softx.2026.103310)
+
+```bibtex
+@article{Hahn2027SpectraFitCore,
+  author  = {Hahn, Anselm W.},
+  title   = {{SpectraFit-Core}: a {Rust}-cored nonlinear curve-fitting library
+             validated against the {NIST} {Statistical} {Reference} {Datasets}},
+  journal = {SoftwareX},
+  volume  = {37},
+  pages   = {103310},
+  year    = {2027},
+  issn    = {2352-7110},
+  doi     = {10.1016/j.softx.2026.103310},
+}
+```
+
 [`CITATION.cff`](https://github.com/Anselmoo/SpectraFit-Core/blob/main/CITATION.cff)
-(GitHub's "Cite this repository" button reads the same file).
+carries the same reference (GitHub's "Cite this repository" button reads it).
+
+### Software
+
+To cite the exact version of the software you used, cite its Zenodo archive:
 
 - **Title:** SpectraFit-Core: a Rust-cored nonlinear curve-fitting library with
   a self-auditing cross-backend benchmark

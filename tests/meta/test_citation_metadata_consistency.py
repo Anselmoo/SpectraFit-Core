@@ -200,17 +200,42 @@ def test_concept_doi_agrees_across_citation_codemeta_readme() -> None:
     )
 
 
-def test_citation_cites_the_software_until_an_article_is_accepted() -> None:
-    """No ``preferred-citation`` while the companion article is unpublished.
+_ARTICLE_DOI = "10.1016/j.softx.2026.103310"
+
+
+def test_preferred_citation_is_the_published_article() -> None:
+    """``preferred-citation`` is the SoftwareX article; the software stays citable.
 
     GitHub's "Cite this repository" shows ``preferred-citation`` instead of the
-    software, so an in-preparation article would displace the release with its
-    DOI. Re-add it (with journal, year and DOI) once the article is accepted,
-    and relax this test in the same change.
+    software entry, so it must be the published article and nothing else. The
+    top-level entry keeps describing the software with its Zenodo concept DOI,
+    so a specific release can still be cited, and the article's first author
+    is the same person, with the same ORCID, as the software's.
     """
-    assert "preferred-citation" not in _citation(), (
-        "CITATION.cff has a preferred-citation; re-add it only once the article is accepted"
+    citation = _citation()
+    article = citation.get("preferred-citation")
+    assert article, "CITATION.cff has no preferred-citation for the published article"
+    assert article["type"] == "article", f"preferred-citation type {article['type']!r} != 'article'"
+    assert article["doi"] == _ARTICLE_DOI, (
+        f"preferred-citation doi {article['doi']!r} != {_ARTICLE_DOI!r}"
     )
+    assert article["journal"] == "SoftwareX", (
+        f"preferred-citation journal {article['journal']!r} != 'SoftwareX'"
+    )
+    assert article["authors"][0]["orcid"] == citation["authors"][0]["orcid"], (
+        "preferred-citation first-author ORCID differs from the software's first author"
+    )
+
+    assert citation["type"] == "software", "the top-level CITATION.cff entry must stay the software"
+    assert str(citation["doi"]).startswith("10.5281/zenodo."), (
+        f"top-level doi {citation['doi']!r} is not a Zenodo software DOI"
+    )
+
+
+def test_readme_and_docs_home_cite_the_article() -> None:
+    """The README and the docs home page both give the article's DOI under "Citing"."""
+    for page in (_README, REPO_ROOT / "docs" / "index.md"):
+        assert _ARTICLE_DOI in page.read_text(), f"{page.name} does not cite doi:{_ARTICLE_DOI}"
 
 
 # ---------------------------------------------------------------------------
