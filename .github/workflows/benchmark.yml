@@ -46,7 +46,7 @@ jobs:
           python-version: "3.13"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           enable-cache: true
 
@@ -73,9 +73,6 @@ jobs:
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable  # rolling ref by design: tracks latest stable Rust toolchain, do not SHA-pin
-
-      - name: Install LAPACK (for varpro on Linux)
-        run: sudo apt-get install -y liblapack-dev libopenblas-dev
 
       - name: Sync dependencies
         # Weekly run includes jax (the third backend in the full report).

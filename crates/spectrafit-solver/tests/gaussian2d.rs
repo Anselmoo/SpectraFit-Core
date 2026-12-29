@@ -1,4 +1,4 @@
-//! 2-D round-trip fit (U2 / R4): a single Gaussian2D node fit against synthetic
+//! 2-D round-trip fit: a single Gaussian2D node fit against synthetic
 //! 2-D data must recover the generating parameters from a perturbed start.
 //!
 //! This is the real end-to-end spec the graph-crate `gaussian2d_round_trip_fit`
@@ -56,12 +56,18 @@ fn build(start: [f64; 5]) -> FitGraphSpec {
     params.insert("sigma_x".into(), param(sx, true));
     params.insert("sigma_y".into(), param(sy, true));
     FitGraphSpec {
+        relations: Default::default(),
+        operators: Default::default(),
+        parameters: Default::default(),
+        derived: Default::default(),
         schema_version: "0.1".into(),
         nodes: vec![ModelNodeSpec {
+            shared: Default::default(),
             id: "g2".into(),
             model_type: ModelTypeStr::Gaussian2D,
             dataset_index: None,
-            parameters: params,
+            parameters: params.into_iter().collect(),
+            table: None,
         }],
         expr_edges: vec![],
     }
@@ -95,6 +101,9 @@ fn gaussian2d_round_trip_recovers_truth() {
         y: y_obs,
         sigma: None,
         label: None,
+        mask: None,
+        nonfinite: None,
+        noise: None,
     };
 
     // Perturb the start away from truth.

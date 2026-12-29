@@ -126,6 +126,29 @@ def run_golden(backends: list[Any], cases: dict[str, Any]) -> dict[str, dict[str
     return out
 
 
+def _git_line(root: Path, *args: str) -> str:
+    """The one line ``git -C root <args>`` prints."""
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def repository_relative(path: Path, root: Path) -> str:
+    """``path`` relative to the git checkout that holds ``root``, with forward slashes.
+
+    The golden is published, so it must not carry a path of the recording machine.
+
+    Raises:
+        ValueError: ``path`` lies outside that checkout, so ``oracles`` was not
+            imported from the base code.
+    """
+    checkout = Path(_git_line(root, "rev-parse", "--show-toplevel")).resolve()
+    return path.resolve().relative_to(checkout).as_posix()
+
+
 def main() -> None:
     """Write the golden JSON."""
     ap = argparse.ArgumentParser(description=__doc__)
@@ -140,15 +163,9 @@ def main() -> None:
     from oracles.cases import build_catalog
 
     cases = {c.id: c for c in build_catalog()}
-    commit = subprocess.run(
-        ["git", "-C", str(args.oracles_root), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
     record = {
-        "oracles_commit": commit,
-        "oracles_file": str(Path(oracles.__file__).resolve()),
+        "oracles_commit": _git_line(args.oracles_root, "rev-parse", "HEAD"),
+        "oracles_file": repository_relative(Path(oracles.__file__), args.oracles_root),
         "versions": {
             p: md.version(p)
             for p in ("spectrafit-core", "lmfit", "scipy", "numpy", "jax", "optimistix")

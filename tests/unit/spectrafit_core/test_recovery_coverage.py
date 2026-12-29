@@ -1,4 +1,4 @@
-"""Synthetic-recovery coverage statistic (ground-truth Phase 2).
+"""Synthetic-recovery coverage statistic.
 
 The canonical V&V check for fitting code is *not* "does it recover the truth on
 one noiseless example" — that's a happy-path point check. It is "are the reported
@@ -222,7 +222,7 @@ _KERNEL_TRUTHS: dict[str, dict[str, float]] = {
 }
 
 # VarPro requires graph separability (crates/spectrafit-varpro/src/lib.rs,
-# `SEPARABLE_MODEL_TYPES`); of the three kernels exercised here only
+# `is_separable`); of the three kernels exercised here only
 # "gaussian" qualifies. `skewed_gaussian` and `doniach_sunjic` are named
 # explicitly in that module's own doc-comment as non-separable, and
 # `solver="varpro"` against them raises
@@ -435,7 +435,7 @@ _COVERAGE_CASES = [
         marks=pytest.mark.skip(
             reason=(
                 "solver='varpro' requires a separable graph "
-                "(spectrafit-varpro::SEPARABLE_MODEL_TYPES); skewed_gaussian is "
+                "(spectrafit-varpro::is_separable); skewed_gaussian is "
                 "explicitly named as non-separable there and raises "
                 "ValueError('solver=\\'varpro\\' requested but graph is not "
                 "separable') before any fit runs — a structural precondition, "
@@ -452,8 +452,8 @@ _COVERAGE_CASES = [
         marks=pytest.mark.skip(
             reason=(
                 "solver='varpro' requires a separable graph "
-                "(spectrafit-varpro::SEPARABLE_MODEL_TYPES); doniach_sunjic is "
-                "not in that list and raises ValueError('solver=\\'varpro\\' "
+                "(spectrafit-varpro::is_separable); doniach_sunjic offers "
+                "no linear column and raises ValueError('solver=\\'varpro\\' "
                 "requested but graph is not separable') before any fit runs — "
                 "a structural precondition, not a statistical outcome to xfail."
             ),

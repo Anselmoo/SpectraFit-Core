@@ -19,9 +19,11 @@ instead of duplicating them here.
 
 ### AIC / BIC { #aic-bic }
 
-Akaike / Bayesian Information Criterion. Derived from a proper Gaussian
-deviance term (`neg2_log_l = N_points * ln(chi2 / N_points)`), not raw
-`chi2` directly. Only comparable between models fit to the same data, and not
+Akaike / Bayesian Information Criterion: a deviance plus a penalty per free
+parameter. The deviance is `chi2` when `sigma` or `noise` is given or counts are fitted with `objective="poisson"`, and
+`N_points * ln(rss / N_points)` otherwise; with a noise level per dataset it is the sum of
+these terms over the datasets. Only comparable between models fit to
+the same data with the same `noise_model`, and not
 a substitute for choosing a component list from the physics first — see
 [Solver — what these statistics assume](explanation/solver-selection.md#post-fit-statistics)
 for the ablation-not-selector caveat and a worked case where trusting BIC
@@ -51,10 +53,11 @@ and [Model Reference](reference/models/index.md#parameter-constraint-surfaces).
 
 ### Gate (regression gate) { #gate }
 
-The benchmark's pass/fail check on every run: spectrafit must not be
-slower than the baseline solver, and accuracy parity must hold on the
-LM-family cases. Enforced by `oracles.cli run` / `gate`; reported as
-`gate_state` in the benchmark manifest. See
+The benchmark's pass/fail check of a run: spectrafit must not be
+slower than the baseline solver, accuracy parity must hold on the
+LM-family cases, no backend may newly fail to converge, and the reported
+error bars must describe the scatter of the results. Enforced by `oracles.cli gate`. The
+`gate_state` in the benchmark manifest holds speed, accuracy and convergence, not the error bars. See
 [Benchmark engine](contributor-guide/benchmark-engine.md).
 
 ### Geomean speedup { #geomean-speedup }
@@ -74,7 +77,7 @@ optional `dataset_index` for multi-dataset scoping. See
 ### `ModelType` { #modeltype }
 
 The Python enum of model kinds (`GAUSSIAN`, `LORENTZIAN`, …), pinned at
-runtime to the Rust `model_manifest!` macro's 37 canonical
+runtime to the Rust `model_manifest!` macro's 54 canonical
 [wire strings](#wire-string) via `model_type_wire_strings()`. See
 [Model Reference](reference/models/index.md) and
 [Rust ↔ Python binding audit](reference/rust/binding-audit.md).
@@ -116,7 +119,7 @@ and [Choosing a Solver](how-to/choosing-a-solver.md).
 A parameter whose value is derived from another parameter or an
 expression every solver iteration, via either [`ExprEdge`](#expredge) or
 [`Parameter.expr`](#parameterexpr), rather than being independently
-optimised. Not supported by the `"varpro"` solver. See
+optimised. The `"varpro"` solver takes only an equality of two shape parameters. See
 [Model Reference](reference/models/index.md#parameter-constraint-surfaces).
 
 ### Trust region { #trust-region }
@@ -147,8 +150,8 @@ See [Choosing a Solver](how-to/choosing-a-solver.md#tuning-trust-region-behavior
 A solver strategy (`solver="varpro"`) for *separable* nonlinear least
 squares: linear amplitude coefficients are solved analytically at each
 step, leaving only the nonlinear shape parameters (center, sigma, …) for
-the outer optimisation. Fastest option when its preconditions hold — no
-tied parameters, no bounds on the nonlinear side. See
+the outer optimisation. It takes bounds, and of the ties an equality of two
+shape parameters. Whether it is faster than `"trf"` depends on the problem. See
 [Choosing a Solver](how-to/choosing-a-solver.md).
 
 ### Wire string { #wire-string }
@@ -161,9 +164,10 @@ single source of truth [`ModelType`](#modeltype) is pinned against. See
 ### Win rate { #win-rate }
 
 The fraction of benchmark cases whose *winner* is spectrafit, where the
-winner is the backend maximising the composite score `r² · speedup`
-(`oracles.engine`) — a blend of accuracy and speed, **not** a count of cases
-where spectrafit was merely faster. Reported alongside
+winner is the backend with the largest `r² · speedup`
+(`oracles.engine`). Where several backends reach an `r²` near 1 the
+fastest one wins, so the win rate says mostly how often spectrafit is the
+fastest and little about its accuracy. Reported alongside
 [geomean speedup](#geomean-speedup) on the
 [Performance](performance/index.md) page, which explains how the multimodal
 `optfn` category pulls it down on quality rather than on timing.

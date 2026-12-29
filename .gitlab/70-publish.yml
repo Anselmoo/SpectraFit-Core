@@ -17,12 +17,11 @@
 #   every pipeline on `main` (merges, direct pushes, schedules, and manual
 #   "Run pipeline" all count — not merges exclusively): a green full pipeline
 #   is exactly the trust bar this lane already required before a human had
-#   to click it, so automating removes toil, not safety. `allow_failure:
-#   true` because a failed sync (expired GITHUB_TOKEN, GitHub outage/
-#   rate-limit, no PR permissions) is a mirror-availability problem, not a
-#   main-branch code-health problem — `on_success` jobs default to
-#   `allow_failure: false`, which would otherwise redden main's pipeline for
-#   a purely GitHub-side failure. `resource_group` serializes the job across
+#   to click it, so automating removes toil, not safety. No
+#   `allow_failure`: a failed sync (a credential that no longer works, a
+#   GitHub outage, a missing App permission) turns `main` red. With
+#   `allow_failure: true` an expired token would leave `main` green and the
+#   mirror silently stale. `resource_group` serializes the job across
 #   overlapping pipelines: `publish_sync.py --force`-pushes `sync/gitlab`
 #   unconditionally, so without serialization two pipelines racing on
 #   consecutive commits could complete out of order and leave that branch
@@ -47,6 +46,9 @@
 #   PR this produces still waits on GitHub's own `pull_request`-triggered CI
 #   (`.github/workflows/ci.yml`) before it is landed — "fast" only
 #   means "don't wait for GitLab's full pipeline first", not "skip review".
+#   One exception, for an urgent repair: started with the variable HOTFIX_COMMIT
+#   set to the full SHA of the commit, the gate lets other paths through too.
+#   All later checks stay.
 # - publish:github:reset — `when: manual`, kept only as an emergency
 #   re-baseline: the original history-discarding orphan-snapshot publish
 #   (`scripts/publish_snapshot.sh`, unchanged), for the rare case the
@@ -56,6 +58,12 @@
 #   purge only makes sense against a just-discarded history, which is exactly
 #   what this job (and only this job) does; the normal sync path leaves prior
 #   Actions-run history alone since it isn't discarding anything.
+#
+# Waiting for checks: the mirror's CI can take 96 minutes, so the two sync jobs
+# wait up to 120 minutes. A GitHub App token lives 60 minutes, so the wait is
+# three runs of publish_sync.py with `--check-timeout 2400`, each later one with
+# a fresh token; a rerun rebuilds the same commit and keeps waiting on it. The
+# job `timeout:` of 2h30m is within the project's 3h maximum.
 #
 # dependencies: [] is required on all three jobs despite `publish:github`
 # having no `needs:` override — without it, GitLab implicitly tries to
@@ -95,15 +103,35 @@
 # again. The switch changes nothing else: with it on, the rules below it apply
 # exactly as described above.
 #
-# Requires two CI/CD variables:
-#   GITHUB_TOKEN (masked + protected + hidden) — a GitHub fine-grained PAT
-#     scoped to the mirror repository only: "Contents: Read" (fetch of a
-#     private mirror), "Pull requests: Read and write" (PR create/update),
-#     "Checks: Read" + "Commit statuses: Read" (waiting on the required
-#     checks). `publish:github:reset` alone additionally needs "Contents: Read
-#     and write" (its force-push of `main`) and "Actions: Read and write" (the
-#     stale-run purge). Note that the sync PR is shown as opened by the
-#     token's owner; the COMMIT that lands never is.
+# Publish hold — PUBLISH_HOLD.md (scripts/publish_hold.py). A second, versioned
+# layer the switch cannot override: while the file exists at the repository
+# root, a rule placed before the plain `main` rule makes every publish job
+# `when: manual` + `allow_failure: false` (never automatic, not even with
+# PUBLISH_GITHUB=true), and each job's first script entry runs
+# `scripts/publish_hold.py`, which exits 1 with the hold's text before any
+# network call. A refused run is therefore a red pipeline, never a silent
+# skip or a green-with-warning. publish_sync.py,
+# publish_snapshot.sh and the pre-push guard check the same file, so a local
+# run is refused too. Lift the hold only by merging an MR that deletes it.
+#
+# Credentials (CI/CD variables):
+#   GITHUB_APP_CLIENT_ID (plain) and GITHUB_APP_PRIVATE_KEY (type File,
+#     protected, hidden) — the GitHub App `spectrafit-core-sync` (app id
+#     5097744), installed on the mirror repository only. Its key does not
+#     expire. Each job mints its own one-hour installation token with
+#     scripts/github_app_token.py, scoped to the mirror and to that job's
+#     permissions, and exports it as GITHUB_TOKEN for the scripts below (the
+#     name is kept so publish_sync.py and publish_snapshot.sh are unchanged):
+#       publish:github, publish:github:fast — Contents: read (fetch),
+#         Pull requests: write (sync PR), Checks: read + Commit statuses: read
+#         (waiting on the required checks);
+#       publish:github:reset — the same plus Contents: write (its force-push
+#         of `main`) and Actions: write (the stale-run purge).
+#     The App must hold at least these permissions. A missing App, key or
+#     permission fails the job red before any git or API write. The token is
+#     captured by command substitution and never echoed: GitLab cannot mask a
+#     value created at runtime. The sync PR is shown as opened by
+#     `spectrafit-core-sync[bot]`; the commit that lands carries the same bot.
 #   GITHUB_DEPLOY_KEY (type File, protected) — the private half of a
 #     write-enabled deploy key on the mirror, the one and only bypass actor on
 #     its rulesets. It is the identity behind every sync write (the
@@ -151,7 +179,9 @@
 
 publish:github:
   stage: publish
-  allow_failure: true
+  # ci-job-timeout-declaration: up to 3 x 40 min waiting for GitHub's required
+  # checks (see "Waiting for checks" above), plus 30 min for everything else.
+  timeout: 2h 30m
   resource_group: publish_github
   variables:
     # Full history: the sync script's sync_guard must see the GitLab
@@ -169,8 +199,28 @@ publish:github:
     # build:ci-image runs; everything else stays out of that pipeline.
     - if: '$CI_IMAGE_REBUILD == "true"'
       when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
+    # Publish hold (scripts/publish_hold.py): while PUBLISH_HOLD.md exists
+    # the job never starts on its own; started by hand, its first script entry
+    # refuses and, with allow_failure: false, the pipeline turns red.
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      exists:
+        - PUBLISH_HOLD.md
+      when: manual
+      allow_failure: false
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
+    - |
+      python3 scripts/publish_hold.py "$CI_JOB_NAME"
+    - |
+      GITHUB_TOKEN="$(python3 scripts/github_app_token.py --repo Anselmoo/SpectraFit-Core --permissions contents=read,pull_requests=write,checks=read,statuses=read)"
+    - |
+      export GITHUB_TOKEN
     - |
       git remote add github "https://github.com/Anselmoo/SpectraFit-Core.git" 2>/dev/null || true
     - |
@@ -200,10 +250,24 @@ publish:github:
     - |
       git remote add github-push "git@github.com:Anselmoo/SpectraFit-Core.git" 2>/dev/null || true
     - |
-      python3 scripts/publish_sync.py --remote github --branch main --sync-branch sync/gitlab --repo Anselmoo/SpectraFit-Core
+      renew_github_token() {
+        GITHUB_TOKEN="$(python3 scripts/github_app_token.py --repo Anselmoo/SpectraFit-Core --permissions contents=read,pull_requests=write,checks=read,statuses=read)"
+        GIT_CONFIG_VALUE_0="Authorization: Basic $(printf '%s' "x-access-token:${GITHUB_TOKEN}" | base64 | tr -d '\n')"
+        export GITHUB_TOKEN GIT_CONFIG_VALUE_0
+      }
+    - |
+      set -eo pipefail
+      sync_log="$(mktemp)"
+      for wait_round in 1 2 3; do
+        if [ "$wait_round" -gt 1 ]; then renew_github_token; fi
+        python3 -u scripts/publish_sync.py --remote github --branch main --sync-branch sync/gitlab --repo Anselmoo/SpectraFit-Core --check-timeout 2400 | tee "$sync_log"
+        grep -q "required checks still pending" "$sync_log" || break
+      done
 
 publish:github:fast:
   stage: publish
+  # ci-job-timeout-declaration: same wait for required checks as publish:github.
+  timeout: 2h 30m
   when: manual
   resource_group: publish_github
   variables:
@@ -223,8 +287,28 @@ publish:github:fast:
     # build:ci-image runs; everything else stays out of that pipeline.
     - if: '$CI_IMAGE_REBUILD == "true"'
       when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
+    # Publish hold (scripts/publish_hold.py): while PUBLISH_HOLD.md exists
+    # the job never starts on its own; started by hand, its first script entry
+    # refuses and, with allow_failure: false, the pipeline turns red.
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      exists:
+        - PUBLISH_HOLD.md
+      when: manual
+      allow_failure: false
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
+    - |
+      python3 scripts/publish_hold.py "$CI_JOB_NAME"
+    - |
+      GITHUB_TOKEN="$(python3 scripts/github_app_token.py --repo Anselmoo/SpectraFit-Core --permissions contents=read,pull_requests=write,checks=read,statuses=read)"
+    - |
+      export GITHUB_TOKEN
     - |
       git remote add github "https://github.com/Anselmoo/SpectraFit-Core.git" 2>/dev/null || true
     - |
@@ -264,7 +348,19 @@ publish:github:fast:
     - |
       python3 scripts/fast_lane_gate.py "$GITHUB_SHA" HEAD
     - |
-      python3 scripts/publish_sync.py --remote github --branch main --sync-branch sync/gitlab --repo Anselmoo/SpectraFit-Core
+      renew_github_token() {
+        GITHUB_TOKEN="$(python3 scripts/github_app_token.py --repo Anselmoo/SpectraFit-Core --permissions contents=read,pull_requests=write,checks=read,statuses=read)"
+        GIT_CONFIG_VALUE_0="Authorization: Basic $(printf '%s' "x-access-token:${GITHUB_TOKEN}" | base64 | tr -d '\n')"
+        export GITHUB_TOKEN GIT_CONFIG_VALUE_0
+      }
+    - |
+      set -eo pipefail
+      sync_log="$(mktemp)"
+      for wait_round in 1 2 3; do
+        if [ "$wait_round" -gt 1 ]; then renew_github_token; fi
+        python3 -u scripts/publish_sync.py --remote github --branch main --sync-branch sync/gitlab --repo Anselmoo/SpectraFit-Core --check-timeout 2400 | tee "$sync_log"
+        grep -q "required checks still pending" "$sync_log" || break
+      done
 
 publish:github:reset:
   stage: publish
@@ -281,8 +377,28 @@ publish:github:reset:
     # build:ci-image runs; everything else stays out of that pipeline.
     - if: '$CI_IMAGE_REBUILD == "true"'
       when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
+    # Publish hold (scripts/publish_hold.py): while PUBLISH_HOLD.md exists
+    # the job never starts on its own; started by hand, its first script entry
+    # refuses and, with allow_failure: false, the pipeline turns red.
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      exists:
+        - PUBLISH_HOLD.md
+      when: manual
+      allow_failure: false
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
+    - |
+      python3 scripts/publish_hold.py "$CI_JOB_NAME"
+    - |
+      GITHUB_TOKEN="$(python3 scripts/github_app_token.py --repo Anselmoo/SpectraFit-Core --permissions contents=write,pull_requests=write,checks=read,statuses=read,actions=write)"
+    - |
+      export GITHUB_TOKEN
     # CWE-522 hardening: GITHUB_TOKEN is injected via http.extraheader (env-based
     # git config, never written to .git/config) instead of being embedded in the
     # remote URL — scripts/publish_snapshot.sh (invoked below) applies the same

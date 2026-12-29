@@ -10,6 +10,7 @@ rendered output. All manifests here are synthetic.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -21,7 +22,7 @@ from hypothesis import strategies as st
 from oracles.cli import GateThresholds, build_gate_report
 from oracles.known_failures import KNOWN_FAILURES, KnownFailure
 
-SHIPPED_IDS = ["CX-009", "CX-010", "CX-014", "CX-015", "CX-017", "CX-020"]
+SHIPPED_IDS = ["CX-014", "CX-015", "CX-017", "CX-020", "OF-008"]
 RENDERER_PATH = Path(__file__).resolve().parents[3] / "docs" / "_render_benchmark_summary.py"
 
 
@@ -60,18 +61,38 @@ def _manifest(
     }
 
 
+NIST = {"passed": 22, "total": 22, "digits": 6.4959}
+CALIBRATION = {"passed": True, "coverage": 0.6916, "nominal": 0.6827}
+
+
+def _hero(
+    manifest: dict[str, Any],
+    gate: Any,
+    *,
+    nist: dict[str, Any] | None = NIST,
+    bars: dict[str, Any] | None = CALIBRATION,
+) -> str:
+    accuracy = renderer.accuracy_view(
+        manifest,
+        gate,
+        nist=nist and renderer.NistView(**nist),
+        error_bars=bars and renderer.ErrorBarView(**bars),
+    )
+    return renderer._format_hero_proof(manifest, gate, accuracy)
+
+
 def _render_both(manifest: dict[str, Any], *, ci_runner: bool = False) -> tuple[str, str]:
     gate = renderer.gate_view(manifest)
-    hero = renderer._format_hero_proof(manifest, gate, ci_runner=ci_runner)
+    hero = _hero(manifest, gate)
     page = renderer._format_summary(manifest, {}, gate, ci_runner=ci_runner)
     return hero, page
 
 
-def test_shipped_list_holds_exactly_the_six_cases() -> None:
+def test_shipped_list_holds_exactly_the_five_cases() -> None:
     assert [kf.case_id for kf in KNOWN_FAILURES] == SHIPPED_IDS
 
 
-def test_gate_passes_with_exactly_the_six_listed_cases_regressing() -> None:
+def test_gate_passes_with_exactly_the_five_listed_cases_regressing() -> None:
     manifest = _manifest(list(SHIPPED_IDS))
     gate = renderer.gate_view(manifest)
     assert gate.state == "pass"
@@ -82,12 +103,12 @@ def test_gate_passes_with_exactly_the_six_listed_cases_regressing() -> None:
     ]
 
     hero, page = _render_both(manifest)
-    assert "Gate: PASS" in hero
-    assert "0 regressions" in hero
-    assert "6 known failures: CX-009, CX-010, CX-014, CX-015, CX-017, CX-020" in hero
+    assert "Accuracy check passed" in hero
+    assert "5 of 160 cases are" in hero
+    assert "'performance/' | url }}#known-failures" in hero
     assert "✅ **PASS**" in page
     assert "| Regressions | 0 |" in page
-    assert "| Known failures | 6 |" in page
+    assert "| Known failures | 5 |" in page
     for kf in KNOWN_FAILURES:
         assert f"| `{kf.case_id}` | `{kf.failure_class}` |" in page
 
@@ -121,8 +142,8 @@ def test_any_unlisted_regression_fails_the_gate(listed: list[str], others: list[
         cid for cid in SHIPPED_IDS if cid in listed
     ]
     hero, page = _render_both(manifest)
-    assert "Gate: FAIL" in hero
-    assert f"{len(others)} regressions" in hero
+    assert "Accuracy check failed" in hero
+    assert f"<strong>New failures:</strong> {len(others)} of 160 cases" in hero
     assert "❌ **FAIL**" in page
     assert f"| Regressions | {len(others)} |" in page
 
@@ -153,7 +174,7 @@ def test_speed_and_accuracy_failures_still_fail(overrides: dict[str, Any]) -> No
 
 def test_no_known_failure_metric_without_listed_regressions() -> None:
     hero, page = _render_both(_manifest([]))
-    assert "known failure" not in hero
+    assert "known to fail" not in hero
     assert "| Known failures | 0 |" in page
     assert "## Known failures" not in page
 
@@ -162,20 +183,14 @@ def test_no_known_failure_metric_without_listed_regressions() -> None:
 def test_known_failure_metric_agrees_in_number(count: int) -> None:
     listed = SHIPPED_IDS[:count]
     hero, _ = _render_both(_manifest(listed))
-    noun = "known failure" if count == 1 else "known failures"
-    assert f"{count} {noun}: {', '.join(listed)}</span>" in hero
-    if count == 1:
-        assert "known failures" not in hero
+    assert f"{count} of 160 cases {'is' if count == 1 else 'are'} <a " in hero
 
 
 def test_known_failures_section_states_the_removal_rule_and_the_report_html_caveat() -> None:
     _, page = _render_both(_manifest(list(SHIPPED_IDS)))
     section = " ".join(page.split("## Known failures", 1)[1].split())
     assert "An entry is removed from the list when its removal condition holds." in section
-    assert (
-        "The interactive report (report.html) still counts these cases as regressions "
-        "until it is updated."
-    ) in section
+    assert ("The interactive report (report.html) counts in the same way.") in section
     assert "no longer fails" not in section
 
 
@@ -206,10 +221,10 @@ def test_issue_field_never_rendered_for_any_entry() -> None:
     manifest = _manifest(["ZZ-999"])
     gate = renderer.gate_view(manifest, (entry,))
     assert gate.state == "pass"
-    hero = renderer._format_hero_proof(manifest, gate, ci_runner=True)
+    hero = _hero(manifest, gate)
     page = renderer._format_summary(manifest, {}, gate, ci_runner=True)
+    assert "ZZ-999" in page
     for text in (hero, page):
-        assert "ZZ-999" in text
         assert "ISSUE-SENTINEL" not in text
         assert "REMOVAL-SENTINEL" not in text
     assert "`stationary_refused_by_gate`" in page
@@ -218,14 +233,60 @@ def test_issue_field_never_rendered_for_any_entry() -> None:
 
 def test_speed_figures_labelled_as_ci_runner_measurements_only_in_ci() -> None:
     manifest = _manifest(list(SHIPPED_IDS))
-    hero_ci, page_ci = _render_both(manifest, ci_runner=True)
-    assert "17.49&times; geomean vs. lmfit, measured on a CI runner" in hero_ci
+    _, page_ci = _render_both(manifest, ci_runner=True)
     assert "| Geomean speedup vs. `lmfit` (measured on a CI runner) | 17.49× |" in page_ci
     assert "Timings were measured on a CI runner" in page_ci
 
-    hero_local, page_local = _render_both(manifest, ci_runner=False)
-    for text in (hero_local, page_local):
-        assert "CI runner" not in text
+    _, page_local = _render_both(manifest, ci_runner=False)
+    assert "CI runner" not in page_local
+
+
+def test_the_home_page_shows_accuracy_and_no_speed_or_ids() -> None:
+    """The verdict comes from the four checks; the speed cannot change it."""
+    manifest = _manifest(list(SHIPPED_IDS), geomean=0.5)
+    gate = renderer.gate_view(manifest)
+    assert gate.state == "fail", "the gate also checks the speed"
+    hero = _hero(manifest, gate)
+    assert "Accuracy check passed" in hero
+    assert "22 of 22 certified datasets, to 6 digits or more" in hero
+    assert "1.0&nbsp;&times;&nbsp;10<sup>&minus;5</sup> at most" in hero
+    assert "69.2% of the values within one, 68.3% expected" in hero
+    for hidden in ("Gate", "geomean", "faster", "0.50", manifest["run_id"], *SHIPPED_IDS):
+        assert hidden not in hero
+
+
+@pytest.mark.parametrize(
+    ("manifest", "kwargs", "expected"),
+    [
+        (_manifest([], max_dr2=1.0e-2), {}, "failed"),
+        (_manifest([], nonfinite=["EZ-001"]), {}, "failed"),
+        (_manifest(["EZ-001"]), {}, "failed"),
+        (_manifest([]), {"nist": NIST | {"passed": 21}}, "failed"),
+        (_manifest([]), {"bars": CALIBRATION | {"passed": False}}, "failed"),
+        (_manifest([]), {"nist": None}, "not known"),
+        (_manifest([]), {"bars": None}, "not known"),
+        (_manifest(["EZ-001"]), {"bars": None}, "failed"),
+    ],
+    ids=["r2", "nonfinite", "new-failure", "nist", "bars", "no-nist", "no-bars", "both"],
+)
+def test_each_check_decides_the_accuracy(
+    manifest: dict[str, Any],
+    kwargs: dict[str, Any],
+    expected: str,
+) -> None:
+    hero = _hero(manifest, renderer.gate_view(manifest), **kwargs)
+    assert f"Accuracy check {expected}</span>" in hero
+
+
+def test_the_comparison_with_nist_is_read_from_the_run(tmp_path: Path) -> None:
+    path = tmp_path / "manifest.json"
+    assert renderer.nist_view(path) is None
+    datasets = [{"passed": True, "minSigFigs": 9.1}, {"passed": False, "minSigFigs": 3.2}]
+    results = {"trustBlock": {"nistValidation": {"datasets": datasets}}}
+    (tmp_path / "results.json").write_text(json.dumps(results))
+    assert renderer.nist_view(path) == renderer.NistView(passed=1, total=2, digits=3.2)
+    (tmp_path / "results.json").write_text(json.dumps({"trustBlock": {}}))
+    assert renderer.nist_view(path) is None
 
 
 @pytest.mark.parametrize(
@@ -250,3 +311,67 @@ def test_running_in_ci_defaults_to_the_process_environment(
     assert renderer.running_in_ci() is True
     monkeypatch.delenv("CI")
     assert renderer.running_in_ci() is False
+
+
+def test_a_failed_check_of_the_error_bars_fails_the_gate(tmp_path: Path) -> None:
+    """The gate counts this check, and the page and the home page name it as the reason."""
+    manifest = _manifest([])
+    path = tmp_path / "manifest.json"
+    assert renderer.error_bar_view(path) is None, "a run without results.json has no result"
+
+    calibration = {"passed": False, "skipped": False, "coverage": 0.6361, "nominal": 0.6827}
+    results = tmp_path / "results.json"
+    results.write_text(json.dumps({"inference": {"calibration": calibration}}))
+    failed = renderer.error_bar_view(path)
+    assert renderer.statistics_failed(path)
+    assert renderer.gate_view(manifest).state == "pass"
+    gate = renderer.gate_view(manifest, failed_check=True)
+    assert gate.state == "fail"
+    page = renderer._format_summary(manifest, {}, gate, error_bars=failed)
+    assert "| Gate (speed, accuracy, regressions, error bars) | ❌ **FAIL** |" in page
+    accuracy = renderer.accuracy_view(manifest, gate, error_bars=failed)
+    hero = renderer._format_hero_proof(manifest, gate, accuracy)
+    assert "Accuracy check failed" in hero
+    assert "63.6% of the values within one, 68.3% expected" in hero
+    assert "❌ **FAIL**: 63.6% of the values within one error bar, 68.3% expected" in page
+    unknown = renderer._format_summary(manifest, {}, renderer.gate_view(manifest))
+    assert "| Check of the error bars | no result available |" in unknown
+    assert "| Gate (speed, accuracy, regressions) | ✅ **PASS** |" in unknown
+
+    results.write_text(json.dumps({"inference": {"calibration": calibration | {"skipped": True}}}))
+    assert renderer.error_bar_view(path) is None
+    assert not renderer.results_missing(path)
+    assert not renderer.statistics_failed(path), "a skipped check does not count"
+
+
+@pytest.mark.parametrize("state", ["pass", "fail"])
+def test_a_failed_check_of_the_speed_over_the_cases_fails_the_gate(
+    tmp_path: Path,
+    state: str,
+) -> None:
+    record = {"passed": state == "pass", "skipped": False}
+    (tmp_path / "results.json").write_text(json.dumps({"inference": {"speedInference": record}}))
+    failed = renderer.statistics_failed(tmp_path / "manifest.json")
+    assert renderer.gate_view(_manifest([]), failed_check=failed).state == state
+
+
+def test_a_failed_check_fails_a_manifest_without_case_ids() -> None:
+    manifest = _manifest([])
+    del manifest["regression_case_ids"]
+    assert renderer.gate_view(manifest, failed_check=True).state == "fail"
+
+
+def test_a_missing_results_file_is_named_on_both_pages(tmp_path: Path) -> None:
+    """Without the file the check is unknown, which must not look like a passed one."""
+    manifest = _manifest([])
+    assert renderer.results_missing(tmp_path / "manifest.json")
+    gate = renderer.gate_view(manifest)
+    assert "the `results.json` of the run was missing" in (
+        renderer._format_summary(manifest, {}, gate, no_results=True)
+    )
+    accuracy = renderer.accuracy_view(manifest, gate)
+    hero = renderer._format_hero_proof(manifest, gate, accuracy)
+    assert "Accuracy check not known" in hero
+    assert "<strong>Error bars:</strong> result missing" in hero
+    rows = renderer._format_summary(manifest, {}, gate, no_results=True, accuracy=accuracy)
+    assert "| not known, a result is missing |" in rows

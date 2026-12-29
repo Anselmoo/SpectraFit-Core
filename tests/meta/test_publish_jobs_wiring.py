@@ -1,6 +1,6 @@
 """Structural checks that .gitlab/70-publish.yml wires all three publish jobs
 to the shared scripts. Does NOT execute the jobs (that requires a real GitLab
-pipeline run — see the design spec's testing plan) — only pins that the YAML
+pipeline run) — only pins that the YAML
 references the extracted scripts by path, so a future edit can't silently
 reintroduce inline-script drift between the jobs, or accidentally point the
 normal (append-only, PR-based) sync path at the history-discarding orphan
@@ -87,7 +87,7 @@ def test_normal_sync_jobs_do_not_call_the_actions_purge() -> None:
 
 
 def test_all_three_jobs_share_the_same_rules() -> None:
-    assert _text().count("if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'") == 3
+    assert _text().count("if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'") == 6  # 3 hold + 3 plain
 
 
 def test_all_three_jobs_share_the_same_resource_group() -> None:
@@ -123,3 +123,43 @@ def test_sync_jobs_never_embed_a_token_in_a_remote_url() -> None:
     for job in ("publish:github", "publish:github:fast"):
         block = _job_block(text, job)
         assert not re.search(r"https://[^\s\"']*@github\.com", block), job
+
+
+_MINT = 'GITHUB_TOKEN="$(python3 scripts/github_app_token.py --repo Anselmoo/SpectraFit-Core --permissions {perms})"'
+_SYNC_PERMS = "contents=read,pull_requests=write,checks=read,statuses=read"
+_RESET_PERMS = "contents=write,pull_requests=write,checks=read,statuses=read,actions=write"
+
+
+def test_every_github_job_mints_an_app_token_right_after_the_hold_check() -> None:
+    """No PAT: each job's token comes from the GitHub App, minted before any git
+    or API call (entry 0 is the hold check), with that job's permissions only."""
+    text = _text()
+    for job, perms in (
+        ("publish:github", _SYNC_PERMS),
+        ("publish:github:fast", _SYNC_PERMS),
+        ("publish:github:reset", _RESET_PERMS),
+    ):
+        entries = _script_entries(_job_block(text, job))
+        assert entries[1] == _MINT.format(perms=perms), job
+        assert entries[2] == "export GITHUB_TOKEN", job
+
+
+def test_backport_mints_a_read_only_app_token() -> None:
+    path = _PUBLISH_YML.parent / "75-backport.yml"
+    entries = _script_entries(_job_block(path.read_text(encoding="utf-8"), "backport:github"))
+    mint = entries.index(_MINT.format(perms="contents=read"))
+    assert entries[mint + 1] == "export GITHUB_TOKEN"
+    first_use = next(i for i, entry in enumerate(entries) if "${GITHUB_TOKEN}" in entry)
+    assert mint < first_use
+
+
+def test_publish_github_fails_red_on_a_broken_credential() -> None:
+    """``allow_failure`` would hide an expired token."""
+    assert "allow_failure: true" not in _job_block(_text(), "publish:github")
+
+
+def test_credential_expiry_job_runs_only_on_its_schedule_or_by_hand() -> None:
+    path = _PUBLISH_YML.parent / "75-backport.yml"
+    block = _job_block(path.read_text(encoding="utf-8"), "credentials:expiry")
+    assert 'if: \'$CI_PIPELINE_SOURCE == "schedule" && $CREDENTIAL_CHECK == "true"\'' in block
+    assert "python3 scripts/credential_expiry.py --days 30" in block

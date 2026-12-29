@@ -1,5 +1,5 @@
 /**
- * TDD: ProvenanceFooter — pinned-baseline label (G20) + sanitize disclosure (G5).
+ * TDD: ProvenanceFooter — pinned-baseline label + sanitize disclosure.
  *
  * Cases:
  *   1. The pinned runId is labeled "pinned baseline:" so it cannot be read as
@@ -22,7 +22,7 @@ function reportWith(manifest: unknown): BenchReport {
 afterEach(cleanup);
 
 describe("ProvenanceFooter", () => {
-  it("labels the pinned run as 'pinned baseline' (G20)", () => {
+  it("labels the pinned run as 'pinned baseline'", () => {
     render(
       <ProvenanceFooter
         report={reportWith({ pinned: { runId: "2026-06-08_run_012" } })}
@@ -31,7 +31,7 @@ describe("ProvenanceFooter", () => {
     expect(screen.getByText(/pinned baseline: 2026-06-08_run_012/)).toBeTruthy();
   });
 
-  it("renders the G5 suppression disclosure when sanitizedValuePaths is non-empty", () => {
+  it("renders the suppression disclosure when sanitizedValuePaths is non-empty", () => {
     render(
       <ProvenanceFooter
         report={reportWith({

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Invocation status (audit F11, 2026-06-26): MANUAL-ONLY. Not auto-wired to any
+# Invocation status: MANUAL-ONLY. Not auto-wired to any
 # merge gate (absent from .claude/settings.json, .git/hooks/, CI, and poe); runs
 # only when invoked by hand via .claude/hooks/run-hook.sh. INDEX.yaml lists it as a
 # stream anchor, but enforcement is intentionally manual pending a committed

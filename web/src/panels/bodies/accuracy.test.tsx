@@ -1,5 +1,5 @@
 /**
- * accuracyBody — per-case reduced-χ² distribution viz (EF-BIND-12).
+ * accuracyBody — per-case reduced-χ² distribution viz.
  *
  * Gates on data: renders PlotMount when at least one backend has accuracy data,
  * falls back to a no-data message when all profiles lack it.
@@ -81,7 +81,7 @@ const CTX = {
 // Tests
 // ---------------------------------------------------------------------------
 
-describe("accuracyBody — per-case reduced-χ² distribution (EF-BIND-12)", () => {
+describe("accuracyBody — per-case reduced-χ² distribution", () => {
   it("renders the PlotMount wrapper when accuracy data is present", () => {
     const node = accuracyBody(makeReport(), CTX);
     expect(node).not.toBeNull();

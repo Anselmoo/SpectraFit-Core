@@ -38,8 +38,8 @@ keyed by the registry's ``key``:
 else on the page — row order, the Parameters/Python `ModelType`/NIST columns,
 per-row prose annotations following the marker (e.g. "— $\\sigma$ is the
 **HWHM**"), section headings, footnotes — is ever touched. That keeps the
-generator's blast radius exactly as small as the thing it owns (COV-04 scoped it
-to "formula strings ONLY"), and it is why cell-level markers were chosen over
+generator's blast radius exactly as small as the thing it owns (the
+formula strings, nothing else), and it is why cell-level markers were chosen over
 wrapping whole tables or whole sections in ``<!-- BEGIN generated:formulas -->``
 blocks: a table-level region would force this script to also own the Parameters/
 NIST columns' hand-authored annotations (HWHM caveats, amplitude exceptions,
@@ -51,13 +51,11 @@ single markdown table row alongside hand-written cells it cannot own — there i
 no way to ``--8<--`` a table-cell fragment without breaking the row.
 
 **As of this script's introduction, the page carries zero ``formula:KEY``
-markers** — migrating each table is a follow-up patch reviewed separately (see
-the COV-04 report). Until that patch lands, every run of this script is a
+markers** — migrating each table is a follow-up patch reviewed separately. Until that patch lands, every run of this script is a
 documented no-op: it reads the page, finds no markers, writes nothing, and exits
 0. This is not a bug to "fix" by having the script insert markers itself — this
 script only ever fills in markers a human review has already placed; inventing
-table structure is out of its scope, matching COV-04's "propose, do not apply"
-constraint on this page.
+table structure is out of its scope.
 
 **Never fails the docs build.** If ``oracles.models`` cannot be imported (missing
 compiled ``spectrafit_core`` extension, missing ``scipy``, or any other
@@ -152,8 +150,7 @@ def render() -> None:
     if marker_count == 0:
         print(
             "[model-formulas] 0 formula:KEY markers found in "
-            f"{PAGE_PATH.relative_to(REPO_ROOT)} — nothing to sync yet "
-            "(see the COV-04 migration patch proposal)",
+            f"{PAGE_PATH.relative_to(REPO_ROOT)} — nothing to sync yet",
         )
         return
 

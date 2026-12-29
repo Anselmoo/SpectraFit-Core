@@ -8,7 +8,7 @@ kernel ``eval`` parity proves the model formula, but only this proves the *solve
 (parameters + uncertainty) is correct against an external reference.
 
 ``wire_w2d_solver_output_oracle`` reads this test's pass/fail state via the
-pytest lastfailed cache (the same mechanism as W1/W3/W4/W6).
+record of the audit tests (as for W1, W3, W4 and W6).
 """
 
 from __future__ import annotations

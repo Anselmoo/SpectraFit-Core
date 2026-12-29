@@ -1,6 +1,6 @@
 ---
 icon: lucide/layers
-description: The 11-crate Rust workspace layout and its strict downward dependency hierarchy, from spectrafit-types up to the PyO3 spectrafit-core cdylib.
+description: The 12-crate Rust workspace layout and its strict downward dependency hierarchy, from spectrafit-types up to the PyO3 spectrafit-core cdylib.
 tags:
   - PyO3
   - Rust
@@ -8,7 +8,7 @@ tags:
 
 # Rust workspace overview
 
-The spectrafit-core Rust workspace is organized into 11 composable crates with a
+The spectrafit-core Rust workspace is organized into 12 composable crates with a
 strict downward dependency hierarchy. This page is the entry point to all of
 them: the table records what each crate is responsible for, the graph shows how
 they depend on each other, and the cards at the end open the generated rustdoc
@@ -18,7 +18,7 @@ for each one.
 
 Each crate has a single responsibility. The dependency chain runs strictly downward.
 
-The workspace is **11 crates**. Foundations (`types`, `models`) and the
+The workspace is **12 crates**. Foundations (`types`, `models`) and the
 faer-native `trust-region` core sit at the bottom; the four solver-method crates
 build on the core; `graph`/`solver`/`builder` compose them; `core` is the PyO3
 `cdylib` at the top.
@@ -26,22 +26,23 @@ build on the core; `graph`/`solver`/`builder` compose them; `core` is the PyO3
 | Crate | Path | Purpose |
 |---|---|---|
 | `spectrafit-types` | `crates/spectrafit-types` | Serde intermediate-representation (IR) types mirroring the Python schemas; `ModelTypeStr` (canonical wire strings via `as_str()`); `CoreError` |
-| `spectrafit-models` | `crates/spectrafit-models` | `Model` trait + the full 37-kernel catalog (Gaussian … `power_law_offset`, `mgh09_rational` — the authoritative list is `model_manifest!` in `spectrafit-types`) with analytical/FD Jacobians; `model_from_str`, `all_model_types()` |
+| `spectrafit-models` | `crates/spectrafit-models` | `Model` trait + the full 54-kernel catalog (Gaussian … `power_law_offset`, `mgh09_rational` — the authoritative list is `model_manifest!` in `spectrafit-types`) with exact Jacobians; `model_from_str`, `all_model_types()` |
 | `spectrafit-trust-region` | `crates/spectrafit-trust-region` | faer-native trust-region core (`Δ`-radius framework) shared by the LM/TRF/dogleg/geodesic/Newton-CG solvers; per-iteration `Report` (cost/grad/`θ` history) |
 | `spectrafit-levenberg-marquardt` | `crates/spectrafit-levenberg-marquardt` | Levenberg–Marquardt family (LM / TRF / geodesic) on the trust-region core |
 | `spectrafit-dogleg` | `crates/spectrafit-dogleg` | Powell's dogleg trust-region method on the core |
 | `spectrafit-newton-cg` | `crates/spectrafit-newton-cg` | Matrix-free Newton-CG (Steihaug–Toint truncated conjugate gradients) trust-region method on the core |
 | `spectrafit-varpro` | `crates/spectrafit-varpro` | Variable-projection (VarPro) solver |
 | `spectrafit-graph` | `crates/spectrafit-graph` | directed acyclic graph (DAG) compiler (topo sort, cycle detection, `free_mask` param binding, `TiedPlan` for `expr_edges`); `evaluate`, `evaluate_components`, `jacobian` |
-| `spectrafit-solver` | `crates/spectrafit-solver` | Strategy dispatch — ten solvers (`lm` = faer default, `lm-legacy`, `trf`, `geodesic`, `dogleg`, `newton-cg`, `irls`, `global`/DE, `varpro`, `auto`); post-fit statistics ($\chi^2$, AIC, BIC, covariance) |
+| `spectrafit-solver` | `crates/spectrafit-solver` | Strategy dispatch — eleven solvers (`lm` = faer default, `lm-legacy`, `trf`, `geodesic`, `dogleg`, `newton-cg`, `irls`, `global`/DE, `varpro`, `nnls`, `auto`); post-fit statistics ($\chi^2$, AIC, BIC, covariance) |
 | `spectrafit-builder` | `crates/spectrafit-builder` | Typed Rust domain-specific language (DSL) for building a `FitGraphSpec` without hand-writing JSON; a `#[cfg(test)]` exhaustiveness gate forces every new `ModelTypeStr` variant to be wired |
-| `spectrafit-core` | `crates/spectrafit-core` | `cdylib` maturin target; pyo3 `#[pyfunction]` `fit` / `fit_arrays` / `fit_arrays_numpy` / `evaluate` / `evaluate_components` / `model_type_wire_strings`; `#[pymodule] _core` |
+| `spectrafit-ode` | `crates/spectrafit-ode` | Stiff ODE systems with forward sensitivities (variable-order BDF of `diffsol`); linked only with the feature `ode` of `spectrafit-core`, which no wheel has |
+| `spectrafit-core` | `crates/spectrafit-core` | `cdylib` maturin target; pyo3 `#[pyfunction]` `fit` / `fit_arrays` / `fit_arrays_numpy` / `kernel_jacobian` / `evaluate` / `evaluate_components` / `model_type_wire_strings`; `#[pymodule] _core` |
 
 ## Dependency graph
 
 An arrow means *depends on*, so it points from a crate to what it uses.
-`spectrafit-types` is the foundation everything reaches, which is why it has no
-outgoing arrows.
+`spectrafit-types` is the foundation that every crate but `spectrafit-ode` reaches, which is why it has no
+outgoing arrows. Dependencies of the tests alone are left out.
 
 ```mermaid
 flowchart TD
@@ -56,10 +57,13 @@ flowchart TD
   trust["spectrafit-trust-region"]
   models["spectrafit-models"]
   types["spectrafit-types"]
+  ode["spectrafit-ode"]
 
   core --> solver
   core --> dag
+  core --> models
   core --> types
+  core -. "feature ode" .-> ode
   builder --> models
   builder --> types
   solver --> lm
@@ -67,7 +71,9 @@ flowchart TD
   solver --> ncg
   solver --> varpro
   solver --> dag
+  solver --> models
   solver --> types
+  varpro --> lm
   varpro --> dag
   varpro --> models
   varpro --> types
@@ -76,11 +82,10 @@ flowchart TD
   lm --> trust
   lm --> types
   dogleg --> trust
-  dogleg --> types
   ncg --> trust
-  ncg --> types
   trust --> types
   models --> types
+  models -. "feature ode" .-> ode
 ```
 
 <!--
@@ -103,7 +108,7 @@ wrong, each verified against the crates' own Cargo.toml files:
   graph depends on types only          graph depends on models + types
 
 That is the failure mode a hand-drawn architecture diagram has and a generated
-one does not: the crate DAG is *enforced* by .claude/hooks/pre-merge-dag.sh, so
+one does not: the crate DAG is *enforced* by scripts/checks/pre-merge-dag.sh, so
 the code could not drift — only the picture of it could, silently, for as long
 as nobody re-derived it.
 
@@ -185,6 +190,12 @@ the top of this page.
     Structure-routed dispatch across the solver families, plus post-fit
     statistics.
 
+-   :lucide-timer:{ .lg .middle } **[spectrafit-ode](../../rust-api/spectrafit_ode/index.html)**
+
+    ---
+
+    Stiff ODE systems with forward sensitivities. Not part of the wheel.
+
 -   :lucide-puzzle:{ .lg .middle } **[spectrafit-builder](../../rust-api/spectrafit_builder/index.html)**
 
     ---
@@ -203,12 +214,12 @@ the top of this page.
 ## Build commands
 
 ```bash
-# Check all crates
-cargo check --workspace
+# Check all crates of the wheel (the optional ODE crate is left out)
+cargo check --workspace --exclude spectrafit-ode
 
 # Run all Rust unit tests
 PYO3_PYTHON="$(uv run python -c 'import sys; print(sys.executable)')" \
-  cargo test --workspace --lib
+  cargo test --workspace --exclude spectrafit-ode --lib
 
 # Build and install the Python extension
 uv run maturin develop

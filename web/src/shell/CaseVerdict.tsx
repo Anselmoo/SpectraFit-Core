@@ -47,7 +47,7 @@ export function CaseVerdict({ report, caseId }: CaseVerdictProps): ReactElement 
 
   // Fastest: backend with the smallest medMs among CONVERGED backends only.
   // A backend that failed to converge (success !== true) is excluded — a fast
-  // failure must never be crowned fastest (EF-PANELS-01/02).
+  // failure must never be crowned fastest.
   let fastestId: string | null = null;
   let fastestMs = Infinity;
   for (const [id, m] of entries) {

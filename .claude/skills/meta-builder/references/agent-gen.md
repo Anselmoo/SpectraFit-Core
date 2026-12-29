@@ -21,9 +21,9 @@ A sub-agent (`.agent.md`) is a bounded role with:
 
 ## Convention
 
-Each sub-agent lives in `.claude/agents/<name>.agent.md`. The
-`superpowers:dispatching-parallel-agents` skill describes how to invoke
-them in parallel without shared state.
+Each sub-agent lives in `.claude/agents/<name>.agent.md`. To
+run them in parallel without shared state, use the
+Workflow tool, only with the owner's yes.
 
 ## Anti-pattern
 

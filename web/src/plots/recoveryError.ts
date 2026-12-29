@@ -9,7 +9,7 @@ import { toSvg } from "./toSvg";
  *
  * Recovery error is non-negative and spans orders of magnitude (a near-perfect
  * backend at ~0% next to a divergent one at ~300%). On a LINEAR axis the large
- * outlier squashes every accurate backend into the origin (EF-PLOTS-07 sibling).
+ * outlier squashes every accurate backend into the origin.
  *  - strictly positive  → "log"    (cleanest spread)
  *  - non-negative w/ 0s  → "symlog" (log-like spread but defined at 0, where log
  *                                    cannot go — so a perfect 0% recovery is kept)
@@ -30,8 +30,7 @@ export function chooseRecoveryErrorScale(values: number[]): "log" | "symlog" | "
  *
  * The x-axis scale (log vs linear) is decided at runtime from the data. The
  * label is derived from the SAME runtime decision so they cannot silently
- * disagree — a log axis always carries "(log)" in its label (Invariant P /
- * EF-PLOTS-04).
+ * disagree — a log axis always carries "(log)" in its label.
  */
 export function recoveryErrorPlot(
   rows: RecoveryBox[],

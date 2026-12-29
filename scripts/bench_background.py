@@ -56,7 +56,7 @@ PLAN_FILE = STATE_DIR / "bench_bg.json"
 DEFAULT_REPS = "1,2,5,10,25"
 DEFAULT_MC = 4
 
-# Measured on GWDG shared runners (pipeline 366747): a two-parameter fit over
+# Measured on shared CI runners: a two-parameter fit over
 # four completed cells that then predicted the rest to within seconds. A local
 # box is typically ~3x faster per rep, but the SHAPE holds — fixed overhead
 # dominates the cheap rungs — so this is used only to print an estimate, never

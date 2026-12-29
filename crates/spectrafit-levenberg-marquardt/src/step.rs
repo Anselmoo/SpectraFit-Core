@@ -15,9 +15,15 @@
 //!   then a closed-form damped solution. Avoids forming `JᵀJ`, so it does not
 //!   square the condition number — preferred when `p` is large / `J` is
 //!   ill-conditioned.
+//! * [`StepKind::NormalBlocks`] — the normal equations as the problem sums
+//!   them, without a Jacobian, solved by their blocks: the Cholesky factor of
+//!   each block of an [`ArrowMatrix`] and that of the Schur complement of the
+//!   shared columns. For a problem whose Jacobian does not fit into memory.
 
 use faer::prelude::*;
 use faer::{Mat, MatRef, Side};
+
+use spectrafit_trust_region::ArrowMatrix;
 
 use crate::error::StepError;
 
@@ -28,6 +34,10 @@ pub enum StepKind {
     NormalEqLlt,
     /// SVD + secular/closed-form damped solve (large `p` / ill-conditioned).
     SvdSecular,
+    /// Normal equations from [`TrustRegionProblem::normal_equations`](crate::TrustRegionProblem::normal_equations),
+    /// solved block by block. The driver then never asks for the Jacobian, and has no geodesic
+    /// acceleration.
+    NormalBlocks,
 }
 
 /// Choose the step factorization path from the problem shape.
@@ -95,6 +105,11 @@ pub enum StepFactor {
         /// Right singular vectors `V` (`p×k`).
         v: Mat<f64>,
     },
+    /// Normal equations in blocks.
+    Blocks {
+        /// The Gauss–Newton Hessian `H = JᵀJ`.
+        h: ArrowMatrix,
+    },
 }
 
 /// Factor the step operator once for the current Jacobian and column scaling.
@@ -115,6 +130,9 @@ pub fn factorize(
     match kind {
         StepKind::NormalEqLlt => Ok(StepFactor::Ne {
             h: j.transpose() * j,
+        }),
+        StepKind::NormalBlocks => Ok(StepFactor::Blocks {
+            h: ArrowMatrix::without_groups(j.transpose() * j),
         }),
         StepKind::SvdSecular => {
             let m = j.nrows();
@@ -144,8 +162,8 @@ impl StepFactor {
     ///
     /// # Errors
     /// Returns [`StepError::NotPositiveDefinite`] on the [`StepKind::NormalEqLlt`]
-    /// path when `H + λD²` fails its Cholesky factorization (not positive
-    /// definite for the current damping `λ`). The [`StepKind::SvdSecular`] path
+    /// and [`StepKind::NormalBlocks`] paths when `H + λD²` fails its Cholesky
+    /// factorization (not positive definite for the current damping `λ`). The [`StepKind::SvdSecular`] path
     /// cannot fail here — its factorization risk was already taken in
     /// [`factorize`].
     pub fn solve(
@@ -156,6 +174,16 @@ impl StepFactor {
         lambda: f64,
     ) -> Result<StepOutput, StepError> {
         match self {
+            StepFactor::Blocks { h } => {
+                let neg_g = Mat::from_fn(g.nrows(), 1, |i, _| -g[(i, 0)]);
+                let delta = solve_arrow(h, diag, lambda, neg_g.as_ref())?;
+                let predicted_reduction =
+                    -col_dot(g, delta.as_ref()) - 0.5 * h.quadratic_form(delta.as_ref());
+                Ok(StepOutput {
+                    delta,
+                    predicted_reduction,
+                })
+            }
             StepFactor::Ne { h } => {
                 let p = h.ncols();
                 let mut a = h.clone();
@@ -210,7 +238,7 @@ impl StepFactor {
     ///
     /// # Errors
     /// Returns [`StepError::NotPositiveDefinite`] on the [`StepKind::NormalEqLlt`]
-    /// path when `H + λD²` fails its Cholesky factorization, exactly as in
+    /// and [`StepKind::NormalBlocks`] paths when `H + λD²` fails its Cholesky factorization, exactly as in
     /// [`StepFactor::solve`]. The [`StepKind::SvdSecular`] path cannot fail here.
     pub fn solve_rhs(
         &self,
@@ -219,6 +247,7 @@ impl StepFactor {
         rhs: MatRef<'_, f64>,
     ) -> Result<Mat<f64>, StepError> {
         match self {
+            StepFactor::Blocks { h } => solve_arrow(h, diag, lambda, rhs),
             StepFactor::Ne { h } => {
                 let p = h.ncols();
                 let mut a = h.clone();
@@ -246,4 +275,53 @@ impl StepFactor {
             }
         }
     }
+}
+
+/// The solution of `(H + λD²) x = rhs` for one right-hand side by block elimination: with the blocks `A_k`,
+/// their coupling `B_k` and the corner `C`, all damped,
+/// `(C − Σ B_kᵀ A_k⁻¹ B_k) x_c = b_c − Σ B_kᵀ A_k⁻¹ b_k` and `x_k = A_k⁻¹ (b_k − B_k x_c)`.
+///
+/// # Errors
+/// [`StepError::NotPositiveDefinite`] when a block or the Schur complement has no Cholesky factor.
+fn solve_arrow(
+    h: &ArrowMatrix,
+    diag: &[f64],
+    lambda: f64,
+    rhs: MatRef<'_, f64>,
+) -> Result<Mat<f64>, StepError> {
+    let damped = |m: &Mat<f64>, columns: &[usize]| {
+        let mut a = m.clone();
+        for (i, &c) in columns.iter().enumerate() {
+            a[(i, i)] += lambda * diag[c] * diag[c];
+        }
+        a
+    };
+    // An empty matrix has a factor too.
+    let factor = |a: Mat<f64>| {
+        a.llt(Side::Lower)
+            .map_err(|_| StepError::NotPositiveDefinite)
+    };
+    let mut schur = damped(&h.corner, &h.shared);
+    let mut right = Mat::from_fn(h.shared.len(), 1, |i, _| rhs[(h.shared[i], 0)]);
+    let mut eliminated = Vec::with_capacity(h.blocks.len());
+    for block in &h.blocks {
+        let llt = factor(damped(&block.own, &block.columns))?;
+        let own = Mat::from_fn(block.columns.len(), 1, |i, _| rhs[(block.columns[i], 0)]);
+        let (x, y) = (llt.solve(&block.coupling), llt.solve(&own));
+        schur -= block.coupling.transpose() * &x;
+        right -= block.coupling.transpose() * &y;
+        eliminated.push((x, y));
+    }
+    let shared = factor(schur)?.solve(&right);
+    let mut solution = Mat::zeros(h.size(), 1);
+    for (i, &c) in h.shared.iter().enumerate() {
+        solution[(c, 0)] = shared[(i, 0)];
+    }
+    for (block, (x, y)) in h.blocks.iter().zip(eliminated) {
+        let own = y - x * &shared;
+        for (i, &c) in block.columns.iter().enumerate() {
+            solution[(c, 0)] = own[(i, 0)];
+        }
+    }
+    Ok(solution)
 }

@@ -43,6 +43,21 @@ fn boundary_tau(z: &Mat<f64>, d: &Mat<f64>, radius: f64) -> f64 {
     ((-b + disc.sqrt()) / (2.0 * a)).max(0.0)
 }
 
+/// Forcing term `η = min(0.5, √(‖g̃‖ / ‖r‖))` of the inner CG stop
+/// `‖r_cg‖ ≤ η·‖g̃‖`: the superlinear choice `η = min(0.5, √‖g̃‖)` of
+/// Nocedal and Wright (*Numerical Optimization*, 2nd ed., Algorithm 7.1),
+/// with `‖g̃‖` taken relative to the residual norm.
+///
+/// `g̃` and `r` carry the same units when the data are scaled, so the ratio is
+/// free of them and a fit of data in any units takes the same CG iterations;
+/// the absolute `√‖g̃‖` it replaces made the inner solve tighter for data in
+/// small units and looser for data in large units. A zero or non-finite
+/// `‖r‖` makes the ratio infinite or NaN; `f64::min` then gives `0.5`, the
+/// loosest forcing term.
+pub(crate) fn forcing_term(gradient_norm: f64, residual_norm: f64) -> f64 {
+    0.5_f64.min((gradient_norm / residual_norm).sqrt())
+}
+
 impl SubproblemStep for SteihaugStep {
     fn solve(&self, sub: &Subproblem<'_>, radius: f64) -> StepResult {
         let p = sub.n_params();
@@ -64,8 +79,7 @@ impl SubproblemStep for SteihaugStep {
         if r0_norm == 0.0 {
             return finish(z, false); // already stationary
         }
-        // Forcing-sequence tolerance ‖r‖ ≤ ‖r₀‖·min(0.5, √‖r₀‖) (superlinear).
-        let tol = r0_norm * 0.5_f64.min(r0_norm.sqrt());
+        let tol = r0_norm * forcing_term(r0_norm, sub.residual_norm());
         let mut d = Mat::from_fn(p, 1, |i, _| -r[(i, 0)]);
         let mut rr = dot(&r, &r);
 

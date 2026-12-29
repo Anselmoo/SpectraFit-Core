@@ -85,9 +85,9 @@ def three_fits(x: np.ndarray, y: np.ndarray) -> dict[str, FitResult]:
     """
     data = MeasurementData(x=x.tolist(), y=y.tolist())
     return {
-        "reported": fit(build_graph(50.0, -3.9, 0.05), data, FitOptions(solver="lm")),
+        "reported": fit(build_graph(0.02, 3.5, 0.1), data, FitOptions(solver="lm")),
         "silent": fit(build_graph(3.0, -3.9, 0.8), data, FitOptions(solver="lm")),
-        "recovered": fit(build_graph(3.0, -3.9, 0.8), data, FitOptions(solver="global")),
+        "recovered": fit(build_graph(3.0, -3.9, 0.8), data, FitOptions(solver="global", seed=0)),
     }
 
 
@@ -118,7 +118,7 @@ def inspect(results: dict[str, FitResult], y: np.ndarray) -> None:
 
     reported, silent, recovered = results["reported"], results["silent"], results["recovered"]
 
-    # The guard fires: amplitude collapsed under 1% of max|y| with r^2 < 0.
+    # The guard fires: amplitude under 1% of max|y| with r^2 < 0.
     assert not reported.success
     assert "degenerate_fit" in reported.message
     assert reported.r_squared < 0

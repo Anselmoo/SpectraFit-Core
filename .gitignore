@@ -201,11 +201,18 @@ docs/tutorials/gallery/_static/
 docs/performance/index.md
 overrides/_generated/hero-proof.html
 
+# Same rule: written by docs/_render_status.py from the package version.
+overrides/_generated/status-*.html
+
 # Same rule, same reason: the 0-2 SVG figures docs/_render_benchmark_summary.py
-# renders from the manifest alongside the two files above (gap B9) — build
+# renders from the manifest alongside the two files above — build
 # output regenerated on every docs build, not source, and absent entirely
 # when no manifest was found.
 docs/performance/_figures/
+
+# Same rule, same reason: written by docs/_render_catalogue.py and docs/_render_examples.py.
+docs/includes/*.generated.txt
+docs/catalogue.json
 
 # mypy
 .mypy_cache/
@@ -346,6 +353,12 @@ tests/speedboat/reports/
 # Logs
 logs
 *.log
+# The hooks write these on each machine; only the README and the scripts are tracked.
+.claude/audit/*
+!.claude/audit/README.md
+!.claude/audit/*.sh
+# Settings of one machine
+*.local.*
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

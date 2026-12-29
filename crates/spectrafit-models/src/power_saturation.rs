@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::partials::{for_rows, Partials, Tangent};
+use crate::{DerivativeRule, Model};
 
 /// Power-law saturation: `amplitude · (1 − (1 + rate·x/2)^(−2))`
 ///
@@ -25,24 +27,26 @@ impl Model for PowerSaturation {
         p[0] * (1.0 - u.powi(-2))
     }
 
-    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut Partials<'_>) {
         let xi = x[0];
         let u = 1.0 + p[1] * xi / 2.0;
         let u_neg2 = u.powi(-2);
         let u_neg3 = u.powi(-3);
-        out[0] = 1.0 - u_neg2; // ∂y/∂amplitude = 1 − (1+rate·x/2)^−2
-        out[1] = p[0] * xi * u_neg3; // ∂y/∂rate      = amplitude·x·(1+rate·x/2)^−3
+        out.set(0, || 1.0 - u_neg2); // ∂y/∂amplitude = 1 − (1+rate·x/2)^−2
+        out.set(1, || p[0] * xi * u_neg3); // ∂y/∂rate      = amplitude·x·(1+rate·x/2)^−3
     }
 
-    fn jacobian(&self, x: &[f64], p: &[f64]) -> Vec<f64> {
-        let xi = x[0];
-        let u = 1.0 + p[1] * xi / 2.0;
-        let u_neg2 = u.powi(-2);
-        let u_neg3 = u.powi(-3);
-        vec![
-            1.0 - u_neg2,       // ∂y/∂amplitude
-            p[0] * xi * u_neg3, // ∂y/∂rate
-        ]
+    fn feature_scales(&self, p: &[f64]) -> Vec<f64> {
+        vec![size_or(p[0], 1.0), size_or(p[1], 1.0)]
+    }
+
+    /// `amplitude` is the plateau.
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -58,22 +62,23 @@ impl Model for PowerSaturation {
         }
     }
 
-    fn jac_slice_into(&self, xs: &[f64], params: &[f64], out: &mut [f64]) {
-        debug_assert_eq!(out.len(), xs.len() * 2);
+    fn jac_slice_into(&self, xs: &[f64], params: &[f64], tangents: &[Tangent], out: &mut [f64]) {
+        debug_assert_eq!(out.len(), xs.len() * tangents.len());
         let (amplitude, rate) = (params[0], params[1]);
-        for (i, &xi) in xs.iter().enumerate() {
+        for_rows::<2, _>(xs.iter(), tangents, out, |&xi, out| {
             let u = 1.0 + rate * xi / 2.0;
             let u_neg2 = u.powi(-2);
             let u_neg3 = u.powi(-3);
-            out[i * 2] = 1.0 - u_neg2; // ∂y/∂amplitude
-            out[i * 2 + 1] = amplitude * xi * u_neg3; // ∂y/∂rate
-        }
+            out.set(0, || 1.0 - u_neg2); // ∂y/∂amplitude
+            out.set(1, || amplitude * xi * u_neg3); // ∂y/∂rate
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     fn model() -> PowerSaturation {
@@ -108,11 +113,6 @@ mod tests {
         assert_eq!(j.len(), 2);
     }
 
-    // Central-difference (O(h^2)) sweep over three parameter regimes and
-    // several x-points, replacing the old single-point forward differences
-    // (h=1e-6/1e-8, epsilon=1e-5/1e-4). Each test keeps its name
-    // (traceability) but now checks only its own parameter index across the
-    // full regime/x-point grid.
     const POWER_SAT_REGIMES: [[f64; 2]; 3] = [
         [10.0, 0.001], // nominal (slow rate, mirrors Misra1b scale)
         [1e-3, 1e-4],  // small amplitude/rate
@@ -123,14 +123,8 @@ mod tests {
     fn check_power_sat_param_central_diff(idx: usize) {
         for p in POWER_SAT_REGIMES {
             for &x in &POWER_SAT_XS {
-                let j = model().jacobian(&[x], &p);
-                let h = 1e-6 * p[idx].abs().max(1.0);
-                let mut pp = p;
-                pp[idx] += h;
-                let mut pm = p;
-                pm[idx] -= h;
-                let fd = (model().eval(&[x], &pp) - model().eval(&[x], &pm)) / (2.0 * h);
-                assert_relative_eq!(j[idx], fd, epsilon = 1e-7, max_relative = 1e-6);
+                let errors = difference_errors(&model(), &[x], &p);
+                assert!(errors[idx] < 1e-6, "{p:?} at {x:?}: {errors:?}");
             }
         }
     }
@@ -145,17 +139,6 @@ mod tests {
     #[test]
     fn jacobian_numerical_rate() {
         check_power_sat_param_central_diff(1);
-    }
-
-    #[test]
-    fn jacobian_into_matches_jacobian() {
-        let x = &[5.0f64];
-        let p = [300.0, 0.0004];
-        let j_vec = model().jacobian(x, &p);
-        let mut out = [0.0_f64; 2];
-        model().jacobian_into(x, &p, &mut out);
-        assert_relative_eq!(out[0], j_vec[0], epsilon = 1e-12);
-        assert_relative_eq!(out[1], j_vec[1], epsilon = 1e-12);
     }
 
     #[test]
@@ -175,7 +158,7 @@ mod tests {
         let p = [300.0, 0.0004];
         let n = xs.len();
         let mut out = vec![0.0_f64; n * 2];
-        model().jac_slice_into(&xs, &p, &mut out);
+        model().jac_slice_into(&xs, &p, &[Tangent::Unit; 2], &mut out);
         for (i, xi) in xs.iter().enumerate() {
             let j = model().jacobian(&[*xi], &p);
             for k in 0..2 {

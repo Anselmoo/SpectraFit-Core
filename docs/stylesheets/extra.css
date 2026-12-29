@@ -1,5 +1,5 @@
 /*
- * spectrafit-core docs — SpectraFit Design System re-skin manifest.
+ * The list of stylesheets of the spectrafit-core documentation.
  *
  * Pure @import manifest: every rule lives in one of the modular files under
  * docs/stylesheets/{tokens,typography,components,pages,utilities}/; nothing
@@ -17,10 +17,10 @@
  */
 @import "tokens/palette.css";
 @import "typography/type.css";
+@import "components/corners.css";
 @import "components/header.css";
 @import "components/nav.css";
 @import "components/code.css";
-@import "components/admonitions.css";
 @import "components/tables.css";
 @import "components/solver.css";
 @import "components/buttons.css";
@@ -29,11 +29,16 @@
 @import "components/abbr.css";
 @import "components/footer-columns.css";
 @import "components/see-also.css";
+@import "components/steps.css";
+@import "components/pick.css";
+@import "components/shared.css";
 @import "pages/hero.css";
 @import "pages/layout.css";
 @import "pages/section-hero.css";
 @import "pages/section-cards.css";
 @import "pages/gallery.css";
+@import "pages/catalogue.css";
+@import "components/pictures.css";
 @import "utilities/scrollbar.css";
 @import "utilities/focus.css";
 @import "utilities/motion.css";

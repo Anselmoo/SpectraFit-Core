@@ -1,9 +1,9 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)"
-            srcset="https://raw.githubusercontent.com/Anselmoo/SpectraFit-Core/main/docs/images/hero-spectral-field-dark.svg">
-    <img alt="SpectraFit-Core — spectral field"
-         src="https://raw.githubusercontent.com/Anselmoo/SpectraFit-Core/main/docs/images/hero-spectral-field-light.svg"
+            srcset="https://raw.githubusercontent.com/Anselmoo/SpectraFit-Core/main/docs/images/readme-dark.png">
+    <img alt="SpectraFit-Core"
+         src="https://raw.githubusercontent.com/Anselmoo/SpectraFit-Core/main/docs/images/readme-light.png"
          width="100%">
   </picture>
 </p>
@@ -12,16 +12,16 @@
 
 > High-performance numerical curve fitting — a Rust kernel with analytical
 > Jacobians, Pydantic-typed schemas, and a **self-auditing benchmark** that
-> audits its own credibility against independent oracles (lmfit, JAX, scipy) and
-> NIST StRD certified values.
+> checks its results against independent libraries (lmfit, SciPy, and JAX where
+> it is installed) and certified values of NIST StRD.
 
-![status: beta](https://img.shields.io/badge/status-beta-yellow)
+![status: alpha](https://img.shields.io/badge/status-alpha-orange)
 ![license: MIT](https://img.shields.io/badge/license-MIT-blue)
 ![python: 3.13+](https://img.shields.io/badge/python-3.13%2B-blue)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23043544.svg)](https://doi.org/10.5281/zenodo.23043544)
 [![SoftwareX](https://img.shields.io/badge/SoftwareX-10.1016%2Fj.softx.2026.103310-blue)](https://doi.org/10.1016/j.softx.2026.103310)
 
-> **Status: beta (`0.1.3`).** APIs and the benchmark contract may still change before the stable 1.0 release. See [LIMITATIONS.md](LIMITATIONS.md) for disclosed gaps.
+> **Status: alpha (0.2.0a1).** **Stable: 0.1.3.** The alpha is for testing; its interfaces and the benchmark contract may still change. See [LIMITATIONS.md](LIMITATIONS.md) for disclosed gaps.
 
 **Reproducibility archive:** results and figures regenerated from the published release, [doi:10.5281/zenodo.23171640](https://doi.org/10.5281/zenodo.23171640).
 
@@ -44,6 +44,11 @@ visibly discloses what it has *not* verified.
 ```bash
 pip install spectrafit-core   # or: uv add spectrafit-core
 ```
+
+> `pip install spectrafit-core` gives the stable version 0.1.3; its documentation is at tag
+> [v0.1.3](https://github.com/Anselmoo/SpectraFit-Core/tree/v0.1.3). This page describes 0.2.0a1, an alpha for
+> testing. It is installed by its exact version: `pip install spectrafit-core==0.2.0a1`. With `--pre`, `pip` takes the
+> newest version, pre-releases included, and does the same for the dependencies.
 
 To build from source (Rust toolchain + maturin required):
 
@@ -87,16 +92,16 @@ This is deterministic (seeded RNG) and recovers the true amplitude/center/sigma
 (3.0, 0.5, 1.2) to within about one standard error, with `r_squared` ≈ 0.998:
 
 ```text
-{'peak1.sigma': ParameterResult(value=1.2024163241228947, ..., stderr=0.004211511681961483),
- 'peak1.center': ParameterResult(value=0.49756589193680784, ..., stderr=0.004211469158787863),
- 'peak1.amplitude': ParameterResult(value=2.997594452290324, ..., stderr=0.00909249987508253)}
+{'peak1.amplitude': ParameterResult(value=2.997594452290324, ..., stderr=0.00909249987508253, ...),
+ 'peak1.center': ParameterResult(value=0.49756589193680784, ..., stderr=0.004211469158787861, ...),
+ 'peak1.sigma': ParameterResult(value=1.2024163241228947, ..., stderr=0.004211511681961484, ...)}
 0.9979075074894731
 ```
 
 > The block above is reformatted for readability: `print` emits it as one long
 > line, and dict ordering is an implementation detail — your keys may appear in a
-> different order. The values are what matter, and they are reproducible: the
-> example seeds its RNG.
+> different order. The values are what matter, and they are reproducible to about
+> 14 digits: the example seeds its RNG, and the last digits depend on the machine.
 
 ## Benchmark
 
@@ -107,7 +112,7 @@ The benchmark (`python/oracles/`) fits the same problems with **spectrafit**
 
 - **Cases:** a deterministic catalogue defined in `python/oracles/cases.py`
   (`CATEGORY_REGISTRY`: easy, complex, scaling, lineshapes, reality, edge,
-  optfn, fixed, tied). Every case can be opened on its own in the report.
+  optfn, robust, fixed, tied, kinetics). Every case can be opened on its own in the report.
 - **Showcases:** a 3-D fit with the native `gaussian_nd` kernel and a joint
   multi-spectrum fit with `GlobalFitGraph` (shared centres and widths,
   per-spectrum amplitudes).
@@ -141,16 +146,19 @@ The latest run resolves via `oracles.reports.latest_results(category)`.
 
 ### Regression gate
 
-`benchmark_gate` (and CI) always checks three axes — spectrafit must not
-become **slower than lmfit overall** (geomean speedup < 1×), must not
+`benchmark_gate` (and CI) always checks that spectrafit does not
+become **slower than lmfit overall** (geomean speedup < 1×), does not
 **break accuracy parity** (max |Δr²| > 1e-3 on the LM-family cases; the
 multimodal `optfn`/global category is excluded since two stochastic global
-optimizers legitimately reach different optima), and must not **regress any
-backend's convergence**. Up to four more axes are appended only when their
-backing evidence exists (self-perf, model-selection, σ-calibration, speed
-inference) — the gate is never a fixed axis count. See
-[Why SpectraFit-Core](docs/why-spectrafit-core.md), "A benchmark that
-verifies itself" section, for the full axis-by-axis description.
+optimizers legitimately reach different optima), and does not **regress any
+backend's convergence**. It also stops when the run's own statistics fail:
+the reported standard errors do not describe the scatter of the results
+(σ-calibration), or the speed-up is not established over the cases (speed
+inference). A run without that evidence is not stopped; the gate names the
+check as "not checked". With a pinned baseline it also compares the speed
+with the pinned run. See
+[The regression gate](docs/contributor-guide/benchmark-engine.md#the-regression-gate)
+for each check.
 
 ### Web report
 
@@ -189,9 +197,8 @@ the TS types from the live OpenAPI schema: `uv run poe serve` then
 
 Contributions of any size are welcome — issues and pull requests here; see
 [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, conventions, and the
-PR process. SpectraFit-Core is also developed on the
-[MPCDF GitLab](https://gitlab.mpcdf.mpg.de); changes from both places are kept
-in sync automatically.
+PR process. The project is also developed on a GitLab server of its
+maintainers; changes from both places are kept in sync.
 
 ## Citing
 
@@ -224,5 +231,7 @@ resolves to the latest version.
 
 ## License
 
-[MIT](LICENSE) © Anselm Hahn. See also [CONTRIBUTING.md](CONTRIBUTING.md),
+The code of this project is under the [MIT licence](LICENSE), © Anselm Hahn. The wheels also contain
+third-party code under other permissive licences and the MPL 2.0; its notices are in
+[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). See also [CONTRIBUTING.md](CONTRIBUTING.md),
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md).

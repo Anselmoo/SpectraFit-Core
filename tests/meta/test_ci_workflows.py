@@ -12,6 +12,7 @@ Two failures these pin, both found on the public mirror:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
@@ -118,3 +119,33 @@ def test_status_descriptions_carry_no_emoji() -> None:
     for line in text.splitlines():
         if "description=" in line or 'gate("' in line:
             assert not re.search(r"[\U00010000-\U0010FFFF]", line), line.strip()
+
+
+def test_macos_job_runs_the_tests_of_the_exponential_backend() -> None:
+    """Only macOS compiles the Accelerate backend, so only a macOS job can test it."""
+    job = _load("ci.yml")["jobs"]["macos-check"]
+    assert job["runs-on"] == "macos-latest"
+    commands = [step.get("run", "").strip() for step in job["steps"]]
+    assert "cargo test --locked -p spectrafit-models --lib math_backend::tests" in commands
+    # A filter that matches nothing passes, so the test has to be where the filter looks.
+    source = _WORKFLOWS.parents[1] / "crates" / "spectrafit-models" / "src" / "math_backend.rs"
+    tests = source.read_text(encoding="utf-8").partition("mod tests {")[2]
+    assert "fn pieces_have_the_bits_of_the_whole_slice()" in tests
+
+
+def test_every_workflow_installs_uv_with_the_pinned_action() -> None:
+    """One commit of the action everywhere, and no script piped from the network into a shell."""
+    texts = {path.name: path.read_text(encoding="utf-8") for path in _WORKFLOWS.glob("*.yml")}
+    assert [
+        name for name, text in texts.items() if re.search(r"curl[^\n]*\|\s*(ba)?sh", text)
+    ] == []
+    uses = {
+        name: re.findall(r"uses: astral-sh/setup-uv@(\S+)", text) for name, text in texts.items()
+    }
+    pins = {pin for found in uses.values() for pin in found}
+    assert len(pins) == 1
+    assert re.fullmatch(r"[0-9a-f]{40}", pins.pop())
+    runs_uv = {
+        name for name, text in texts.items() if re.search(r"(?m)^[^#\n]*\buv (run|sync)\b", text)
+    }
+    assert {name for name in runs_uv if not uses[name]} == set()

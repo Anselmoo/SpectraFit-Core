@@ -16,7 +16,7 @@ cards:
   - title: "Parameter model"
     icon: lucide/sliders
     link: explanation/parameter-model/
-  - title: "Solver front-end & post-fit statistics"
+  - title: "What the numbers of a fit mean"
     icon: lucide/route
     link: explanation/solver-selection/
   - title: "NIST StRD validation"

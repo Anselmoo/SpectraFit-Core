@@ -43,6 +43,10 @@ REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo ".")
 HOOKS_DIR="${REPO_ROOT}/.claude/hooks"
 AUDIT_DIR="${REPO_ROOT}/.claude/audit"
 HOOK_FILE="${HOOKS_DIR}/${HOOK_NAME}.sh"
+# The checks that guard the product live beside the other scripts.
+if [ ! -f "${HOOK_FILE}" ] && [ -f "${REPO_ROOT}/scripts/checks/${HOOK_NAME}.sh" ]; then
+    HOOK_FILE="${REPO_ROOT}/scripts/checks/${HOOK_NAME}.sh"
+fi
 
 # Create audit directory if needed
 mkdir -p "${AUDIT_DIR}"

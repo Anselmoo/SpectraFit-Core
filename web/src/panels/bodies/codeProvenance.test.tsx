@@ -1,7 +1,7 @@
 /**
- * Wave B1 — code-provenance + winner-why panel tests.
+ * Code-provenance + winner-why panel tests.
  *
- * TDD red-first: verifies the provenanceBody function renders winnerReason,
+ * Verifies the provenanceBody function renders winnerReason,
  * modelSourceFile, modelFormula, and per-backend convergenceEfficiency /
  * illConditioned when present — and renders nothing when all fields are absent.
  */
@@ -225,10 +225,10 @@ describe("provenanceBody — gated-on-data null return", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Tests: empty / not-recorded state reads like a human wrote it (Kare)
+// Tests: empty / not-recorded state reads like a human wrote it
 // ---------------------------------------------------------------------------
 
-describe("provenanceBody — Kare: empty state is human-readable", () => {
+describe("provenanceBody — empty state is human-readable", () => {
   it("absent convergenceEfficiency does not show a raw null or dash placeholder", () => {
     const report = makeReport({
       modelSourceFile: "crates/spectrafit-models/src/gaussian.rs",
@@ -243,7 +243,7 @@ describe("provenanceBody — Kare: empty state is human-readable", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fix D — Wave C1: redChi2Weighted + metricUndefinedReason
+// redChi2Weighted + metricUndefinedReason
 // ---------------------------------------------------------------------------
 
 function makeReportWithChi2(opts: {
@@ -270,7 +270,7 @@ function makeReportWithChi2(opts: {
   return { ...base, suite } as unknown as BenchReport;
 }
 
-describe("provenanceBody — Fix D: redChi2Weighted + metricUndefinedReason", () => {
+describe("provenanceBody — redChi2Weighted + metricUndefinedReason", () => {
   it("renders redChi2Weighted per backend when present (not null)", () => {
     const report = makeReportWithChi2({ redChi2Weighted: 1.23 });
     const node = provenanceBody(report, baseCtx);

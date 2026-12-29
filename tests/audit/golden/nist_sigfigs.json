@@ -1,0 +1,53 @@
+{
+  "quantity": "smallest -log10 relative error over the parameters of a dataset (run_nist_validation), rounded down to one decimal",
+  "sig_figs": {
+    "linux-x86_64": {
+      "Gauss1": 10.5,
+      "Gauss2": 9.9,
+      "Gauss3": 8.8,
+      "Lanczos1": 10.5,
+      "BoxBOD": 7.1,
+      "Misra1a": 10.4,
+      "Misra1b": 8.0,
+      "MGH17": 8.5,
+      "Bennett5": 8.2,
+      "MGH09": 6.4,
+      "Lanczos2": 7.9,
+      "Lanczos3": 7.8,
+      "Eckerle4": 9.5,
+      "Roszman1": 8.1,
+      "DanWood": 10.5,
+      "Kirby2": 7.3,
+      "Hahn1": 8.5,
+      "Thurber": 6.4,
+      "Rat42": 8.5,
+      "Rat43": 7.0,
+      "Chwirut1": 7.3,
+      "Chwirut2": 7.1
+    },
+    "macos-arm64": {
+      "Gauss1": 10.5,
+      "Gauss2": 9.9,
+      "Gauss3": 8.8,
+      "Lanczos1": 10.5,
+      "BoxBOD": 7.1,
+      "Misra1a": 10.2,
+      "Misra1b": 10.3,
+      "MGH17": 8.5,
+      "Bennett5": 8.5,
+      "MGH09": 6.4,
+      "Lanczos2": 10.3,
+      "Lanczos3": 7.8,
+      "Eckerle4": 9.5,
+      "Roszman1": 8.1,
+      "DanWood": 10.5,
+      "Kirby2": 8.4,
+      "Hahn1": 7.0,
+      "Thurber": 6.4,
+      "Rat42": 8.5,
+      "Rat43": 7.0,
+      "Chwirut1": 7.3,
+      "Chwirut2": 7.1
+    }
+  }
+}

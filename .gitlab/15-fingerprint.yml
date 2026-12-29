@@ -91,7 +91,7 @@ fingerprint:python-static:
       # PyO3 boundary + Python<->Rust schema-sync hooks: both are pure
       # grep/awk/stdlib-AST, no build required, so they cost ~0s here and
       # catch the two classes of cross-language drift CLAUDE.md's
-      # `pre-merge-pyO3` / `pre-merge-schema-sync` rows describe — today
-      # only wired into local pre-commit/pre-push, not CI.
-      bash .claude/hooks/pre-merge-pyO3.sh
-      bash .claude/hooks/pre-merge-schema-sync.sh
+      # `pre-merge-pyO3` / `pre-merge-schema-sync` rows describe. The
+      # local pre-commit and pre-push hooks run them too.
+      bash scripts/checks/pre-merge-pyO3.sh
+      bash scripts/checks/pre-merge-schema-sync.sh

@@ -6,7 +6,7 @@ set -euo pipefail
 # Runs `cargo check --workspace --quiet` to surface cross-crate breakage at
 # edit time rather than 30 min later when maturin develop is invoked.
 #
-# Motivation: Cycle 21 — a new field on FitResultSpec was added but
+# Motivation: a new field on FitResultSpec was added but
 # crates/spectrafit-varpro/src/solver.rs was not updated; error surfaced via pytest.
 # A 3 s warm-cache cargo check catches this immediately.
 
@@ -103,7 +103,7 @@ if proc.returncode != 0:
         f"[cargo-check] WARNING: `cargo check --workspace` failed after editing {normalized}.\n"
         f"{hint_str}"
         f"  This edit may have broken a cross-crate dependency (e.g. a struct field added\n"
-        f"  in one crate but not yet updated in a dependent crate — cf. Cycle 21 / FitResultSpec).\n"
+        f"  in one crate but not yet updated in a dependent crate, as once with FitResultSpec).\n"
         f"  Run `cargo check --workspace` locally to see the full error, then fix before\n"
         f"  invoking `maturin develop` or `uv run pytest`.\n"
         f"\n"

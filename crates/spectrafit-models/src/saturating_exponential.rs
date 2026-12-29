@@ -1,5 +1,7 @@
-use crate::math_backend::batch_exp;
-use crate::Model;
+use crate::math_backend::exp_in_pieces;
+use crate::numdiff::size_or;
+use crate::partials::{for_rows, Partials, Tangent};
+use crate::{DerivativeRule, Model};
 
 /// Saturating exponential: `amplitude · (1 − exp(−rate · x))`
 ///
@@ -21,20 +23,24 @@ impl Model for SaturatingExponential {
         p[0] * (1.0 - (-p[1] * xi).exp())
     }
 
-    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut Partials<'_>) {
         let xi = x[0];
         let e = (-p[1] * xi).exp();
-        out[0] = 1.0 - e; // ∂y/∂amplitude = 1 − exp(−rate·x)
-        out[1] = p[0] * xi * e; // ∂y/∂rate      = amplitude · x · exp(−rate·x)
+        out.set(0, || 1.0 - e); // ∂y/∂amplitude = 1 − exp(−rate·x)
+        out.set(1, || p[0] * xi * e); // ∂y/∂rate      = amplitude · x · exp(−rate·x)
     }
 
-    fn jacobian(&self, x: &[f64], p: &[f64]) -> Vec<f64> {
-        let xi = x[0];
-        let e = (-p[1] * xi).exp();
-        vec![
-            1.0 - e,       // ∂y/∂amplitude
-            p[0] * xi * e, // ∂y/∂rate
-        ]
+    fn feature_scales(&self, p: &[f64]) -> Vec<f64> {
+        vec![size_or(p[0], 1.0), size_or(p[1], 1.0)]
+    }
+
+    /// `amplitude` is the plateau.
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -44,30 +50,38 @@ impl Model for SaturatingExponential {
     fn eval_slice_into(&self, xs: &[f64], params: &[f64], out: &mut [f64]) {
         debug_assert_eq!(out.len(), xs.len());
         let (amplitude, rate) = (params[0], params[1]);
-        let args: Vec<f64> = xs.iter().map(|xi| -rate * xi).collect();
-        let mut exps = vec![0.0_f64; xs.len()];
-        batch_exp(&mut exps, &args);
-        for (slot, e) in out.iter_mut().zip(exps.iter()) {
-            *slot = amplitude * (1.0 - e);
-        }
+        exp_in_pieces(
+            xs,
+            |x| [-rate * x],
+            |at, [exps]| {
+                for (slot, e) in out[at].iter_mut().zip(exps) {
+                    *slot = amplitude * (1.0 - e);
+                }
+            },
+        );
     }
 
-    fn jac_slice_into(&self, xs: &[f64], params: &[f64], out: &mut [f64]) {
-        debug_assert_eq!(out.len(), xs.len() * 2);
+    fn jac_slice_into(&self, xs: &[f64], params: &[f64], tangents: &[Tangent], out: &mut [f64]) {
+        debug_assert_eq!(out.len(), xs.len() * tangents.len());
         let (amplitude, rate) = (params[0], params[1]);
-        let args: Vec<f64> = xs.iter().map(|xi| -rate * xi).collect();
-        let mut exps = vec![0.0_f64; xs.len()];
-        batch_exp(&mut exps, &args);
-        for (i, (xi, e)) in xs.iter().zip(exps.iter()).enumerate() {
-            out[i * 2] = 1.0 - e; // ∂y/∂amplitude
-            out[i * 2 + 1] = amplitude * xi * e; // ∂y/∂rate
-        }
+        exp_in_pieces(
+            xs,
+            |x| [-rate * x],
+            |at, [exps]| {
+                let rows = &mut out[2 * at.start..2 * at.end];
+                for_rows::<2, _>(xs[at].iter().zip(exps), tangents, rows, |(xi, e), out| {
+                    out.set(0, || 1.0 - e); // ∂y/∂amplitude
+                    out.set(1, || amplitude * xi * e); // ∂y/∂rate
+                });
+            },
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     fn model() -> SaturatingExponential {
@@ -102,10 +116,6 @@ mod tests {
         assert_eq!(j.len(), 2);
     }
 
-    // Central-difference (O(h^2)) sweep over three parameter regimes and
-    // several x-points, replacing the old single-point forward difference
-    // (h=1e-6, epsilon=1e-5). Each test keeps its name (traceability) but
-    // now checks only its own parameter index across the full grid.
     const SAT_EXP_REGIMES: [[f64; 2]; 3] = [
         [3.0, 0.5],   // nominal
         [1e-3, 1e-3], // small amplitude/rate
@@ -116,14 +126,8 @@ mod tests {
     fn check_sat_exp_param_central_diff(idx: usize) {
         for p in SAT_EXP_REGIMES {
             for &x in &SAT_EXP_XS {
-                let j = model().jacobian(&[x], &p);
-                let h = 1e-6 * p[idx].abs().max(1.0);
-                let mut pp = p;
-                pp[idx] += h;
-                let mut pm = p;
-                pm[idx] -= h;
-                let fd = (model().eval(&[x], &pp) - model().eval(&[x], &pm)) / (2.0 * h);
-                assert_relative_eq!(j[idx], fd, epsilon = 1e-7, max_relative = 1e-6);
+                let errors = difference_errors(&model(), &[x], &p);
+                assert!(errors[idx] < 1e-6, "{p:?} at {x:?}: {errors:?}");
             }
         }
     }
@@ -136,17 +140,6 @@ mod tests {
     #[test]
     fn jacobian_numerical_rate() {
         check_sat_exp_param_central_diff(1);
-    }
-
-    #[test]
-    fn jacobian_into_matches_jacobian() {
-        let x = &[2.0f64];
-        let p = [3.0, 0.5];
-        let j_vec = model().jacobian(x, &p);
-        let mut out = [0.0_f64; 2];
-        model().jacobian_into(x, &p, &mut out);
-        assert_relative_eq!(out[0], j_vec[0], epsilon = 1e-12);
-        assert_relative_eq!(out[1], j_vec[1], epsilon = 1e-12);
     }
 
     #[test]
@@ -166,7 +159,7 @@ mod tests {
         let p = [3.0, 0.5];
         let n = xs.len();
         let mut out = vec![0.0_f64; n * 2];
-        model().jac_slice_into(&xs, &p, &mut out);
+        model().jac_slice_into(&xs, &p, &[Tangent::Unit; 2], &mut out);
         for (i, xi) in xs.iter().enumerate() {
             let j = model().jacobian(&[*xi], &p);
             for k in 0..2 {

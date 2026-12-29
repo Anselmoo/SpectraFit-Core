@@ -289,7 +289,7 @@ export function pullsBody(report: BenchReport, ctx: PanelCtx): ReactNode {
 export function convergenceBody(report: BenchReport, ctx: PanelCtx): ReactNode {
   const f = selectedCase(report, ctx);
   if (f == null) return null;
-  // Derive which backends have reconstructed histories for this case (EF-PLOTS-08:
+  // Derive which backends have reconstructed histories for this case (
   // never hardcode backend ids — derive from the data so captions stay accurate
   // as the solver roster evolves).
   const series = convSeries(f, ctx.solverIds);
@@ -520,7 +520,7 @@ export function accuracyBody(report: BenchReport, ctx: PanelCtx): ReactNode {
           fontFamily: "var(--font-mono)",
         }}
       >
-        reduced χ² ≈ 1 is the target; dashed line marks 1. Distribution over repetitions (p5–p75, IQR box, median tick).
+        Distribution over repetitions (p5–p75, IQR box, median tick). The value is not divided by the noise, so compare the backends with each other, not with 1.
       </p>
     </>
   );

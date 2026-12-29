@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Proper Pseudo-Voigt: `η · L(x) + (1 − η) · G(x)`
 ///
@@ -27,43 +29,8 @@ impl Model for PseudoVoigt {
         a * (eta * l + (1.0 - eta) * g)
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let (a, c, sigma, raw_eta) = (params[0], params[1], params[2], params[3]);
-        // η is clamped to [0,1] in eval; clamp here too so the analytic Jacobian
-        // is consistent with the (clamped) value, and zero ∂/∂fraction outside the
-        // bound where the clamped output is constant in fraction.
-        let eta = raw_eta.clamp(0.0, 1.0);
-        let in_range = (0.0..=1.0).contains(&raw_eta);
-        let dx = x[0] - c;
-        let dx2 = dx * dx;
-        let s2 = sigma * sigma;
-
-        let g = (-dx2 / (2.0 * s2)).exp();
-        let denom = 1.0 + dx2 / s2;
-        let l = 1.0 / denom;
-        let mix = eta * l + (1.0 - eta) * g;
-
-        // ∂/∂amplitude
-        let da = mix;
-
-        // ∂/∂center
-        let dg_dc = g * dx / s2;
-        let dl_dc = 2.0 * dx / (s2 * denom * denom);
-        let dc = a * (eta * dl_dc + (1.0 - eta) * dg_dc);
-
-        // ∂/∂sigma
-        let dg_ds = g * dx2 / (s2 * sigma);
-        let dl_ds = 2.0 * dx2 / (s2 * sigma * denom * denom);
-        let ds = a * (eta * dl_ds + (1.0 - eta) * dg_ds);
-
-        // ∂/∂fraction (eta): zero outside the clamp where the output is flat.
-        let df = if in_range { a * (l - g) } else { 0.0 };
-
-        vec![da, dc, ds, df]
-    }
-
     #[inline]
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let (a, c, sigma, raw_eta) = (params[0], params[1], params[2], params[3]);
         let eta = raw_eta.clamp(0.0, 1.0);
         let in_range = (0.0..=1.0).contains(&raw_eta);
@@ -78,10 +45,28 @@ impl Model for PseudoVoigt {
         let dl_dc = 2.0 * dx / (s2 * denom2);
         let dg_ds = g * dx2 / (s2 * sigma);
         let dl_ds = 2.0 * dx2 / (s2 * sigma * denom2);
-        out[0] = eta * l + (1.0 - eta) * g;
-        out[1] = a * (eta * dl_dc + (1.0 - eta) * dg_dc);
-        out[2] = a * (eta * dl_ds + (1.0 - eta) * dg_ds);
-        out[3] = if in_range { a * (l - g) } else { 0.0 };
+        out.set(0, || eta * l + (1.0 - eta) * g);
+        out.set(1, || a * (eta * dl_dc + (1.0 - eta) * dg_dc));
+        out.set(2, || a * (eta * dl_ds + (1.0 - eta) * dg_ds));
+        out.set(3, || if in_range { a * (l - g) } else { 0.0 });
+    }
+
+    /// The curve is linear in `fraction` between its bounds 0 and 1.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma) = (params[0], params[2].abs());
+        vec![size_or(a, 1.0), sigma, sigma, 1.0]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
+    }
+
+    fn varpro_columns(&self) -> Option<Vec<usize>> {
+        Some(vec![0])
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -97,6 +82,7 @@ impl Model for PseudoVoigt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     #[test]
@@ -121,11 +107,7 @@ mod tests {
 
     #[test]
     fn jacobian_finite_diff_check() {
-        // Upgraded from a single-point forward difference (h=1e-5,
-        // epsilon=1e-4) to a central difference (O(h^2)) swept over three
-        // parameter regimes and several x-points relative to the centre,
-        // keeping the mixing fraction inside [0,1] (the clamp boundary is
-        // covered separately by `fraction_clamped_to_unit_interval`).
+        // `fraction` stays inside (0, 1); `fraction_clamped_to_unit_interval` covers the bounds.
         let param_sets = [
             [2.0, 0.3, 0.9, 0.4],   // nominal
             [1e-3, 0.0, 0.05, 0.2], // small amplitude/width
@@ -135,15 +117,11 @@ mod tests {
             let (c, sigma) = (p[1], p[2]);
             for &mult in &[-3.0_f64, -1.0, -0.1, 0.0, 0.1, 1.0, 3.0] {
                 let x = [c + mult * sigma];
-                let j_anal = PseudoVoigt.jacobian(&x, &p);
-                for i in 0..p.len() {
-                    let h = 1e-6 * p[i].abs().max(1.0);
-                    let (mut a, mut b) = (p, p);
-                    a[i] += h;
-                    b[i] -= h;
-                    let fd = (PseudoVoigt.eval(&x, &a) - PseudoVoigt.eval(&x, &b)) / (2.0 * h);
-                    assert_relative_eq!(j_anal[i], fd, epsilon = 1e-7, max_relative = 1e-6);
-                }
+                let errors = difference_errors(&PseudoVoigt, &x, &p);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{p:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }

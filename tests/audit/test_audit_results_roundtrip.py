@@ -48,7 +48,7 @@ def _case_id(p: Path) -> str:
 
 def _assert_canonical_roundtrip(path: Path) -> None:
     raw = json.loads(path.read_text())
-    # Runs predating a later schema bump (e.g. SP-3's 1.5→1.6 time_resolved→
+    # Runs predating a later schema bump (e.g. the 1.5→1.6 time_resolved→
     # global_fit rename) are legitimately non-canonical on disk: migrate to the
     # current schema first. Migration *correctness* is pinned in test_migrate;
     # here we check the contract's parse→emit behaviour on the current form.

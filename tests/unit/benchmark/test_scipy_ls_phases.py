@@ -296,6 +296,9 @@ def test_shape_bounds_table_pins_long_tail_values() -> None:
         "nu": (0.5, 200.0),
         "q": (-100.0, 100.0),
         "k": (-50.0, 50.0),
+        "asymmetry": (-50.0, 50.0),
+        "x_half": (1e-6, 1e6),
+        "n": (-50.0, 50.0),
     }
 
 

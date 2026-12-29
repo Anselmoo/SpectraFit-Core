@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { pullSeries } from "./pulls";
 
-// Honest-null fixture: σ-less backend emits coverage:null (EF-PY-06)
+// Honest-null fixture: σ-less backend emits coverage:null
 const fNull = { profiles:{ real:{uncertainty:{pulls:[0.1,-0.2,1.3],coverage:0.66,sigma:[0.2]}},
                             sigmaless:{uncertainty:{pulls:null,coverage:null,sigma:null}} } };
 
@@ -16,7 +16,7 @@ const fUndefinedCoverage = { profiles:{
 } };
 
 describe("pullSeries",()=>{
-  it("treats coverage===null as absent (honest null sentinel, EF-PY-06)",()=>{
+  it("treats coverage===null as absent (honest null sentinel)",()=>{
     const s = pullSeries(fNull as any, ["real","sigmaless"]);
     expect(s.find(x=>x.backend==="real")!.absent).toBe(false);
     expect(s.find(x=>x.backend==="sigmaless")!.absent).toBe(true);

@@ -27,7 +27,7 @@
   width: 0.62em;
   height: 0.62em;
   margin-right: var(--space-1, 4px);
-  border-radius: var(--radius-full, 999px);
+  border-radius: var(--radius-full);
   background: var(--sf-solver, var(--md-default-fg-color--light));
   /* Ring, not a shadow: it must survive forced-colours mode, where box-shadow
      is dropped but border is preserved. */

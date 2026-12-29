@@ -113,11 +113,10 @@ def report_result(
     truth: list[tuple[float, float]],
     n_datasets: int,
 ) -> None:
-    """Print success/R², per-dataset amplitude+center, and the shared-sigma tie drift.
+    """Print success/R², per-dataset amplitude+center, and the shared sigma.
 
-    The tie drift (``|pk_s0.sigma - pk_s1.sigma|``) is expected to be 0.0 to
-    machine precision — the engine enforces the ``shared_local_params`` tie as
-    a hard ``ExprEdge`` constraint, not a soft penalty.
+    The fit has one ``sigma`` for all datasets, so the result holds it once,
+    as ``pk_sigma``; ``shared_parameters`` lists the nodes that use it.
     """
     p = result.parameters
     print(f"Success: {result.success}")
@@ -131,11 +130,9 @@ def report_result(
             f"  center = {p[f'pk_s{i}.center'].value:.4f} (true {c_true})",
         )
     print()
-    print("Shared sigma (identical across slices):")
-    for i in range(n_datasets):
-        print(f"  pk_s{i}.sigma = {p[f'pk_s{i}.sigma'].value:.6f}")
-    drift = abs(p["pk_s0.sigma"].value - p["pk_s1.sigma"].value)
-    print(f"  Tie drift     = {drift:.2e}")
+    print(f"Shared sigma, one value for {n_datasets} datasets:")
+    print(f"  pk_sigma = {p['pk_sigma'].value:.6f}")
+    print(f"  used by    {', '.join(result.shared_parameters['pk_sigma'])}")
 
 
 report_result(result, truth, len(datasets))

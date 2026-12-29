@@ -7,7 +7,7 @@ gone missing; `python3 .claude/scripts/validate_agent_skill_map.py` now passes c
 This file defines the canonical mapping from in-repo agents (`.claude/agents`) to
 the corresponding skill documentation folders under `.claude/skills`, where one exists. Not every
 agent shadows a skill — several of the current agents are standalone cross-cutting utilities
-(CI/pipeline triage, generic research) with no single-skill owner, and are marked as such below
+(CI triage, background jobs) with no single-skill owner, and are marked as such below
 rather than forced into an inaccurate mapping.
 
 Keep this file updated when adding, renaming, or removing agents or skills. If
@@ -16,12 +16,9 @@ canonical skill path is listed below.
 
 | Agent (`.claude/agents`) | Canonical Skill Path (`.claude/skills/`) | Notes |
 |---|---:|---|
-| schema-migration-auditor | `.claude/skills/python-stream/` | Pydantic↔serde schema drift audit; `python-stream` absorbed the old `spectrafit-schemas` specialist this agent used to map to. |
-| ci-failure-router | (none) | Cross-cutting CI-log classifier; routes to whichever specialist ADR/agent matches the failure mode, not owned by one skill. |
-| cloud-batch-analyzer | (none) | Background pytest/poe job + `.pytest_logs`/`feedback.json` analysis utility; cross-cutting, not skill-specific. |
-| pipeline-monitor | (none) | Polls a named GitLab CI pipeline until terminal and reports; cross-cutting CI utility. |
-| universal-explore | (none) | Read-only discovery/research helper for the planning suite; used across all streams, not owned by one. |
-| validation-reviewer | (none) | Reviews handoff readiness before approval/delegation; cross-cutting review utility. |
+| schema-migration-auditor | `.claude/skills/python-stream/` | Audits types, nullability, defaults and enum values across the Pydantic↔serde boundary; names are covered by the `pre-merge-schema-sync` hook. |
+| ci-triage | (none) | Reports a GitLab pipeline and classifies a failed job; names the stream skill that owns the fix. |
+| cloud-batch-analyzer | (none) | Reads the records of detached pytest/poe jobs; cross-cutting, not skill-specific. |
 
 How to maintain
 - When you add a new agent under `.claude/agents`, add a corresponding entry in

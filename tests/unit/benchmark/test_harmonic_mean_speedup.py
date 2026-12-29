@@ -1,4 +1,4 @@
-"""TDD: harmonic-mean speedup field in ManifestSignals (Track A Wave 4).
+"""Harmonic-mean speedup field in ManifestSignals.
 
 Eeckhout (2024) — "R.I.P. Geomean Speedup" — recommends reporting the
 harmonic mean alongside the geometric mean: the harmonic mean is the correct

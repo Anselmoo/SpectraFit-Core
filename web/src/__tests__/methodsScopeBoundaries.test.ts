@@ -41,7 +41,7 @@ describe("C1.2 scopeBoundariesCard (Methods 'not tested' block)", () => {
     const node = scopeBoundariesCard(makeReport());
     const html = renderToStaticMarkup(node as React.ReactElement).toLowerCase();
 
-    /* R5: heading trimmed to "Scope & boundaries" (Kare — redundant subtitle removed);
+    /* The heading is only "Scope & boundaries";
        the honest "not tested" intent lives in the intro para ("unmeasured and disclosed")
        and in the list items ("not exercised") — test the body phrase, not the heading. */
     expect(html).toMatch(/unmeasured|not exercised|did not test/);

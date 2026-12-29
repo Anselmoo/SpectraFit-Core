@@ -1,4 +1,4 @@
-"""Canonical wire-format strings — gate states + backend ids (Top-10 #7).
+"""Canonical wire-format strings — gate states + backend ids.
 
 Mirrors the Rust-side `model_type_as_str_matches_serde_wire_for_every_variant`
 parity test in spectrafit-types, applied to the two remaining cross-cutting
@@ -121,7 +121,7 @@ def test_canonical_declarations_are_importable_from_contract() -> None:
 def test_contract_module_is_the_single_source_of_truth() -> None:
     """No module under python/oracles/ other than the contract module itself should
     re-declare a frozenset of solver ids or a tuple of gate-state literals — that
-    would be the start of the drift bug Top-10 #7 was raised to prevent.
+    would be the start of a drift between producer and consumer.
 
     Heuristic match: an inline `frozenset({"spectrafit", "lmfit", ...})` literal,
     or `("pass", "warn", "fail")` literal, outside the contract module is flagged.

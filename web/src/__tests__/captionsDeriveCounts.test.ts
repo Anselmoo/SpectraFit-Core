@@ -46,7 +46,7 @@ const HARDCODED_COUNT = /\b\d[\d,]*\s+(?:cases?|datasets?)\b/i;
 // "28×28" / "12 time slices" while the contract carried the true shape.
 const HARDCODED_GRID = /\b\d+\s*[×x]\s*\d+\b/;
 
-// Unit 4 guard: no hardcoded integer denominators next to "backends"/"of 27"/etc.
+// Guard: no hardcoded integer denominators next to "backends"/"of 27"/etc.
 // in body modules. Scans the entire body source (not just captions).
 // Pattern: `const <IDENT> = <int>;` for well-known sentinel values, OR
 // a bare numeric literal followed by "backends" or "of 27" etc.
@@ -92,10 +92,10 @@ describe("captions derive counts from data", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Unit 4 guard — body modules must not hardcode counts/denominators
+// Guard — body modules must not hardcode counts/denominators
 // ---------------------------------------------------------------------------
 
-describe("body modules derive counts (Unit 4 — data-derived invariant)", () => {
+describe("body modules derive counts (data-derived invariant)", () => {
   it("no body module hardcodes NIST_STRD_TOTAL or a bare 'of 27' denominator", () => {
     const offenders: string[] = [];
     for (const [idx, src] of BODY_FILES.map((p) => readFileSync(p, "utf8")).entries()) {

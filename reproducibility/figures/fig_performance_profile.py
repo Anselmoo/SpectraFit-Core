@@ -175,7 +175,7 @@ STEM = "fig_performance_profile"
 #   #4a9fd8  means scipy-ls-dogbox here and in Figure 4 and nothing anywhere
 #            else; no meaning to decline.
 #
-# #d30f45, the reserved attention channel ("look here", R12), is declined
+# #d30f45, the reserved attention channel ("look here"), is declined
 # outright: this figure has five co-equal curves and no single element it wants
 # read first, so there is nothing for the attention hue to point at. Emphasis is
 # carried by line weight instead (the subject is heaviest, the timing baseline
@@ -214,7 +214,7 @@ INK = "#1d1d1f"
 INK_MUTED = "#6e6e73"
 GRID = "#e3e3e0"
 
-# Declared layer ranking (R6), stated once here rather than as inline ternaries
+# Declared layer ranking, stated once here rather than as inline ternaries
 # at the call sites. Reading order bottom to top: the grid is scenery, the
 # comparators are the field, the subject rides over them, labels ride over
 # everything.
@@ -265,7 +265,7 @@ def timing_depth(run_id: str) -> tuple[int, int] | None:
 
     Returns ``None`` when the ladder or the manifests are unavailable, or when
     no rung claims this run, so the figure omits the depth line rather than
-    inventing a number for it (R13).
+    inventing a number for it.
     """
     if not LADDER.exists() or not RUNGS.is_dir():
         return None

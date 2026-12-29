@@ -4,9 +4,11 @@
 //! field (set at construction from the node's explicit `n_dims`). Generalizes
 //! the validated 3-D spike over `0..D` axes. Axis-aligned (no rotation).
 
+use crate::Partials;
 use std::borrow::Cow;
 
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::{DerivativeRule, Model};
 
 /// Axis-aligned `D`-dimensional Gaussian peak (`n_dims() == d`).
 ///
@@ -40,13 +42,7 @@ impl Model for GaussianND {
         a * z.exp()
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0_f64; 1 + 2 * self.d];
-        self.jacobian_into(x, params, &mut out);
-        out
-    }
-
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let d = self.d;
         let a = params[0];
         // Shared exponential factor g = exp(Σ …).
@@ -58,14 +54,32 @@ impl Model for GaussianND {
         }
         let g = z.exp();
 
-        out[0] = g; // ∂/∂amplitude
+        out.set(0, || g); // ∂/∂amplitude
         for i in 0..d {
             let dx = x[i] - params[1 + i];
             let s = params[1 + d + i];
             let s2 = s * s;
-            out[1 + i] = a * g * dx / s2; // ∂/∂center_i
-            out[1 + d + i] = a * g * dx * dx / (s2 * s); // ∂/∂sigma_i
+            out.set(1 + i, || a * g * dx / s2); // ∂/∂center_i
+            out.set(1 + d + i, || a * g * dx * dx / (s2 * s)); // ∂/∂sigma_i
         }
+    }
+
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let widths = params[1 + self.d..].iter().map(|s| s.abs());
+        std::iter::once(size_or(params[0], 1.0))
+            .chain(widths.clone())
+            .chain(widths)
+            .collect()
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        let mut reach = vec![None; 1 + 2 * self.d];
+        reach[0] = Some(1.0);
+        reach
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<Cow<'static, str>> {
@@ -88,6 +102,7 @@ impl Model for GaussianND {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     #[test]
@@ -119,10 +134,6 @@ mod tests {
 
     #[test]
     fn jacobian_into_matches_finite_difference_5d() {
-        // Upgraded from a single-point forward difference (h=1e-6,
-        // epsilon=1e-4) to a central difference (O(h^2)) swept over three
-        // parameter regimes and several x-points relative to each regime's
-        // own centre.
         let m = GaussianND::new(5);
         // A, c0..c4, s0..s4
         let param_sets = [
@@ -130,6 +141,7 @@ mod tests {
             [1e-3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.05, 0.05, 0.05, 0.05, 0.05], // small amplitude/width
             [5.0, -2.0, 3.0, -1.5, 2.5, -0.5, 2.0, 3.0, 1.5, 2.5, 1.0], // offset centres, wide
         ];
+        // In units of the width of each axis.
         let offsets: [[f64; 5]; 3] = [
             [0.0, 0.0, 0.0, 0.0, 0.0],    // at centre
             [0.7, -0.3, 1.1, -0.8, 0.2],  // off-centre (original point)
@@ -138,17 +150,12 @@ mod tests {
         for params in param_sets {
             let centers: [f64; 5] = std::array::from_fn(|i| params[1 + i]);
             for off in offsets {
-                let x: [f64; 5] = std::array::from_fn(|i| centers[i] + off[i]);
-                let mut analytic = vec![0.0_f64; params.len()];
-                m.jacobian_into(&x, &params, &mut analytic);
-                for i in 0..params.len() {
-                    let h = 1e-6 * params[i].abs().max(1.0);
-                    let (mut a, mut b) = (params, params);
-                    a[i] += h;
-                    b[i] -= h;
-                    let fd = (m.eval(&x, &a) - m.eval(&x, &b)) / (2.0 * h);
-                    assert_relative_eq!(analytic[i], fd, epsilon = 1e-7, max_relative = 1e-6);
-                }
+                let x: [f64; 5] = std::array::from_fn(|i| centers[i] + off[i] * params[6 + i]);
+                let errors = difference_errors(&m, &x, &params);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{params:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }

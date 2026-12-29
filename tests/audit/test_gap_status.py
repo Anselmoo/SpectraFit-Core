@@ -1,4 +1,4 @@
-"""Track A Wave 2 — `gap` WireStatus: a disclosed capability gap is NOT a failure.
+"""`gap` WireStatus: a disclosed capability gap is NOT a failure.
 
 W2c (κ(J)) returns `fail` only when a κ WAS computed but is non-finite. When the
 backend simply does not expose κ at all (the 337-entry capability gap), it returns

@@ -5,7 +5,7 @@
 #
 # Exported functions:
 #   check_branch_freshness  — warn if HEAD is behind upstream or base lags main
-#   prune_worktrees         — prune/remove merged worktrees; flag unmerged/locked
+#   prune_worktrees         — remove merged worktrees; flag unmerged ones
 #
 # Environment knobs:
 #   GIT_HYGIENE_OFF=1       → whole library no-ops (both functions silently exit 0)
@@ -28,15 +28,12 @@ _GIT_HYGIENE_LIB_LOADED=1
 # 2. If HEAD is behind @{upstream}: warn "N commits behind <upstream>; pull first"
 # 3. If merge-base(HEAD, main) is behind local main: warn "base is M commits behind main; rebase"
 # 4. If a `gitlab` remote exists (the actual primary/source-of-truth remote in
-#    this repo — see CLAUDE.md's remote-primary-gitlab policy), fetch it
+#    this repo), fetch it
 #    explicitly and compare merge-base(HEAD, gitlab/main) against gitlab/main's
 #    tip DIRECTLY — not via local `main`. Check (3) trusts that local `main`
-#    already mirrors `gitlab/main`; that trust silently broke on 2026-07-14
-#    (local `main` sat 8 commits behind `gitlab/main`, including a concurrent
-#    session's fix for the exact bug being investigated — check (3) reported
-#    "no drift" because it only ever compared against the stale local ref,
-#    never the remote, and the bare `git fetch` in step 1 fetches `origin`
-#    (the stale GitHub mirror in this repo), not `gitlab`). This check queries
+#    already mirrors `gitlab/main`; when local `main` is stale it reports "no
+#    drift", and the bare `git fetch` in step 1 fetches `origin` (the GitHub
+#    mirror), not `gitlab`. This check queries
 #    the remote directly so a stale local `main` can no longer mask real
 #    divergence.
 # Skips cleanly when: no upstream, detached HEAD, no 'main' branch, not a repo.
@@ -101,7 +98,7 @@ check_branch_freshness() {
 
     # ---- check (c): merge-base(HEAD, gitlab/main) behind gitlab/main -----
     # Only when a `gitlab` remote is configured (this repo's canonical/primary
-    # remote — CLAUDE.md remote-primary-gitlab). Explicitly fetch it: the
+    # remote). Explicitly fetch it: the
     # generic `git fetch` in step 1 does not necessarily touch `gitlab`, and
     # local `main` can silently lag it (see the doc comment above).
     if git remote get-url gitlab >/dev/null 2>&1; then
@@ -131,12 +128,18 @@ check_branch_freshness() {
 # prune_worktrees
 #
 # Iterates `git worktree list --porcelain`:
-#   • `git worktree prune` first (cleans up registrations whose dirs are gone)
+#   • A worktree whose folder is not there → flagged, stays registered: its disk may be away
 #   • For each non-current, non-locked worktree:
-#       - branch merged into main → `git worktree remove` (unless PRUNE_OFF=1)
+#       - branch merged into main → `git worktree remove` (unless PRUNE_OFF=1), never with
+#         --force: git refuses if a file is changed or untracked, and the worktree stays.
+#         Ignored files (.gitignore, .git/info/exclude) do not hold it back
+#       - branch without a commit of its own → flagged: its tip is a commit main itself
+#         went through, or the branch never moved since it was created here
+#       - files hidden from git (assume-unchanged, skip-worktree) or another worktree
+#         inside → flagged
 #       - branch NOT merged → flagged for review (never auto-removed)
 #       - locked → untouched
-# Prints summary: "pruned N, removed M merged, flagged K for review"
+# Prints summary: "removed M merged, flagged K for review"
 # ---------------------------------------------------------------------------
 prune_worktrees() {
     # Global kill switch
@@ -161,16 +164,27 @@ prune_worktrees() {
         fi
     fi
 
-    # Step 1: prune registrations whose directory is gone
-    local pruned_count=0
-    git worktree prune 2>/dev/null && pruned_count=1 || true
-
-    # Step 2: parse worktree list
+    # Parse worktree list
     local removed=0 flagged=0
 
     # Resolve the primary (main) worktree path — always first in porcelain output
     local primary_wt
     primary_wt="$(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0,10); exit}')" || primary_wt=""
+
+    # Why a merged worktree has to stay, empty if nothing speaks against its removal.
+    _reason_to_keep() {
+        local path="$1" branch="$2" tip moves
+        tip="$(git rev-parse --verify --quiet "refs/heads/$branch")" || tip=""
+        moves="$(git reflog show "refs/heads/$branch" -- 2>/dev/null | wc -l)" || moves=0
+        if [[ -z "$tip" || "$moves" -le 1 ]] ||
+            git rev-list --first-parent "$main_branch" 2>/dev/null | grep -Fx "$tip" >/dev/null; then
+            echo "the branch has no commit of its own"
+        elif git worktree list --porcelain 2>/dev/null | grep -F "worktree $path/" >/dev/null; then
+            echo "another worktree is inside"
+        elif git -C "$path" ls-files -v 2>/dev/null | grep '^[a-zS]' >/dev/null; then
+            echo "it has files hidden from git"
+        fi
+    }
 
     _process_worktree() {
         local path="$1" branch="$2" locked="$3"
@@ -184,6 +198,13 @@ prune_worktrees() {
         # Skip locked worktrees
         if [[ -n "$locked" ]]; then return; fi
 
+        # Its disk may only be away for now, so git must not forget it.
+        if [[ ! -d "$path" ]]; then
+            echo "git-hygiene: kept worktree '$path' (branch: $branch) — its folder is not there; if it is gone for good, run: git worktree prune" >&2
+            flagged=$((flagged+1))
+            return
+        fi
+
         # Determine if branch is merged into main
         local is_merged=0
         if [[ -n "$main_branch" ]]; then
@@ -195,16 +216,22 @@ prune_worktrees() {
             fi
         fi
 
-        if [[ "$is_merged" == "1" ]]; then
+        local reason=""
+        [[ "$is_merged" == "1" ]] && reason="$(_reason_to_keep "$path" "$branch")"
+
+        if [[ -n "$reason" ]]; then
+            echo "git-hygiene: kept worktree '$path' (branch: $branch) — $reason" >&2
+            flagged=$((flagged+1))
+        elif [[ "$is_merged" == "1" ]]; then
             if [[ "$prune_off" == "1" ]]; then
                 echo "git-hygiene: merged worktree '$path' (branch: $branch) — would auto-remove (GIT_HYGIENE_PRUNE_OFF=1, skipping)" >&2
                 flagged=$((flagged+1))
             else
-                if git worktree remove --force "$path" 2>/dev/null; then
+                if git -c status.showUntrackedFiles=all worktree remove "$path" 2>/dev/null; then
                     echo "git-hygiene: removed merged worktree '$path' (branch: $branch)" >&2
                     removed=$((removed+1))
                 else
-                    echo "git-hygiene: could not remove worktree '$path' — flagged for manual review" >&2
+                    echo "git-hygiene: kept merged worktree '$path' (branch: $branch) — it has unsaved files or git could not remove it" >&2
                     flagged=$((flagged+1))
                 fi
             fi
@@ -238,8 +265,6 @@ prune_worktrees() {
         _process_worktree "$_path" "$_branch" "$_locked"
     fi
 
-    local prune_note=""
-    [[ "$pruned_count" -eq 1 ]] && prune_note=" (stale registrations were pruned)"
-    echo "git-hygiene: worktree sweep — pruned stale registrations, removed $removed merged, flagged $((flagged)) for review${prune_note}" >&2
+    echo "git-hygiene: worktree sweep — removed $removed merged, flagged $flagged for review" >&2
     return 0
 }

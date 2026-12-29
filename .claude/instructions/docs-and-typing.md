@@ -30,7 +30,7 @@ Who: all contributors and reviewers.  When: on any PR that adds or modifies `.py
 
 - JSON boundary types:
   - Use `serde::{Serialize, Deserialize}` with explicit attributes to guarantee field naming (e.g. `#[serde(rename_all = "snake_case")]`) so Rust JSON matches Pydantic output.
-  - Public FFI functions that cross to Python MUST accept/return JSON strings, with exactly one allowlisted exemption (`fit_arrays_numpy`, which returns `(json, ndarray)` — see CLAUDE.md §4). Signature pattern: `fn fit(json: &str) -> Result<String, Error>` (or `PyResult<String>` for `#[pyfunction]`). Document the expected JSON schema in the doc comment.
+  - Public FFI functions that cross to Python MUST accept/return JSON strings, with exactly two allowlisted exemptions (`fit_arrays_numpy`, which returns `(json, ndarray)`, and `kernel_jacobian`, which returns `(json, 2-D ndarray)` — see CLAUDE.md §4). Signature pattern: `fn fit(json: &str) -> Result<String, Error>` (or `PyResult<String>` for `#[pyfunction]`). Document the expected JSON schema in the doc comment.
 
 - Public Rust APIs must use explicit, concrete types in signatures. Return `Result<T, crate::error::Error>` for fallible APIs and implement `std::error::Error` + `Display` for your error type.
 
@@ -38,7 +38,7 @@ Who: all contributors and reviewers.  When: on any PR that adds or modifies `.py
 
 ## Cross-language rules (FFI / JSON boundary)
 
-- The Python↔Rust boundary must always use JSON strings, with exactly one allowlisted exemption (`fit_arrays_numpy` — see CLAUDE.md §4). Do not pass typed Python objects across FFI directly.
+- The Python↔Rust boundary must always use JSON strings, with exactly two allowlisted exemptions (`fit_arrays_numpy`, `kernel_jacobian` — see CLAUDE.md §4). Do not pass typed Python objects across FFI directly.
 
 - Use snake_case for JSON field names across both sides. In Python, ensure `model_dump_json()` emits snake_case (use `model_config` aliases if needed). In Rust, use `#[serde(rename_all = "snake_case")]` on structs.
 

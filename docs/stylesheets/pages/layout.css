@@ -4,10 +4,8 @@
  * Targets Zensical's OWN internal selector (.md-grid), not a documented
  * public API — Zensical exposes no CSS custom property or config knob for
  * grid/sidebar width (confirmed by grepping the installed theme's compiled
- * CSS and its bootstrap zensical.toml reference; see the design pipeline
- * that produced this value for the exact check). This is a known, accepted
- * fragility (flagged by that pipeline's cupertino-longevity pass): if a
- * Zensical upgrade renames/restructures this class, this rule silently
+ * CSS and its bootstrap zensical.toml reference). This is a known, accepted
+ * fragility: if a Zensical upgrade renames/restructures this class, this rule silently
  * stops applying rather than erroring — re-verify with a real
  * getComputedStyle check (not just a visual glance) after any Zensical
  * version bump. This CSS layer has already hit that same "looks fine in

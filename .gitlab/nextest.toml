@@ -1,0 +1,46 @@
+# cargo-nextest configuration of the GitLab jobs `test:rust` and `test:rust:ode`
+# (.gitlab/30-test.yml), passed with `--config-file .gitlab/nextest.toml`.
+#
+# Every profile runs all tests even after a failure and writes a JUnit report with
+# one <testcase> per Rust test to target/nextest/<profile>/junit.xml (the path is
+# relative to nextest's store dir `target/nextest/<profile>/`). GitLab ingests it
+# through `artifacts:reports:junit`. A job that runs nextest several times takes
+# another profile each time, or the last report would replace the others:
+#
+#   ci             the workspace without spectrafit-ode
+#   ci-schema      spectrafit-types with the feature `schema`
+#   ci-ode         spectrafit-ode
+#   ci-ode-models  kinetic_ode in spectrafit-models with the feature `ode`
+#   ci-ode-solver  kinetic_ode in spectrafit-solver with the feature `ode`
+#
+# Local run: cargo nextest run --workspace --config-file .gitlab/nextest.toml --profile ci
+
+[profile.ci]
+fail-fast = false
+
+[profile.ci.junit]
+path = "junit.xml"
+
+[profile.ci-schema]
+fail-fast = false
+
+[profile.ci-schema.junit]
+path = "junit.xml"
+
+[profile.ci-ode]
+fail-fast = false
+
+[profile.ci-ode.junit]
+path = "junit.xml"
+
+[profile.ci-ode-models]
+fail-fast = false
+
+[profile.ci-ode-models.junit]
+path = "junit.xml"
+
+[profile.ci-ode-solver]
+fail-fast = false
+
+[profile.ci-ode-solver.junit]
+path = "junit.xml"

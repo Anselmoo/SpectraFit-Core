@@ -20,7 +20,7 @@
 .md-typeset pre > code::-webkit-scrollbar-thumb,
 .md-typeset .md-typeset__scrollwrap::-webkit-scrollbar-thumb {
   background-color: var(--md-default-fg-color--lighter);
-  border-radius: var(--radius-full, 999px);
+  border-radius: var(--radius-full);
 }
 
 .md-typeset pre > code::-webkit-scrollbar-thumb:hover,

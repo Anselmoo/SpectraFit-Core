@@ -1,6 +1,6 @@
 # Contributing to spectrafit-core
 
-Thanks for your interest in contributing. This project is in **beta** — APIs and
+Thanks for your interest in contributing. This project is before version 1.0: APIs and
 the benchmark contract may still change.
 
 ## Ground rules
@@ -13,24 +13,24 @@ the benchmark contract may still change.
 
 - Python ≥ 3.13, managed with [`uv`](https://docs.astral.sh/uv/); Rust toolchain (stable) + [`maturin`](https://www.maturin.rs/) for the PyO3 extension.
 - Build the wheel locally: `uv run maturin develop`.
-- Run the fast checks: `uv run poe lint_ci` (ruff CI-strict + ty), `uv run poe scenario_smoke`, `cargo test -p spectrafit-<crate>`.
+- Run the fast checks: `uv run poe lint_ci` (ruff CI-strict, ty, and the type stub against the extension, so build the extension first), `uv run poe scenario_smoke`, `cargo test -p spectrafit-<crate>`.
 
 ## Where development happens
 
 Development and the authoritative CI run on an institutional GitLab instance;
 this GitHub repository is its public mirror. Every change reaches the mirror the same way: after a green
-pipeline on GitLab `main`, a sync job opens a pull request here that carries
-GitLab's tree (reduced to the public publish scope) and is squash-merged.
+pipeline on GitLab `main`, a sync job adds one commit here that carries
+GitLab's tree (reduced to the public publish scope).
 Contributions made on GitHub flow back to GitLab automatically — see
 "External contributions" below and
 [`docs/contributor-guide/github-mirror-workflow.md`](docs/contributor-guide/github-mirror-workflow.md)
-for the mechanism, including why the two directions cannot loop.
+for the way of a pull request.
 
 ## Pushing: GitLab only
 
 Push your branches to the GitLab remote and nowhere else. The GitLab MR pipeline is the gate, including the two GitLab-exclusive checks (`audit:trust`, the NIST StRD verification suite, and `report_e2e`, the Playwright render-walk of the benchmark report).
 
-The GitHub mirror is written **only** by CI: `publish:github` runs `scripts/publish_sync.py`, which publishes GitLab's tree reduced to the include list in `scripts/publish_exclusions.py`. A branch pushed to GitHub by hand would carry the full, unfiltered tree — every private working directory included — so it is refused twice over: locally by the `guard-public-push` pre-push hook (`scripts/guard_public_push.py`) and server-side by the mirror repository's push rules (see [`docs/contributor-guide/github-mirror-workflow.md`](docs/contributor-guide/github-mirror-workflow.md#who-may-write-to-the-mirror)). To make a stray push impossible even with `--no-verify`, disable the push URL of every GitHub remote in your clone: `git remote set-url --push <github-remote> DISABLED`.
+The GitHub mirror is written **only** by CI: `publish:github` runs `scripts/publish_sync.py`, which publishes GitLab's tree reduced to the include list in `scripts/publish_exclusions.py`. A branch pushed to GitHub by hand would carry the full, unfiltered tree — every private working directory included — so it is refused twice over: locally by the `guard-public-push` pre-push hook (`scripts/guard_public_push.py`) and server-side by the mirror repository's push rules. To make a stray push impossible even with `--no-verify`, disable the push URL of every GitHub remote in your clone: `git remote set-url --push <github-remote> DISABLED`.
 
 **Branches on the mirror.** Besides `main` and the sync's own `sync/gitlab`, branches exist there only for GitHub-native work such as Dependabot updates. `uv run poe check_stale_github_branches` lists every such branch with un-backported commits older than 14 days (`--min-age-days` to tune, `--strict` to exit non-zero); `uv run poe backport_github <branch>` prints the recipe to carry one over to GitLab.
 
@@ -40,11 +40,10 @@ An outside contributor — someone without an account on the institutional
 GitLab instance — opens a **normal GitHub pull request** against `Anselmoo/SpectraFit-Core`'s `main` branch, same
 as on any GitHub project. Once it's reviewed and merged (squash) on GitHub, it
 becomes a commit on `github/main` past the last GitLab sync's boundary — the
-scheduled `backport:github` job (`.gitlab/75-backport.yml`, see
-[`docs/contributor-guide/github-mirror-workflow.md`](docs/contributor-guide/github-mirror-workflow.md#mechanism-2-the-scheduled-auto-backport-github-gitlab))
+scheduled `backport:github` job (`.gitlab/75-backport.yml`)
 finds it automatically, cherry-picks it onto a `backport/github-<date>`
-branch, and opens the GitLab MR that actually lands it on the source of
-truth. No separate intake channel or manual maintainer replay is needed —
+branch, and opens the draft GitLab MR into `develop` that lands it on the
+source of truth after a review. No separate intake channel or manual maintainer replay is needed —
 treat opening a GitHub PR (or issue, for a proposal without code) as the
 real, supported path in.
 
@@ -73,4 +72,4 @@ The project currently has a single maintainer, who reviews every contribution.
 [`CODEOWNERS`](CODEOWNERS) records the owner per area. A change is accepted
 when the automated gates pass (CI, the benchmark gate, and the structure
 checks above) and the maintainer agrees with the design; there is no fixed
-response-time commitment during the beta.
+response-time commitment before version 1.0.

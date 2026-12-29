@@ -36,12 +36,11 @@
 .sf-section-hero__icon {
   width: 44px;
   height: 44px;
-  border-radius: var(--radius-lg, 16px);
+  border-radius: var(--radius-md);
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(150deg, var(--md-primary-fg-color), var(--md-accent-fg-color));
-  box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--md-accent-fg-color) 60%, transparent);
+  background: var(--accent-fill);
   /* 4px of its own spacing + the hero's 8px rhythm; in block flow this
      margin collapses with the next sibling's top margin instead of adding
      to a flex gap. */
@@ -64,7 +63,7 @@
    a real parent distinct from its own title (e.g. gallery/index.md's
    "Tutorials" eyebrow above its "Gallery" title). A top-level section-index
    page IS its own nav category, so it has no distinct parent to name here;
-   a fresh-eyes tribunal review caught the 5-page rollout repeating the H1
+   the first 5 pages repeated the H1
    verbatim in this slot (pure ornament, not breadcrumb) — those 5 pages
    omit this element entirely rather than manufacture a fake category. */
 .sf-section-hero__eyebrow {
@@ -72,9 +71,9 @@
   align-items: center;
   width: fit-content;
   padding: var(--space-1, 4px) var(--space-3, 12px);
-  border-radius: var(--radius-full, 999px);
+  border-radius: var(--radius-full);
   background: var(--md-accent-fg-color--transparent);
-  color: var(--md-accent-fg-color);
+  color: var(--core-accent);
   font-size: 0.75rem;
   font-weight: 600;
   text-transform: uppercase;

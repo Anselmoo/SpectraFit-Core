@@ -1,4 +1,4 @@
-"""Anti-drift guard (COV-04): the docs Formula column must not silently diverge from
+"""Anti-drift guard: the docs Formula column must not silently diverge from
 ``oracles.models.MODEL_REGISTRY``.
 
 Background: 34 model formulas were authored twice in independent LaTeX — once as
@@ -21,12 +21,8 @@ two tests are that guarantee:
   must equal ``${MODEL_REGISTRY[key].formula_latex}$`` verbatim. A hand-edit inside
   a marker, or a registry change the generator was never re-run for, fails this.
 * :func:`test_formula_marker_coverage` — every registry key with a non-empty
-  ``formula_latex`` must eventually have a marker on the page. As of this test's
-  introduction the page has zero markers (the migration patch that adds them is a
-  separate, reviewed change — see the COV-04 report); this test **skips** rather
-  than fails while that migration is incomplete, printing exactly which keys are
-  still missing, and starts asserting full coverage for real the moment the last
-  one gets a marker — no further change to this file required.
+  ``formula_latex`` must have a marker on the page. While some are missing the test
+  **skips** and prints which.
 """
 
 from __future__ import annotations
@@ -71,10 +67,9 @@ def test_formula_markers_match_registry() -> None:
 
 
 def test_formula_marker_coverage() -> None:
-    """Every registry ``formula_latex`` must eventually get a ``formula:KEY`` marker.
+    """Every registry ``formula_latex`` must get a ``formula:KEY`` marker.
 
-    Skips while the COV-04 migration patch is still partial; asserts full coverage
-    once every key has been migrated.
+    Skips while some markers are missing and names them.
     """
     covered = {match.group("key") for match in _MARKER_RE.finditer(_page_text())}
     expected = {key for key, model in MODEL_REGISTRY.items() if model.formula_latex}
@@ -82,7 +77,6 @@ def test_formula_marker_coverage() -> None:
     if missing:
         pytest.skip(
             f"{len(missing)}/{len(expected)} MODEL_REGISTRY formulas have no "
-            f"<!-- formula:KEY --> marker yet in {_PAGE.relative_to(_ROOT)}: {missing} "
-            "(expected until the COV-04 migration patch lands)",
+            f"<!-- formula:KEY --> marker yet in {_PAGE.relative_to(_ROOT)}: {missing}",
         )
     assert covered >= expected

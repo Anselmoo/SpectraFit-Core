@@ -85,7 +85,7 @@ def test_run_cli_rejects_unknown_backend_before_running_the_engine(
 
 
 # --------------------------------------------------------------------------- #
-# Jacobian ablation variant `spectrafit_fd` (#93)
+# Jacobian ablation variant `spectrafit_fd`
 # --------------------------------------------------------------------------- #
 def test_default_roster_excludes_the_ablation_variant() -> None:
     """Default runs (and hence the benchmark gate) never include spectrafit_fd."""

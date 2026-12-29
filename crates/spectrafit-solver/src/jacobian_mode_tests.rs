@@ -1,4 +1,4 @@
-//! `FitOptionsSpec.jacobian` (#93): `"finite_difference"` forces the graph-level
+//! `FitOptionsSpec.jacobian`: `"finite_difference"` forces the graph-level
 //! forward-difference Jacobian for every kernel and every LM-family front end;
 //! `"analytic"` (the default) leaves the executor Jacobian untouched.
 //!
@@ -27,11 +27,13 @@ use spectrafit_graph::{
     jacobian_compiled_indexed_weighted_into, residuals_compiled_indexed_into, CompiledGraph,
 };
 use spectrafit_levenberg_marquardt::TrustRegionProblem;
-use spectrafit_types::{FitGraphSpec, JacobianMode, ModelNodeSpec, ModelTypeStr, ParameterSpec};
+use spectrafit_types::{
+    FitGraphSpec, JacobianMode, ModelNodeSpec, ModelTypeStr, ParameterSpec, TableSpec,
+};
 
 use crate::lm_problem::LmProblem;
 
-/// Relative tolerance of acceptance item 1 (package 06).
+/// Relative tolerance of the comparison with the reference below.
 const REL_TOL: f64 = 1e-12;
 
 /// Number of points on the 1-D grid of every fixture.
@@ -39,9 +41,9 @@ const N_POINTS_1D: usize = 25;
 
 /// One evaluation fixture per kernel: parameter values (all free, unbounded),
 /// the coordinate grid (point-major), and the coordinate dimensionality.
-struct KernelFixture {
-    params: Vec<(&'static str, f64)>,
-    x: Vec<f64>,
+pub(crate) struct KernelFixture {
+    pub(crate) params: Vec<(&'static str, f64)>,
+    pub(crate) x: Vec<f64>,
 }
 
 fn grid_1d(lo: f64, hi: f64) -> Vec<f64> {
@@ -72,7 +74,7 @@ fn grid_nd(dims: usize, n: usize, lo: f64, hi: f64) -> Vec<f64> {
 /// per-kernel coverage of this file cannot silently fall behind the manifest.
 /// Values are smooth interior points of each kernel's domain (no parameter at
 /// zero, no grid point on a kink).
-fn fixture(model: &ModelTypeStr) -> KernelFixture {
+pub(crate) fn fixture(model: &ModelTypeStr) -> KernelFixture {
     use ModelTypeStr as M;
     let peak = |extra: &[(&'static str, f64)]| {
         let mut p = vec![("amplitude", 3.0), ("center", 0.2), ("sigma", 0.9)];
@@ -112,6 +114,53 @@ fn fixture(model: &ModelTypeStr) -> KernelFixture {
             vec![("amplitude", 0.7), ("center", 0.3), ("offset", 1.1)],
             grid_1d(-3.0, 3.0),
         ),
+        M::Polynomial2 => (
+            vec![("c0", 1.1), ("c1", -0.4), ("c2", 0.7), ("x0", 0.3)],
+            grid_1d(-3.0, 3.0),
+        ),
+        M::Chebyshev => (
+            vec![
+                ("c0", 1.1),
+                ("c1", -0.4),
+                ("c2", 0.7),
+                ("c3", 0.2),
+                ("x_min", -3.2),
+                ("x_max", 3.1),
+            ],
+            grid_1d(-3.0, 3.0),
+        ),
+        M::BSpline => (
+            vec![
+                ("c0", 1.1),
+                ("c1", -0.4),
+                ("c2", 0.7),
+                ("c3", 0.2),
+                ("c4", 0.9),
+                ("t0", -3.2),
+                ("t1", 0.07),
+                ("t2", 3.1),
+            ],
+            grid_1d(-3.0, 3.0),
+        ),
+        M::Poly2D => (
+            vec![
+                ("c_0_0", 0.7),
+                ("c_1_0", -1.2),
+                ("c_0_1", 0.8),
+                ("c_2_0", 1.5),
+                ("c_1_1", 0.3),
+                ("c_0_2", -0.6),
+                ("c_3_0", 0.9),
+                ("c_2_1", 0.4),
+                ("c_1_2", -1.1),
+                ("c_0_3", 0.5),
+                ("x_min", -2.1),
+                ("x_max", 2.2),
+                ("y_min", -2.3),
+                ("y_max", 2.4),
+            ],
+            grid_nd(2, 5, -2.0, 2.0),
+        ),
         M::Fano => (
             vec![
                 ("amplitude", 2.0),
@@ -127,7 +176,24 @@ fn fixture(model: &ModelTypeStr) -> KernelFixture {
         ),
         M::TrueVoigt => (peak(&[("gamma", 0.4)]), grid_1d(-3.0, 3.0)),
         M::SkewedGaussian => (peak(&[("gamma", 1.5)]), grid_1d(-3.0, 3.0)),
-        M::ExpGaussian => (peak(&[("gamma", 1.2)]), grid_1d(-3.0, 3.0)),
+        M::ExpGaussian | M::ExpGaussianLeft | M::ExpGaussianStep => {
+            (peak(&[("gamma", 1.2)]), grid_1d(-3.0, 3.0))
+        }
+        M::KineticSpecies => (
+            vec![
+                ("amplitude_0", 1.5),
+                ("amplitude_1", -0.7),
+                ("k_0_1", 1.3),
+                ("k_1", 0.4),
+                ("population_0", 1.0),
+                ("population_1", 0.3),
+                ("center", 0.2),
+                ("sigma", 0.3),
+            ],
+            grid_1d(-3.0, 3.0),
+        ),
+        M::KineticOde => unreachable!("left out of `kinds`"),
+        M::IrfExp => (peak(&[("tau", 1.2)]), grid_1d(-3.0, 3.0)),
         M::DoniachSunjic => (peak(&[("gamma", 0.2)]), grid_1d(-3.0, 3.0)),
         M::LogNormal => (
             vec![("amplitude", 2.0), ("center", 1.5), ("sigma", 0.4)],
@@ -214,6 +280,40 @@ fn fixture(model: &ModelTypeStr) -> KernelFixture {
             vec![("rate", 0.19), ("lin_const", 0.006), ("lin_slope", 0.01)],
             grid_1d(0.5, 6.0),
         ),
+        M::PciApprox => (peak(&[("asymmetry", 0.7)]), grid_1d(-3.0, 3.0)),
+        M::ExpConvExp | M::ExpConvExpStep => (
+            vec![
+                ("amplitude", 3.0),
+                ("center", 0.05),
+                ("lam1", 1.6),
+                ("lam2", 0.5),
+            ],
+            grid_1d(0.3, 6.0),
+        ),
+        M::Hill => (
+            vec![("amplitude", 2.0), ("x_half", 1.4), ("n", 2.2)],
+            grid_1d(0.2, 5.0),
+        ),
+        M::Logarithmic => (vec![("amplitude", 2.0), ("x_off", 1.3)], grid_1d(0.0, 5.0)),
+        M::Reference => (
+            vec![("amplitude", 2.0), ("shift", 0.13)],
+            grid_1d(-3.0, 3.0),
+        ),
+        M::Sinusoid => (
+            vec![("amplitude", 2.0), ("omega", 1.3), ("phase", 0.4)],
+            grid_1d(-3.0, 3.0),
+        ),
+        M::Gaussian2DCorr => (
+            vec![
+                ("amplitude", 2.0),
+                ("center_x", 0.1),
+                ("center_y", -0.2),
+                ("sigma_x", 1.0),
+                ("sigma_y", 1.3),
+                ("rho", 0.4),
+            ],
+            grid_nd(2, 5, -2.0, 2.0),
+        ),
     };
     KernelFixture { params, x }
 }
@@ -229,10 +329,28 @@ fn free_param(value: f64) -> ParameterSpec {
     }
 }
 
-fn single_node_graph(model: &ModelTypeStr, params: &[(&'static str, f64)]) -> FitGraphSpec {
+/// The table of a node of `kind`, for a kind that needs one: a peak of width 1.
+fn table_of(kind: &ModelTypeStr) -> Option<TableSpec> {
+    let x: Vec<f64> = (-20..=20).map(|i| 0.4 * f64::from(i)).collect();
+    (*kind == ModelTypeStr::Reference).then(|| TableSpec {
+        y: x.iter().map(|x| (-0.5 * x * x).exp()).collect(),
+        x,
+        extrapolate: false,
+    })
+}
+
+pub(crate) fn single_node_graph(
+    model: &ModelTypeStr,
+    params: &[(&'static str, f64)],
+) -> FitGraphSpec {
     FitGraphSpec {
+        relations: Default::default(),
+        operators: Default::default(),
+        parameters: Default::default(),
+        derived: Default::default(),
         schema_version: "0.1".into(),
         nodes: vec![ModelNodeSpec {
+            shared: Default::default(),
             id: "n".into(),
             model_type: model.clone(),
             dataset_index: None,
@@ -240,13 +358,14 @@ fn single_node_graph(model: &ModelTypeStr, params: &[(&'static str, f64)]) -> Fi
                 .iter()
                 .map(|&(name, v)| (name.to_string(), free_param(v)))
                 .collect(),
+            table: table_of(model),
         }],
         expr_edges: vec![],
     }
 }
 
 /// `"node.param" -> value` for every parameter of `cg` (free and fixed).
-fn flat_params(graph: &FitGraphSpec) -> HashMap<String, f64> {
+pub(crate) fn flat_params(graph: &FitGraphSpec) -> HashMap<String, f64> {
     graph
         .nodes
         .iter()
@@ -260,7 +379,7 @@ fn flat_params(graph: &FitGraphSpec) -> HashMap<String, f64> {
 
 /// Build an `LmProblem` the way `dispatch::fit` does, with the given mode,
 /// bounds and scales (in `cg.free_keys` order) and per-point `sigma`.
-fn problem<'a>(
+pub(crate) fn problem<'a>(
     cg: &'a CompiledGraph,
     all_params: &HashMap<String, f64>,
     (bounds, scales): (Vec<(f64, f64)>, Vec<f64>),
@@ -271,27 +390,8 @@ fn problem<'a>(
     let node_param_bufs: Vec<Vec<f64>> = (0..cg.nodes.len())
         .map(|i| cg.node_params(i, all_params).expect("node params"))
         .collect();
-    let mut free_to_node_param = vec![(0usize, 0usize); free_keys.len()];
-    for (node_idx, pairs) in cg.node_free_cols.iter().enumerate() {
-        for &(local_idx, col) in pairs {
-            free_to_node_param[col] = (node_idx, local_idx);
-        }
-    }
-    let tied_to_node_param: Vec<(usize, usize)> = cg
-        .tied_plan
-        .order
-        .iter()
-        .map(|tp| {
-            let (nid, pname) = tp.target.split_once('.').expect("node.param");
-            let ni = cg.nodes.iter().position(|n| n.id == nid).expect("node");
-            let pos = cg.nodes[ni]
-                .param_names
-                .iter()
-                .position(|p| p == pname)
-                .expect("param");
-            (ni, pos)
-        })
-        .collect();
+    let free_to_node_param = cg.free_slots.clone();
+    let tied_to_node_param = cg.tied_slots.clone();
     let init: Vec<f64> = free_keys
         .iter()
         .zip(scales.iter())
@@ -312,13 +412,23 @@ fn problem<'a>(
         params: DVector::from_vec(init),
         scales,
         sigma,
+        whitening: None,
         jacobian_mode: mode,
         residual_buf: RefCell::new(vec![0.0; n_points]),
         jacobian_buf: RefCell::new(vec![0.0; n_points * n_free]),
+        plan: None,
         residual_count: RefCell::new(0),
         jacobian_count: RefCell::new(0),
         residual_time_ns: RefCell::new(0),
         jacobian_time_ns: RefCell::new(0),
+        current_tie_failure: None,
+        stop_tie_failure: RefCell::new(None),
+        rejecting_tie: RefCell::new(None),
+        tie_rejections: RefCell::new(0),
+        outside_table: RefCell::new(None),
+        accepted: RefCell::new(None),
+        tie_scratch: RefCell::default(),
+        node_curve: RefCell::default(),
     }
 }
 
@@ -340,13 +450,13 @@ fn residuals_at(
 
 /// Independent forward-difference reference of the weighted Jacobian with
 /// respect to the optimiser's scaled variable `theta'_k = theta_k / s_k`, row
-/// major `[i * n_free + k]`. Step `h = sqrt(eps) * max(|theta'_k|, 1)` (#92;
-/// Dennis and Schnabel 1996, §5.4), flipped to a backward step when the forward
-/// step would leave the upper bound (bounds are physical, so the test is on
-/// `(theta'_k + h) * s_k`); when the interval is narrower than the step in both
-/// directions, the step goes into the side with more room, by that room. The
-/// quotient divides by the step actually taken in the scaled variable. Graphs
-/// here are untied.
+/// major `[i * n_free + k]`. The step is `sqrt(eps)` of the length the kernel states for
+/// the parameter, or of the range of the data over its reach where the curve is
+/// linear in it and that is longer. It is flipped to a backward step when the forward
+/// step would leave the upper bound (bounds are physical); when the interval is
+/// narrower than the step in both directions, the step goes into the side with
+/// more room, by that room. The quotient divides by the physical step actually taken.
+/// Graphs here have one node and no tie.
 fn fd_reference(
     cg: &CompiledGraph,
     flat0: &HashMap<String, f64>,
@@ -355,12 +465,33 @@ fn fd_reference(
     (x, y, sigma): (&[f64], &[f64], &[f64]),
 ) -> Vec<f64> {
     let n_free = cg.free_keys.len();
+    let node = &cg.nodes[0];
+    let values = cg.node_params(0, flat0).expect("node params");
+    let axis: Vec<f64> = x.iter().step_by(x.len() / y.len()).copied().collect();
+    let highest = y.iter().copied().fold(f64::MIN, f64::max);
+    let y_range = highest - y.iter().copied().fold(f64::MAX, f64::min);
+    let lengths: Vec<f64> = node
+        .primitive
+        .feature_scales(&values)
+        .into_iter()
+        .zip(node.primitive.linear_reach(&values, &axis))
+        .map(|(length, reach)| match reach {
+            Some(r) if r != 0.0 && r.is_finite() => length.max(y_range / r.abs()),
+            _ => length,
+        })
+        .collect();
     let r0 = residuals_at(cg, flat0, x, y, sigma);
     let mut jac = vec![0.0; y.len() * n_free];
     for (k, key) in cg.free_keys.iter().enumerate() {
         let s = scales[k];
+        let name = key.split_once('.').expect("node.param").1;
+        let param = node
+            .param_names
+            .iter()
+            .position(|p| p == name)
+            .expect("slot");
         let theta_scaled = flat0[key] / s;
-        let mut h = f64::EPSILON.sqrt() * theta_scaled.abs().max(1.0);
+        let mut h = f64::EPSILON.sqrt() * lengths[param] / s;
         let (lo, hi) = bounds[k];
         if hi.is_finite() && (theta_scaled + h) * s > hi {
             if lo.is_finite() && (theta_scaled - h) * s < lo {
@@ -372,20 +503,14 @@ fn fd_reference(
             }
         }
         let mut flat = flat0.clone();
-        // Every free parameter is re-derived from its scaled value, as the
-        // optimiser hands the problem scaled values (`theta' * s`).
-        for (j, kj) in cg.free_keys.iter().enumerate() {
-            let tj = flat0[kj] / scales[j];
-            let tj = if j == k { tj + h } else { tj };
-            flat.insert(kj.clone(), tj * scales[j]);
-        }
+        flat.insert(key.clone(), (theta_scaled + h) * s);
         let rp = residuals_at(cg, &flat, x, y, sigma);
-        let step = ((theta_scaled + h) * s) / s - theta_scaled;
+        let step = flat[key] - flat0[key];
         for i in 0..y.len() {
             jac[i * n_free + k] = if step == 0.0 {
                 0.0
             } else {
-                (rp[i] - r0[i]) / step
+                (rp[i] - r0[i]) / step * s
             };
         }
     }
@@ -400,7 +525,7 @@ fn assert_rel_eq(got: &[f64], want: &[f64], what: &str) {
     }
 }
 
-fn faer_rowmajor(m: &Mat<f64>) -> Vec<f64> {
+pub(crate) fn faer_rowmajor(m: &Mat<f64>) -> Vec<f64> {
     let mut out = Vec::with_capacity(m.nrows() * m.ncols());
     for i in 0..m.nrows() {
         for j in 0..m.ncols() {
@@ -410,7 +535,7 @@ fn faer_rowmajor(m: &Mat<f64>) -> Vec<f64> {
     out
 }
 
-fn nalgebra_rowmajor(m: &nalgebra::DMatrix<f64>) -> Vec<f64> {
+pub(crate) fn nalgebra_rowmajor(m: &nalgebra::DMatrix<f64>) -> Vec<f64> {
     let mut out = Vec::with_capacity(m.nrows() * m.ncols());
     for i in 0..m.nrows() {
         for j in 0..m.ncols() {
@@ -423,7 +548,11 @@ fn nalgebra_rowmajor(m: &nalgebra::DMatrix<f64>) -> Vec<f64> {
 /// Data for a fixture: observations offset from the model so residuals are
 /// non-trivial, and a non-unit, point-dependent sigma so the weighting is
 /// exercised.
-fn data_for(cg: &CompiledGraph, flat: &HashMap<String, f64>, x: &[f64]) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn data_for(
+    cg: &CompiledGraph,
+    flat: &HashMap<String, f64>,
+    x: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
     let n = x.len() / cg.n_dims().expect("n_dims");
     let ones = vec![1.0; n];
     let zeros = vec![0.0; n];
@@ -437,13 +566,20 @@ fn data_for(cg: &CompiledGraph, flat: &HashMap<String, f64>, x: &[f64]) -> (Vec<
     (y, sigma)
 }
 
+/// Every kernel but `kinetic_ode`, which has no curve in a build without its solver and no
+/// finite-difference mode with it (`tests/kinetic_ode.rs`).
+pub(crate) fn kinds() -> impl Iterator<Item = &'static ModelTypeStr> {
+    let all = ModelTypeStr::ALL.iter();
+    all.filter(|kind| **kind != ModelTypeStr::KineticOde)
+}
+
 /// Acceptance 1, per kernel: in `finite_difference` mode both front ends
 /// (`TrustRegionProblem::jacobian_into` for lm/trf/geodesic/dogleg/newton-cg,
 /// `LeastSquaresProblem::jacobian` for lm-legacy) return the forward-difference
 /// Jacobian, equal to the independent reference to 1e-12 relative.
 #[test]
 fn finite_difference_mode_matches_independent_reference_for_every_kernel() {
-    for model in ModelTypeStr::ALL {
+    for model in kinds() {
         let fx = fixture(model);
         let graph = single_node_graph(model, &fx.params);
         let cg = CompiledGraph::compile(&graph).expect("fixture graph compiles");
@@ -483,7 +619,7 @@ fn finite_difference_mode_matches_independent_reference_for_every_kernel() {
 /// default path is unchanged by the option.
 #[test]
 fn analytic_mode_is_the_unchanged_executor_jacobian_for_every_kernel() {
-    for model in ModelTypeStr::ALL {
+    for model in kinds() {
         let fx = fixture(model);
         let graph = single_node_graph(model, &fx.params);
         let cg = CompiledGraph::compile(&graph).expect("fixture graph compiles");
@@ -562,6 +698,128 @@ fn finite_difference_mode_honours_scale_and_upper_bound_step_flip() {
     assert_rel_eq(&faer_rowmajor(&jac), &want, "scaled + bounded gaussian");
 }
 
+/// The columns of a forced finite-difference Jacobian against the kernel's exact ones,
+/// largest error relative to the largest entry of the column.
+fn forced_column_errors(
+    model: ModelTypeStr,
+    params: &[(&'static str, f64)],
+    (x, y): (&[f64], &[f64]),
+    scale: f64,
+) -> Vec<(String, f64)> {
+    let graph = single_node_graph(&model, params);
+    let cg = CompiledGraph::compile(&graph).expect("compiles");
+    let flat = flat_params(&graph);
+    let nf = cg.free_keys.len();
+    let jacobian = |mode| {
+        let mut p = problem(
+            &cg,
+            &flat,
+            (
+                vec![(f64::NEG_INFINITY, f64::INFINITY); nf],
+                vec![scale; nf],
+            ),
+            (x.to_vec(), y.to_vec(), vec![1.0; y.len()]),
+            mode,
+        );
+        let mut jac = Mat::<f64>::zeros(y.len(), nf);
+        p.jacobian_into(jac.as_mut()).expect("jacobian_into");
+        jac
+    };
+    let (exact, forced) = (
+        jacobian(JacobianMode::Analytic),
+        jacobian(JacobianMode::FiniteDifference),
+    );
+    let error = |(k, key): (usize, &String)| {
+        let norm = (0..y.len()).fold(0.0_f64, |m, i| m.max(exact[(i, k)].abs()));
+        let worst = (0..y.len())
+            .map(|i| (forced[(i, k)] - exact[(i, k)]).abs())
+            .fold(0.0, f64::max);
+        (key.clone(), worst / norm)
+    };
+    cg.free_keys.iter().enumerate().map(error).collect()
+}
+
+/// The step follows the width of a peak and not its position or the size of its values: the
+/// columns of a narrow peak are as good at 7100 as at 0, in any unit of the working
+/// variable.
+#[test]
+fn a_forced_step_follows_the_width_of_the_peak() {
+    for (center, width) in [
+        (0.0, 1.0),
+        (0.0, 1e-4),
+        (7100.0, 1.0),
+        (7100.0, 0.01),
+        (1e-9, 1e-3),
+    ] {
+        for scale in [1.0, 1e-3, 3.0, 7e3] {
+            let x: Vec<f64> = (0..81)
+                .map(|i| center + width * (0.1 * f64::from(i) - 4.0))
+                .collect();
+            let peak = |xi: f64| 2.0 * (-0.5 * ((xi - center) / width).powi(2)).exp();
+            let y: Vec<f64> = x.iter().map(|&xi| peak(xi) + 0.01).collect();
+            let p = [("amplitude", 2.0), ("center", center), ("sigma", width)];
+            for (key, e) in forced_column_errors(ModelTypeStr::Gaussian, &p, (&x, &y), scale) {
+                assert!(
+                    e < 1e-7,
+                    "{key} at {center}, width {width}, scale {scale}: {e:.1e}"
+                );
+            }
+        }
+    }
+}
+
+/// Largest error of the forced column of the rate in `3·e^(−rate·x)`, relative to its largest
+/// entry, that the step rule allows.
+///
+/// The curve is accurate to `2ε|ŷ|` (the exponential to one unit in the last place, half a unit
+/// for the product and for the sum), a residual `r = ŷ − y` to `ε|r|/2` more, and the
+/// difference has two of them. The step is `√ε` times the rate; when it changes no residual by
+/// more than `ε^(3/4)` of `|r| + |y|`, it is taken `√(√ε/q)` times as long, at most `ε^(−1/4)`
+/// times, with `q` the largest such ratio. The curvature adds half the step times the largest `x`.
+fn rate_column_bound(rate: f64, x: &[f64], y: &[f64]) -> f64 {
+    let eps = f64::EPSILON;
+    let (mut largest, mut q, mut rounding) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let first = eps.sqrt() * rate;
+    for (&xi, &yi) in x.iter().zip(y) {
+        let curve = 3.0 * (-rate * xi).exp();
+        let (slope, residual) = (xi * curve, (curve - yi).abs());
+        largest = largest.max(slope);
+        q = q.max(first * slope / (residual + yi.abs()));
+        rounding = rounding.max(2.0 * eps * (2.0 * curve + 0.5 * residual));
+    }
+    let longer = if q < eps.powf(0.75) {
+        (eps.sqrt() / q).sqrt().min(eps.powf(-0.25))
+    } else {
+        1.0
+    };
+    let step = first * longer;
+    rounding / (step * largest) + 0.5 * step * x.iter().fold(0.0_f64, |m, &v| m.max(v))
+}
+
+/// A height at or near 0 gets its step from the data, and a rate near 0, which has no
+/// other size than its value, a longer one because its effect is lost in the rounding.
+#[test]
+fn a_value_near_zero_keeps_its_column() {
+    let x: Vec<f64> = (0..50).map(|i| 0.2 * f64::from(i)).collect();
+    let y: Vec<f64> = x.iter().map(|xi| 3.0 + (0.3 * xi).sin()).collect();
+    for a in [0.0, 1e-300, 1e-12, -1e-9, 1e-3] {
+        let p = [("amplitude", a), ("center", 5.0), ("sigma", 1.0)];
+        let errors = forced_column_errors(ModelTypeStr::Gaussian, &p, (&x, &y), 1.0);
+        let (key, e) = &errors[0];
+        assert_eq!(key, "n.amplitude");
+        assert!(*e < 1e-7, "amplitude {a:e}: {e:.1e}");
+    }
+    // The bounds are 7e-7, 6e-6, 6e-5 and 2e-4.
+    for rate in [1e-2, 1e-5, 1e-7, 1e-8] {
+        let bound = rate_column_bound(rate, &x, &y);
+        assert!(bound < 1e-3, "rate {rate:e}: bound {bound:.1e}");
+        let p = [("A1", 3.0), ("lam1", rate), ("A2", 0.0), ("lam2", 1.0)];
+        let errors = forced_column_errors(ModelTypeStr::DoubleExponential, &p, (&x, &y), 1.0);
+        let e = errors.iter().find(|(k, _)| k == "n.lam1").expect("lam1").1;
+        assert!(e < bound, "rate {rate:e}: {e:.1e}, bound {bound:.1e}");
+    }
+}
+
 /// The FD Jacobian leaves the problem's working state untouched: computing it
 /// must not move the optimiser's parameters or the node buffers.
 #[test]
@@ -592,72 +850,8 @@ fn finite_difference_jacobian_does_not_move_the_problem_state() {
     assert_eq!(p.node_param_bufs, bufs_before, "node buffers must not move");
 }
 
-/// A tied graph already used the FD Jacobian in the default mode; the switch
-/// keeps that (forced OR tied), and the forced mode on a tied graph gives the
-/// same matrix.
-#[test]
-fn tied_graph_uses_fd_in_both_modes() {
-    let mut graph = single_node_graph(
-        &ModelTypeStr::Gaussian,
-        &[("amplitude", 3.0), ("center", 0.2), ("sigma", 0.9)],
-    );
-    graph.nodes.push(ModelNodeSpec {
-        id: "m".into(),
-        model_type: ModelTypeStr::Gaussian,
-        dataset_index: None,
-        parameters: [
-            ("amplitude".to_string(), free_param(1.0)),
-            ("center".to_string(), free_param(1.1)),
-            ("sigma".to_string(), free_param(0.7)),
-        ]
-        .into_iter()
-        .collect(),
-    });
-    graph.expr_edges.push(spectrafit_types::ExprEdge {
-        target_node: "m".into(),
-        target_param: "amplitude".into(),
-        expression: "0.5 * n.amplitude".into(),
-    });
-    let cg = CompiledGraph::compile(&graph).expect("compiles");
-    assert!(!cg.tied_plan.is_empty());
-    let flat = flat_params(&graph);
-    let x = grid_1d(-3.0, 3.0);
-    let (y, sigma) = data_for(&cg, &flat, &x);
-    let n_free = cg.free_keys.len();
-    let setup = || {
-        (
-            vec![(f64::NEG_INFINITY, f64::INFINITY); n_free],
-            vec![1.0; n_free],
-        )
-    };
-    let mut forced = problem(
-        &cg,
-        &flat,
-        setup(),
-        (x.clone(), y.clone(), sigma.clone()),
-        JacobianMode::FiniteDifference,
-    );
-    let mut default = problem(
-        &cg,
-        &flat,
-        setup(),
-        (x, y.clone(), sigma),
-        JacobianMode::Analytic,
-    );
-    let p0: Vec<f64> = forced.params.iter().copied().collect();
-    forced.set_free_and_tied(&p0);
-    default.set_free_and_tied(&p0);
-    assert!(forced.uses_fd_jacobian() && default.uses_fd_jacobian());
-    let mut a = Mat::<f64>::zeros(y.len(), n_free);
-    let mut b = Mat::<f64>::zeros(y.len(), n_free);
-    forced.jacobian_into(a.as_mut()).expect("forced");
-    default.jacobian_into(b.as_mut()).expect("default");
-    assert_eq!(faer_rowmajor(&a), faer_rowmajor(&b));
-}
-
 /// The option is read in exactly one place: `fd_jacobian_forced` is true only
-/// for the `finite_difference` mode, and an untied graph uses the analytic
-/// Jacobian unless forced.
+/// for the `finite_difference` mode.
 #[test]
 fn switch_point_reads_the_option() {
     let model = ModelTypeStr::Gaussian;
@@ -682,6 +876,5 @@ fn switch_point_reads_the_option() {
             mode,
         );
         assert_eq!(p.fd_jacobian_forced(), forced);
-        assert_eq!(p.uses_fd_jacobian(), forced);
     }
 }

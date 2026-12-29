@@ -1,9 +1,9 @@
 /**
- * Wave B2 — wireMatrixCard verification-tree + orientation tests.
+ * wireMatrixCard verification-tree + orientation tests.
  *
  * Covers:
- *   - Dye: wires grouped under [data-claim-group] containers matching CLAIM_GROUPS
- *   - Tog: [data-audit-orientation] orientation line is rendered
+ *   - wires grouped under [data-claim-group] containers matching CLAIM_GROUPS
+ *   - [data-audit-orientation] orientation line is rendered
  *   - W5 honest CI disclosure: skipped wire shows "CI" not a bare dash
  */
 import { render, cleanup } from "@testing-library/react";
@@ -36,7 +36,7 @@ const SAMPLE_WIRES = [
   { wireId: "W8", name: "NIST StRD", status: "pass", evidence: "certified values reproduced" },
 ];
 
-describe("wireMatrixCard — Wave B2 tree structure (Dye)", () => {
+describe("wireMatrixCard — tree structure", () => {
   it("renders [data-claim-group] containers when wires are present", () => {
     const node = wireMatrixCard(makeReport(SAMPLE_WIRES));
     const { container } = render(node as ReactElement);
@@ -76,7 +76,7 @@ describe("wireMatrixCard — Wave B2 tree structure (Dye)", () => {
   });
 });
 
-describe("wireMatrixCard — Tog orientation header", () => {
+describe("wireMatrixCard — orientation header", () => {
   it("renders [data-audit-orientation] with a link to Standing", () => {
     const node = wireMatrixCard(makeReport(SAMPLE_WIRES));
     const { container } = render(node as ReactElement);

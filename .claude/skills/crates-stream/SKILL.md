@@ -9,8 +9,8 @@ description: |
   family, the ModelTypeStr enum, the pyo3 ABI, or the crate workspace.
   Also when the user pastes Rust or PyO3/maturin code and asks "is this
   idiomatic?", "review this Rust", or "check my PyO3 code".
-  Composes with superpowers:test-driven-development and
-  superpowers:verification-before-completion. Grep-first.
+  Composes with the rule "write the failing test first" and
+  agent verifier. Grep-first.
 license: MIT
 ---
 
@@ -69,11 +69,10 @@ SKILL.md files remain for one transition cycle as redirect stubs.
 
 ## Composes with (call these in order)
 
-1. **Before** touching code: `superpowers:test-driven-development` — write
-   the failing test first.
+1. **Before** touching code: write the failing test first.
 2. **While** fixing: this skill's reference sub-document for the domain
    matter, with Grep/Glob driving symbol-level location.
-3. **After** the fix: `superpowers:verification-before-completion` — run
+3. **After** the fix: agent `verifier` — run
    the verification commands and confirm output before claiming done.
 4. **If you get stuck**: see `andon-loop/references/stuck-mode.md` — the
    tiered escape ladder (curiosity → reframe+spike → council).

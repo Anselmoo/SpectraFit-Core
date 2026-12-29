@@ -1,7 +1,7 @@
 /**
  * TDD guard: standing PanelRecords never return a raw SVGSVGElement.
  * This pins the invariant: every standing record returns a bespoke ReactNode
- * card (no raw DOM SVGSVGElement). The Audit destination was removed (Unit 5).
+ * card (no raw DOM SVGSVGElement). The Audit destination was removed.
  */
 import { isValidElement } from "react";
 import { describe, expect, it } from "vitest";

@@ -41,7 +41,7 @@ function renderPanel(id: string): string {
   return container.textContent ?? "";
 }
 
-describe("Accuracy parity by category (T5.1)", () => {
+describe("Accuracy parity by category", () => {
   it("takeaway counts the equivalent categories and names the baseline", () => {
     const text = renderPanel("accuracy-parity");
     // 2 of 3 categories are equivalent.
@@ -58,7 +58,7 @@ describe("Accuracy parity by category (T5.1)", () => {
     expect(text).toMatch(/2\.83e-2/);
   });
 
-  // EF-PANELS-09 — optfn/global are out of the Δr² accuracy gate by design;
+  // optfn/global are out of the Δr² accuracy gate by design;
   // calling them an accuracy "exception" or saying the subject and baseline
   // "genuinely differ" conflates gate scope with accuracy regression.
   it("optfn non-equivalence is framed as out-of-gate-scope, not as accuracy exception", () => {

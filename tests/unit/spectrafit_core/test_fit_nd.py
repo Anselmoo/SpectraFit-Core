@@ -1,6 +1,6 @@
 """End-to-end N-D (≥3-D) fitting through ``spectrafit_core.fit`` (gaussian_nd).
 
-Locks in the real N-D path (SP-2): the Python guard no longer rejects ``n_dims > 2``,
+Locks in the real N-D path: the Python guard no longer rejects ``n_dims > 2``,
 ``ModelType.GAUSSIAN_ND`` is accepted, and the Rust compiler infers the model's
 dimensionality from the node's indexed ``center_<i>`` parameters. A planted 3-D
 Gaussian is recovered end-to-end. Higher-D coverage (5-D) lives in the Rust solver
@@ -65,7 +65,7 @@ def _graph() -> FitGraph:
 def test_gaussian_nd_3d_round_trip_recovers_params() -> None:
     """A 3-D gaussian_nd fit recovers the planted params from a far start.
 
-    The Python ``n_dims > 2`` guard is gone (SP-2) and the Rust compiler infers
+    The Python ``n_dims > 2`` guard is gone and the Rust compiler infers
     D=3 from the node's ``center_0/center_1/center_2`` parameters.
     """
     coords = _grid()

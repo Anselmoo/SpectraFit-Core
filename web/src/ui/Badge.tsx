@@ -1,18 +1,10 @@
 /**
  * Badge — small non-interactive status pill (version tags, gate pass/fail,
- * backend/solver labels). Ported from the DesignSync handbook's
- * components/core/Badge.jsx, adapted onto this repo's tokens.css names.
+ * backend/solver labels).
  *
- * Token mapping notes (handbook name -> tokens.css name):
- *   --surface-sunken -> --surface-page (neutral tone's recessed background)
- *   --accent / --accent-soft -> --system-blue / --system-blue-soft
- *   --accent-hover (accent tone's text color) -> derived color-mix, same
- *                    technique tokens.css uses for --blue-200/--blue-400
- *   --success / --success-soft -> --success / --system-green-soft
- *   --warning / --warning-soft -> --warning / --system-orange-soft
- *   --danger  -> --danger (var(--system-red)); no --system-red-soft exists in
- *                tokens.css, so danger's soft fill is derived locally with the
- *                same 16%-alpha convention the other *-soft tokens use.
+ * tokens.css has no soft red, so danger's soft fill is derived here with the
+ * same 16%-alpha convention the other *-soft tokens use; the accent tone's text
+ * color is a color-mix, as for --blue-200/--blue-400.
  */
 import type { ReactNode } from "react";
 

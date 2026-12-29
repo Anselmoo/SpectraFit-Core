@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Describe a release-candidate wheel for the internal package registry (#93).
+"""Describe a release-candidate wheel for the internal package registry.
 
 Used by ``scripts/rc_wheel_publish.sh`` (CI job ``rc-wheel:publish``) after
 ``maturin build`` and before the upload. Stdlib only, so it runs with the image's
@@ -10,7 +10,7 @@ output directory, its file name and its ``METADATA`` ``Version`` both equal to t
 requested release-candidate version, and its ``METADATA`` ``Name`` equal to
 ``spectrafit-core``. Any mismatch exits 1 without writing the manifest.
 
-The manifest (JSON) records what package 12 needs to reproduce or audit an
+The manifest (JSON) records what is needed to reproduce or audit an
 install: the wheel file name and sha256, the version, the source commit and
 pipeline/job ids, the wheel's Python, ABI and platform tags, the highest
 ``GLIBC_x.y`` symbol version the compiled extension requires (the oldest glibc it

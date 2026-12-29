@@ -6,7 +6,9 @@
 //! finite-difference tests.  Rotation (`theta`) is intentionally omitted from
 //! the MVP — see the parameter note below.
 
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Axis-aligned 2-D Gaussian peak.
 ///
@@ -37,14 +39,8 @@ impl Model for Gaussian2D {
         a * z.exp()
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0_f64; self.param_names().len()];
-        self.jacobian_into(x, params, &mut out);
-        out
-    }
-
     #[inline]
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let (a, cx, cy, sx, sy) = (params[0], params[1], params[2], params[3], params[4]);
         let dx = x[0] - cx;
         let dy = x[1] - cy;
@@ -53,15 +49,28 @@ impl Model for Gaussian2D {
         let g = (-(dx * dx) / (2.0 * sx2) - (dy * dy) / (2.0 * sy2)).exp();
 
         // ∂/∂amplitude = g
-        out[0] = g;
+        out.set(0, || g);
         // ∂/∂center_x  = A · g · (x − cₓ) / σₓ²
-        out[1] = a * g * dx / sx2;
+        out.set(1, || a * g * dx / sx2);
         // ∂/∂center_y  = A · g · (y − c_y) / σ_y²
-        out[2] = a * g * dy / sy2;
+        out.set(2, || a * g * dy / sy2);
         // ∂/∂sigma_x   = A · g · (x − cₓ)² / σₓ³
-        out[3] = a * g * dx * dx / (sx2 * sx);
+        out.set(3, || a * g * dx * dx / (sx2 * sx));
         // ∂/∂sigma_y   = A · g · (y − c_y)² / σ_y³
-        out[4] = a * g * dy * dy / (sy2 * sy);
+        out.set(4, || a * g * dy * dy / (sy2 * sy));
+    }
+
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sx, sy) = (params[0], params[3].abs(), params[4].abs());
+        vec![size_or(a, 1.0), sx, sy, sx, sy]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -82,6 +91,7 @@ impl Model for Gaussian2D {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     #[test]
@@ -110,10 +120,6 @@ mod tests {
 
     #[test]
     fn jacobian_into_matches_finite_difference() {
-        // Upgraded from a single-point forward difference (h=1e-6,
-        // epsilon=1e-5) to a central difference (O(h^2)) swept over three
-        // parameter regimes and several (x, y) offsets from each regime's
-        // own centre.
         let m = Gaussian2D;
         let param_sets = [
             [2.0, 0.5, -1.0, 1.0, 1.5],   // nominal
@@ -130,16 +136,11 @@ mod tests {
                 (0.05, 0.05),
             ] {
                 let x = [cx + ox, cy + oy];
-                let mut analytic = vec![0.0_f64; params.len()];
-                m.jacobian_into(&x, &params, &mut analytic);
-                for i in 0..params.len() {
-                    let h = 1e-6 * params[i].abs().max(1.0);
-                    let (mut a, mut b) = (params, params);
-                    a[i] += h;
-                    b[i] -= h;
-                    let fd = (m.eval(&x, &a) - m.eval(&x, &b)) / (2.0 * h);
-                    assert_relative_eq!(analytic[i], fd, epsilon = 1e-7, max_relative = 1e-6);
-                }
+                let errors = difference_errors(&m, &x, &params);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{params:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }

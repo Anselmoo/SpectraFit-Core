@@ -16,6 +16,24 @@ cards:
   - title: "Python: shape factories"
     icon: lucide/flask-conical
     link: reference/python/shape-factories/
+  - title: "Python: batch fit"
+    icon: lucide/layers
+    link: reference/batch-fit/
+  - title: "Python: multi-start fit"
+    icon: lucide/git-branch
+    link: reference/multistart/
+  - title: "Python: reference spectra"
+    icon: lucide/blend
+    link: reference/reference-spectra/
+  - title: "Python: eigen-decomposition"
+    icon: lucide/grid-3x3
+    link: reference/eigen-derivatives/
+  - title: "Python: deglitch"
+    icon: lucide/zap-off
+    link: reference/deglitch/
+  - title: "Python: baselines"
+    icon: lucide/chart-spline
+    link: reference/baselines/
   # One door, not two. This used to carry a second card pointing straight at
   # `rust-api/` — the bare rustdoc root, which was a generated, unthemed crate
   # listing outside the docs site. That listing now lives on the overview page
@@ -26,12 +44,12 @@ cards:
   - title: "Rust ↔ Python binding audit"
     icon: lucide/list-checks
     link: reference/rust/binding-audit/
-  - title: "Model formulas"
+  - title: "Wire compatibility"
+    icon: lucide/file-json-2
+    link: reference/wire-compatibility/
+  - title: "Function catalogue"
     icon: lucide/sigma
     link: reference/models/
-  - title: "Model catalog & roadmap"
-    icon: lucide/list-todo
-    link: reference/models/catalog-roadmap/
   - title: "NIST StRD results"
     icon: lucide/table-2
     link: reference/nist-strd/

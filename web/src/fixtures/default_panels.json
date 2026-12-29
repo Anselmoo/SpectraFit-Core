@@ -189,7 +189,7 @@
   {
     "id": "accuracy-dist",
     "title": "Accuracy distribution",
-    "desc": "Reduced-\u03c7\u00b2 spread over repetitions; a narrow violin near 1 is a stable, well-scaled fit.",
+    "desc": "Reduced-\u03c7\u00b2 spread over repetitions; the narrower violin of two solvers is the more stable fit. The value is not divided by the noise, so nearness to 1 says nothing.",
     "chartKind": "violin",
     "source": "accuracyRows",
     "layout": {

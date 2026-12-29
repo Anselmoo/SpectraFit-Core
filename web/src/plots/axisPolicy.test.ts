@@ -1,5 +1,5 @@
 /**
- * Axis policy tests — TDD red-first (Track 2, ported onto fix/dashboard-and-greenups).
+ * Axis policy tests.
  *
  * Asserts the niceDomain() + dataExtent() contract:
  *   (a) log-scale range spanning ≥2 decades → tight domain within ~2× of data
@@ -69,7 +69,7 @@ describe("niceDomain — log scale", () => {
     expect(hi).toBeGreaterThan(lo);
   });
 
-  // Finding #3: Math.min bug — when dMin<=0 the floor must be Math.max(dMax*1e-4, LOG_FLOOR)
+  // Math.min bug — when dMin<=0 the floor must be Math.max(dMax*1e-4, LOG_FLOOR)
   // not Math.min, which collapses to LOG_FLOOR=1e-9 for any dMax>1e-5 (dead-space stretch).
   it("log-floor clamp: dMin=0, dMax=100 — lo must be close to dMax*1e-4 (0.01), not 1e-9", () => {
     const [lo] = niceDomain([0, 100], "log");

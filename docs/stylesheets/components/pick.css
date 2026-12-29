@@ -1,0 +1,170 @@
+/*
+ * "Choosing a solver": pick a case, then a line in its plot (docs/_render_examples.py). Radio buttons
+ * do the switching, with the keyboard too and without JavaScript. A browser that lacks :has() shows
+ * all cases below each other, each with all its lines.
+ */
+.md-typeset .sf-pick__cards,
+.md-typeset .sf-pick__views {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.md-typeset .sf-pick__cards {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.sf-pick__cards legend {
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+
+.sf-pick__views legend {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.sf-steps :is(.sf-pick__card, .sf-pick__views label) {
+  position: relative;
+  cursor: pointer;
+}
+
+.sf-steps :is(.sf-pick__card, .sf-pick__views span) {
+  border: 1px solid var(--md-default-fg-color--lighter);
+  border-radius: var(--radius-md);
+}
+
+.sf-pick__card {
+  padding: var(--space-3);
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+.sf-pick__card b {
+  display: block;
+  margin-top: var(--space-2);
+  font-weight: 500;
+}
+
+.sf-pick__card .sf-steps__points {
+  stroke-width: 2.5;
+}
+
+/* The radio button lies unseen over its label, so that it keeps the focus. */
+.sf-steps input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.sf-steps :is(.sf-pick__card, .sf-pick__views span):hover {
+  border-color: var(--md-accent-fg-color);
+}
+
+.sf-pick__card:has(:checked),
+.sf-pick__views :checked + span {
+  border-color: var(--core-accent);
+  background: var(--md-accent-fg-color--transparent);
+  color: var(--core-accent);
+}
+
+.sf-pick__card:has(:focus-visible),
+.sf-pick__views :focus-visible + span {
+  outline: 2px solid var(--core-accent);
+  outline-offset: 2px;
+}
+
+.sf-pick__panel {
+  max-width: 44rem;
+  margin-top: var(--space-5);
+}
+
+.sf-pick__title {
+  font-weight: 600;
+}
+
+.md-typeset .sf-pick__answer {
+  margin: 0 0 var(--space-3);
+}
+
+.md-typeset .sf-pick__views {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+
+.sf-pick__views span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-md);
+  padding: 0 var(--space-3);
+  font-size: 0.7rem;
+}
+
+.sf-steps .sf-pick__views svg {
+  flex: none;
+  width: 28px;
+}
+
+.sf-steps .sf-pick__views .sf-steps__start {
+  stroke-dasharray: 0.24 0.14;
+}
+
+.sf-steps .sf-pick__views [class*="sf-steps__part"] {
+  stroke-dasharray: none;
+}
+
+.sf-steps svg .sf-pick__mark {
+  fill: var(--status-warning);
+  font-weight: 600;
+}
+
+.sf-steps .sf-pick__ring {
+  fill: none;
+  stroke: var(--c-spectrafit);
+  stroke-width: 1.5;
+}
+
+.md-typeset .sf-pick__verdicts p {
+  margin: var(--space-2) 0 var(--space-3);
+}
+
+@supports selector(:has(*)) {
+  .sf-pick__title,
+  .sf-pick__panel,
+  .sf-steps .sf-pick__view {
+    display: none;
+  }
+
+  .sf-steps:has(.sf-pick__seen:checked) .sf-pick__panel-seen,
+  .sf-steps:has(.sf-pick__outliers:checked) .sf-pick__panel-outliers,
+  .sf-steps:has(.sf-pick__place:checked) .sf-pick__panel-place,
+  .sf-steps:has(.sf-pick__heights:checked) .sf-pick__panel-heights,
+  .sf-pick__panel:has(.sf-pick__v1:checked) .sf-pick__view-1,
+  .sf-pick__panel:has(.sf-pick__v2:checked) .sf-pick__view-2,
+  .sf-pick__panel:has(.sf-pick__v3:checked) .sf-pick__view-3 {
+    display: block;
+  }
+}
+
+@container (max-width: 480px) {
+  .md-typeset .sf-pick__cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* Names of fields and solvers in the tables of these pages stay in one line; the table scrolls. */
+:has(> .sf-steps--all) > .md-typeset__scrollwrap :is(th, td) code {
+  white-space: nowrap;
+}

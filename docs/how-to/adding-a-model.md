@@ -1,5 +1,5 @@
 ---
-icon: lucide/puzzle
+icon: core/adding-a-model
 description: Implementing a new model's Rust kernel and wiring it into the canonical ModelTypeStr type so the compiler, solver, and Python bindings can see it.
 tags:
   - PyO3
@@ -19,7 +19,7 @@ solver, Python bindings) can see it.
     makes the model usable — but it is **not optional** to stop there.
     `tests/parity/test_model_type_registry_bijection.py` fails CI if a new
     `ModelType` member isn't also registered in `oracles.models.MODEL_REGISTRY`
-    (the exemption list is pinned to exactly two multi-dimensional
+    (the exemption list is pinned to exactly three multi-dimensional
     showcases). Registering it in the internal benchmark registry (the
     Python-side oracle comparison against lmfit/JAX) is a separate, larger
     step — see [Adding a new benchmark model](../contributor-guide/benchmark-engine.md#adding-a-new-benchmark-model)
@@ -42,7 +42,7 @@ they're actually covered:
 7. Add a typed component spec and a `_peak()` dispatch arm in `oracles/cases.py`
    (same benchmark-engine section).
 8. Exercise the model in a benchmark category (same section).
-9. Wire jax support if you set `jax_supported=True` (same section).
+9. Add a jax kernel if you want jax support (same section).
 10. Regenerate the contract if `bench_contract.py`/`contract.py` changed
     (same section).
 11. Verify: Rust/numpy parity (`test_wheel_eval.py`) and the regression gate
@@ -55,12 +55,14 @@ they're actually covered:
 ## 1. Implement the Rust kernel
 
 Add `crates/spectrafit-models/src/<name>.rs` implementing the `Model`
-trait (`crates/spectrafit-models/src/lib.rs`). Only two methods are
-required — `eval` and `param_names` — everything else on the trait has a
-working default:
+trait (`crates/spectrafit-models/src/lib.rs`). Six methods are required:
+`eval`, `jacobian_into`, `derivative_rule`, `feature_scales`, `linear_reach` and `param_names`.
+Everything else on the trait has a working default:
 
 ```rust
-use crate::Model;
+use crate::numdiff::largest_size;
+use crate::reach::span;
+use crate::{DerivativeRule, Model, Partials};
 
 /// Example skeleton — replace `MyModel`, the formula, and the parameter
 /// names with your own.
@@ -74,6 +76,25 @@ impl Model for MyModel {
         a * x[0].powi(2) + b
     }
 
+    fn jacobian_into(&self, x: &[f64], _params: &[f64], out: &mut Partials<'_>) {
+        out.set(0, || x[0].powi(2));
+        out.set(1, || 1.0);
+    }
+
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        // Both parameters enter linearly: one length for both.
+        vec![largest_size(params); 2]
+    }
+
+    fn linear_reach(&self, _params: &[f64], axis: &[f64]) -> Vec<Option<f64>> {
+        // `a` multiplies x², `b` is an offset.
+        vec![Some(span(axis).powi(2)), Some(1.0)]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
+    }
+
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
         vec!["a".into(), "b".into()]
     }
@@ -85,17 +106,40 @@ impl Model for MyModel {
   branch-free on the hot path — see the trait's own doc comment for the
   panic contract).
 - `param_names` — the canonical parameter names, in order.
-- **Jacobian: free by default.** `Model::jacobian` ships a forward-difference
-  finite-difference implementation (`h = 1e-7 * |params[i]|.max(1e-7)`) — you
-  don't have to write one to get a working model. Override `jacobian`
-  (and, for the hot path, `jacobian_into`) only when you want an analytical
-  derivative for better performance/precision; `gaussian.rs` is a worked
-  example of a kernel that does.
+- `jacobian_into` — the exact derivative. Every partial goes to `out.set` as a closure, which
+  runs only when a fit needs this partial, so that a fixed parameter costs nothing: put what
+  one partial needs into its closure and what several share before it.
+  `gaussian.rs` is a worked example. Do not override `jacobian`, which only
+  puts the same values in a new vector. Without a closed form, call
+  `finite_difference(self, x, params, &self.feature_scales(params), out)`.
+- `feature_scales` — one length per parameter over which the curve changes:
+  the width for a position or a width, the parameter's own size for a height
+  or an exponent. The checks take their finite-difference step from it, never
+  from the value of the parameter, and a fit names a parameter whose standard
+  error is larger.
+- `linear_reach` — for each parameter the curve is linear in, how far the curve
+  changes per unit of it: 1 for a height or an offset, the length of the axis
+  for a slope; `None` for every other parameter. A fit divides the range of the data by it
+  to get the size of the parameter. Take a feature with a position to lie on the axis:
+  its Jacobian column vanishes when it leaves the data, and the size must not
+  grow with that.
+- `derivative_rule` — `Exact` for a formula, `Difference` when `jacobian_into`
+  calls `finite_difference`. Reports and the Jacobian API name it.
+- `check` (optional) — an error for coordinates or parameters at which the curve
+  has no value, such as a point outside a reference table. It is asked before
+  the points are evaluated.
+- `varpro_columns` (optional) — the parameters the solver `varpro` may solve for in
+  one linear step: the curve has to be their linear combination without a
+  further term. The default keeps the kernel away from that solver, and
+  `auto` does not choose it. Name them only after comparing the fits with `lm`.
 
 Wire the new module into `crates/spectrafit-models/src/lib.rs`:
 
 - `pub mod <name>;`
-- A `model_from_str` match arm that returns `Box::new(<Name>)`.
+- An arm in the match of `kernel` that returns `Box::new(<Name>)`. The match has
+  no catch-all, so a type without its arm does not compile. A kernel that
+  needs more than its type, such as its number of coordinates, reads it from
+  `KernelArgs`.
 
 ## 2. Register the canonical type + wire the exhaustiveness gate
 

@@ -13,7 +13,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
   gap: var(--space-5, 24px);
-  padding: var(--space-6, 32px) 0;
+  padding: var(--space-6, 32px) var(--space-3, 12px);
 }
 
 .sf-footer-column {

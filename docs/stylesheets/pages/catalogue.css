@@ -1,0 +1,341 @@
+/*
+ * Function catalogue: docs/reference/models/index.md, rendered by docs/_render_catalogue.py.
+ *
+ * The plot stands beside the text when its COLUMN is at least 680px wide, not
+ * when the window is: a side bar that appears makes the column narrower while
+ * the window grows. Code always comes last, over the full width.
+ */
+.sf-cat {
+  container-type: inline-size;
+  margin-block: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--md-default-fg-color--lightest);
+}
+
+.sf-cat[hidden],
+.sf-family[hidden],
+.sf-cat [hidden] {
+  display: none;
+}
+
+.md-typeset .sf-cat h4 {
+  margin: 0 0 var(--space-1);
+  font-size: 1rem;
+}
+
+.sf-cat__grid {
+  display: grid;
+  gap: var(--space-3) var(--space-5);
+}
+
+/* A grid item is as wide as its longest line of code unless told otherwise. */
+.sf-cat__grid > * {
+  min-width: 0;
+}
+
+@container (min-width: 680px) {
+  .sf-catalogue:not([data-layout="above"]) .sf-cat__grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .sf-cat__code {
+    grid-column: 1 / -1;
+  }
+}
+
+.md-typeset .sf-cat__text > * {
+  margin-block: 0 var(--space-3);
+}
+
+.md-typeset .sf-cat__text .arithmatex {
+  overflow-x: auto;
+  overflow-y: hidden;
+  font-size: 0.68rem;
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
+.md-typeset .sf-cat__text .katex-display {
+  margin: 0;
+  padding-block: var(--space-1);
+  text-align: left;
+}
+
+.md-typeset .sf-cat__text .katex-display > .katex {
+  text-align: left;
+}
+
+.md-typeset .sf-cat__figures figure {
+  width: 100%;
+  max-width: none;
+  margin: 0 0 var(--space-3);
+  text-align: left;
+}
+
+.md-typeset .sf-cat__figures figcaption {
+  max-width: none;
+  margin: 0;
+  font-style: normal;
+}
+
+/* With the script the button above the plot already carries the name. */
+.sf-cat__examples ~ figure figcaption {
+  display: none;
+}
+
+.sf-cat svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.sf-cat svg line {
+  stroke: var(--md-default-fg-color--lightest);
+}
+
+.sf-cat svg text {
+  fill: var(--md-default-fg-color--light);
+  font-family: var(--md-text-font), sans-serif;
+  font-size: 14px;
+}
+
+/* The drawing shrinks with a narrow column; the labels must not. */
+@container (max-width: 480px) {
+  .sf-cat svg text {
+    font-size: 21px;
+  }
+}
+
+.sf-cat__curve,
+.sf-cat__ghost,
+.sf-cat__rings path {
+  fill: none;
+  stroke: var(--c-spectrafit);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.sf-cat__rings path {
+  fill: color-mix(in srgb, var(--c-spectrafit) 14%, transparent);
+  stroke-width: 1.5;
+}
+
+.sf-cat__box {
+  fill: none;
+  stroke: var(--md-default-fg-color--lightest);
+}
+
+/* The curve of the example, while the sliders move away from it. */
+.sf-cat__ghost {
+  stroke: var(--md-default-fg-color--lighter);
+  stroke-width: 2;
+  stroke-dasharray: 0.012 0.01;
+}
+
+.sf-cat .sf-cat__width line {
+  stroke: var(--md-default-fg-color--light);
+  stroke-width: 1.5;
+}
+
+/* The label stands on the curve of a broad line, so it brings its own background. */
+.sf-cat .sf-cat__width text {
+  fill: var(--md-default-fg-color);
+  paint-order: stroke;
+  stroke: var(--md-default-bg-color);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+}
+
+.sf-cat--drawing .sf-cat__curve {
+  animation: sf-cat-draw 0.6s ease-out;
+}
+
+@keyframes sf-cat-draw {
+  from {
+    stroke-dasharray: 0 1;
+  }
+
+  to {
+    stroke-dasharray: 1 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-cat--drawing .sf-cat__curve {
+    animation: none;
+  }
+}
+
+.sf-cat__sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-1) var(--space-5);
+  margin-top: var(--space-2);
+  font-size: 0.7rem;
+}
+
+.sf-cat__sliders label {
+  display: grid;
+  grid-template-columns: 4.6rem minmax(0, 1fr) 3.4rem;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.sf-cat__sliders label > span {
+  overflow-wrap: anywhere;
+  font-family: var(--md-code-font), monospace;
+  font-size: 0.65rem;
+}
+
+.sf-cat__sliders output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sf-cat__sliders input {
+  width: 100%;
+  min-height: calc(var(--control-md) - 8px);
+  margin: 0;
+  accent-color: var(--accent-fill);
+}
+
+.sf-cat__examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.sf-cat__examples button,
+.sf-cat__reset {
+  min-height: var(--control-md);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--md-default-fg-color--lighter);
+  border-radius: var(--radius-md);
+  color: var(--md-default-fg-color);
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.sf-cat__examples button:hover,
+.sf-cat__reset:hover {
+  border-color: var(--md-accent-fg-color);
+}
+
+.sf-cat__examples button[aria-pressed="true"] {
+  border-color: var(--core-accent);
+  background: var(--md-accent-fg-color--transparent);
+  color: var(--core-accent);
+  font-weight: 600;
+}
+
+.sf-cat__reset {
+  justify-self: start;
+}
+
+.sf-cat-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-block: var(--space-4);
+}
+
+.sf-cat-tools input {
+  flex: 1 1 14rem;
+  min-width: 0;
+  min-height: var(--control-md);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--md-default-fg-color--lighter);
+  border-radius: var(--radius-md);
+  background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color);
+  font-size: 0.75rem;
+}
+
+.sf-cat-tools__count {
+  color: var(--md-default-fg-color--light);
+  font-size: 0.7rem;
+}
+
+.md-typeset .sf-cat-empty {
+  max-width: 26rem;
+  margin: var(--space-6) auto;
+  text-align: center;
+}
+
+.md-typeset .sf-cat-empty[hidden] {
+  display: none;
+}
+
+.md-typeset .sf-cat-empty img,
+.md-typeset .sf-empty-picture img {
+  border-radius: var(--radius-lg);
+}
+
+.md-typeset .sf-empty-picture {
+  max-width: 34rem;
+}
+
+/* One curve of each family above the tables; families() in catalogue.js moves the line. */
+.md-typeset .sf-morph {
+  position: relative;
+  width: 100%;
+  max-width: 36rem;
+  margin: var(--space-4) auto var(--space-5);
+}
+
+.sf-morph svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  fill: none;
+  stroke-linejoin: round;
+}
+
+.sf-morph__all {
+  stroke: var(--md-default-fg-color--lightest);
+  stroke-width: 1.5;
+}
+
+.sf-morph__line {
+  stroke: var(--core-accent);
+  stroke-width: 3;
+}
+
+/* The theme lays out every list that is not hidden as a block. */
+.md-typeset ul.sf-morph__names:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.md-typeset .sf-morph__names li {
+  margin: 0;
+}
+
+.md-typeset .sf-morph__names .sf-morph__name--active {
+  font-weight: 700;
+}
+
+.md-typeset .sf-morph figcaption {
+  max-width: none;
+  margin: 0;
+  font-style: normal;
+}
+
+.md-typeset .sf-morph__button {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--md-default-fg-color--lighter);
+  border-radius: var(--radius-full);
+  color: var(--md-default-fg-color--light);
+  font-size: 0.65rem;
+  cursor: pointer;
+}

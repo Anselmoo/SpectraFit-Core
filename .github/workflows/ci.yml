@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, master]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
@@ -26,8 +29,8 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     # ci-job-timeout-declaration: ruff+ty+clippy, compiles the workspace for
-    # clippy. GitLab's lint:rust equivalent measures ~5 min warm (pipeline
-    # 363865); headroom for a cold cache miss.
+    # clippy. GitLab's lint:rust equivalent measures ~5 min
+    # warm; headroom for a cold cache miss.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -38,7 +41,7 @@ jobs:
           python-version: "3.13"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           enable-cache: true
 
@@ -78,7 +81,25 @@ jobs:
         run: |
           rustup component add rustfmt
           cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets -- -D warnings
+          # spectrafit-ode is checked in its own job, ode-crate.
+          cargo clippy --workspace --exclude spectrafit-ode --all-targets -- -D warnings
+
+      # Mirrors .gitlab/30-test.yml test:rust: the linear algebra is pure Rust,
+      # and no BLAS or LAPACK crate may enter on Linux or macOS.
+      - name: Dependency tree without BLAS and LAPACK
+        run: |
+          bash scripts/check_native_dependencies.sh
+
+      # Mirrors .gitlab/30-test.yml test:rust: every crate that a wheel links has its
+      # licence text in THIRD_PARTY_NOTICES.
+      - name: Notices of the linked crates
+        run: |
+          python3 scripts/third_party_notices.py --check
+
+      # Mirrors .gitlab/30-test.yml test:rust: the committed schemas of the wire types
+      # and their hashes are those of the Rust types. The feature is off elsewhere.
+      - name: Wire schemas and hashes
+        run: cargo test -p spectrafit-types --features schema --quiet
 
       # Offline integrity check of the vendored web assets (mermaid, KaTeX,
       # GLightbox) against scripts/vendored_assets.toml. Hash-only: no network.
@@ -88,6 +109,11 @@ jobs:
       # public site).
       - name: Vendored web assets integrity (scripts/vendored_assets.toml)
         run: uv run python scripts/check_vendored_assets.py
+
+      # Every numerical method has an entry with its reference, implementation,
+      # oracle test and licence. Pure-Python, no build needed.
+      - name: Register of the numerical methods (scripts/method_register.toml)
+        run: uv run python scripts/check_method_register.py
 
       # Pure-Python, no build needed. Catches unbalanced $ delimiters, bare |
       # inside table-cell math, and plain-text formula notation that drifted
@@ -119,17 +145,59 @@ jobs:
           git diff --exit-code docs/contributor-guide/architecture.md \
             || (echo "::error::architecture.md's directory tree is stale — run 'rrt tree --root . --max-depth 2 --snapshot && uv run python scripts/render_architecture_tree.py'" && exit 1)
 
+  # Mirrors .gitlab/30-test.yml test:rust:ode: the ODE crate, the feature `ode` of the
+  # crates above it and the model `kinetic_ode`. The wheel has none, so the other Rust jobs leave the crate out
+  # and do not compile what it brings.
+  ode-crate:
+    runs-on: ubuntu-latest
+    # ci-job-timeout-declaration: one small crate, its dependencies, the tests of one
+    # model and a release build of the bindings for the Python tests; sized for a cold cache.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
+        with:
+          python-version: "3.13"
+
+      - name: Install Rust stable toolchain (with clippy)
+        uses: dtolnay/rust-toolchain@stable  # rolling ref by design: tracks latest stable Rust toolchain, do not SHA-pin
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-ode-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: ODE crate (dependency tree, clippy, tests, bindings with the feature)
+        run: bash scripts/check_ode_crate.sh
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          enable-cache: true
+
+      - name: Python tests of kinetic_ode (bindings with the feature)
+        run: bash scripts/check_ode_python.sh
+
   # macOS build coverage. crates/spectrafit-models/src/math_backend.rs has a
   # #[cfg(target_os = "macos")] Accelerate (vvexp) backend that NO other CI job
   # compiles — every other job here and in .gitlab/ runs Linux. Without a
   # dedicated job, a change that breaks only the macOS-gated path can land on
-  # main while every other (Linux) job stays green. `cargo check` only — no
-  # tests, no wheel — because the point is to compile the cfg-gated path, and a
+  # main while every other (Linux) job stays green. `cargo check`, then only the
+  # few tests of that backend, no wheel: the point is the cfg-gated path, and a
   # macOS runner costs 10x a Linux one.
   macos-check:
     runs-on: macos-latest
-    # ci-job-timeout-declaration: cargo check --workspace only (no test run),
-    # but on a macOS runner, which compiles noticeably slower than the Linux
+    # ci-job-timeout-declaration: cargo check --workspace and the tests of one
+    # module, but on a macOS runner, which compiles noticeably slower than the Linux
     # runners the rest of this workflow measures against. Sized conservatively
     # rather than from a measured warm time like the others below.
     timeout-minutes: 30
@@ -142,7 +210,7 @@ jobs:
           python-version: "3.13"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           enable-cache: true
 
@@ -166,7 +234,11 @@ jobs:
       # and PyO3 0.22.6 caps at 3.13 — a newer interpreter fails the build with
       # an unrelated error. This mirrors .pre-commit-config.yaml's cargo-check hook.
       - name: cargo check (macOS — compiles the Accelerate path)
-        run: uv run cargo check --workspace
+        run: uv run cargo check --workspace --exclude spectrafit-ode
+
+      # The crate does not depend on PyO3, so bare cargo is enough here.
+      - name: cargo test (macOS — the exponentials of the Accelerate path)
+        run: cargo test --locked -p spectrafit-models --lib math_backend::tests
 
   # CITATION.cff must stay schema-valid — a malformed citation breaks GitHub's
   # "Cite this repository" widget and Zenodo ingestion. Uses the official CFF
@@ -174,8 +246,9 @@ jobs:
   test-matrix:
     # Everything the classifiers promise beyond the Linux/3.13 coverage job
     # (build-and-test): the full suite on Linux/3.14, and on macOS and Windows
-    # the extension build plus the binding-facing unit tests and the README
-    # quick start, on both supported Pythons. Not a required check -- it
+    # the extension build plus the binding-facing unit tests, the cross-platform
+    # golden fits (compared on macOS, skipped on Windows) and the README quick
+    # start, on both supported Pythons. Not a required check -- it
     # reports, the `lint` gate stays the merge gate.
     name: test (${{ matrix.os }}, py${{ matrix.python-version }}, ${{ matrix.scope }})
     runs-on: ${{ matrix.os }}
@@ -203,7 +276,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           enable-cache: true
 
@@ -216,14 +289,20 @@ jobs:
         run: uv sync --extra benchmark
 
       - name: Build extension
-        run: uv run maturin develop --release
+        # `panic-probe` arms the test-only panic of the PyO3 boundary tests.
+        run: uv run maturin develop --release --features pyo3/extension-module,panic-probe
+
+      - name: Compare the type stub with the extension
+        run: uv run --no-sync poe stubtest
 
       - name: Run tests
         run: |
+          export SPECTRAFIT_CORE_REQUIRE_PANIC_PROBE=1
           if [ "${{ matrix.scope }}" = "full" ]; then
             PYTHONPATH=python uv run --no-sync pytest -q
           else
-            PYTHONPATH=python uv run --no-sync pytest -q tests/unit/spectrafit_core
+            PYTHONPATH=python uv run --no-sync pytest -q tests/unit/spectrafit_core \
+              tests/parity/test_cross_platform_golden.py
           fi
 
       - name: README quick start
@@ -254,9 +333,9 @@ jobs:
     # ci-job-timeout-declaration: llvm-cov instrumented build + cargo test +
     # the full pytest sweep, all in ONE job (unlike GitLab, which splits this
     # across test:python:rust-cov + test:python:pytest -- 12.3 + 21.8 = ~34 min
-    # combined, pipeline 363865). This job is the sum of both plus web-toolchain
-    # setup; sized above that combined figure for headroom.
-    timeout-minutes: 60
+    # combined). This job is the sum of both, and its pytest runs on the instrumented
+    # extension. publish_sync waits 120 min for it in all.
+    timeout-minutes: 90
     strategy:
       matrix:
         python-version: ["3.13"]
@@ -269,7 +348,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           enable-cache: true
 
@@ -289,7 +368,7 @@ jobs:
           # `--release` jobs' cache steps elsewhere in this file): this is the
           # one job whose target/ is llvm-cov-instrumented, mirroring
           # .gitlab/30-test.yml's identical rust-cov job, which also leaves
-          # target/ uncached. Run 35838964835/job 107109167692 logged "Failed
+          # target/ uncached. One run logged "Failed
           # to restore: Cache service responded with 400" and fell back to a
           # cold rebuild; actions/cache@v4.3.0 already treats that as a
           # non-fatal cache-miss fallback rather than a job failure, so the
@@ -347,7 +426,7 @@ jobs:
           # cargo-llvm-cov binaries days apart, shifting LLVM_PROFILE_FILE
           # templating / line-counting behavior between runs. Bump only in
           # lockstep with Dockerfile.ci's LLVM_COV_VERSION/LLVM_COV_SHA256.
-          tool: cargo-llvm-cov@0.8.7
+          tool: cargo-llvm-cov@0.9.4
 
       - name: Clean previous coverage profiles
         run: cargo llvm-cov clean --workspace
@@ -358,7 +437,7 @@ jobs:
           source <(cargo llvm-cov show-env --sh)
           export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"
           export CARGO_INCREMENTAL=0
-          uv run maturin develop
+          uv run maturin develop --features pyo3/extension-module,panic-probe
 
       - name: Run Rust workspace tests (lib + integration, instrumented)
         shell: bash
@@ -377,7 +456,10 @@ jobs:
           # the merged report down (measured: 570 lines / 78 functions double
           # -counted, 41.7% reported vs ~68% from a single-build measurement).
           # No tests are lost by excluding it here.
-          cargo test --workspace --exclude spectrafit-core --quiet
+          # The paired rate test of the boundary rule fits 336 times, over four
+          # times as slow instrumented. GitLab's test:rust runs it uninstrumented.
+          # spectrafit-ode is not in the wheel and has its own job (ode-crate).
+          cargo test --workspace --exclude spectrafit-core --exclude spectrafit-ode --quiet -- --skip the_rule_raises_the_success_rate_at_20_passes
 
       # Pytest under the instrumented Rust binary: every PyO3 call exercises
       # `crates/spectrafit-core` and the profraw output lands in the same
@@ -401,7 +483,11 @@ jobs:
           # an extra, never-executed instrumented copy of spectrafit-core that
           # llvm-cov counts as uncovered (an lcov report can carry multiple
           # crate disambiguators for lib.rs, only one of them executed).
-          PYTHONPATH=python uv run --no-sync pytest -q \
+          # -n auto and one thread per worker, as in .gitlab/30-test.yml. Each worker
+          # writes its own profile: LLVM_PROFILE_FILE holds the process id.
+          export RAYON_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+                 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+          SPECTRAFIT_CORE_REQUIRE_PANIC_PROBE=1 PYTHONPATH=python uv run --no-sync pytest -q -n auto \
             --cov=python/spectrafit_core --cov=python/oracles \
             --cov-report=term --cov-report=xml \
             --cov-fail-under=94
@@ -487,9 +573,8 @@ jobs:
           uv run coverage report --include='python/spectrafit_core/graph.py' --fail-under=80
 
       # Merge Rust profile data from BOTH cargo test and pytest into a single
-      # lcov report and enforce the 85 % gate. Unit 6 (the ADR) documents the
-      # merge + any gate adjustment as follow-up; do NOT bump this threshold
-      # here.
+      # lcov report and enforce the 85 % gate. A change of the gate is a
+      # decision of its own; do NOT bump this threshold here.
       - name: Generate merged Rust lcov report
         shell: bash
         run: |
@@ -568,7 +653,7 @@ jobs:
           python-version: "3.13"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           # No uv cache here: the web job only spins up the FastAPI server briefly
           # (it does not compile Rust or run the full suite), so the cache saves almost
@@ -661,7 +746,7 @@ jobs:
     # ci-job-timeout-declaration: compiles --release itself (GitHub was not in
     # scope for the compile-once artifact-sharing change, which is GitLab-only)
     # then runs the full benchmark. GitLab's equivalent, build:report_html,
-    # measures 57.3 min warm even WITH the shared artifact (pipeline 363865) --
+    # measures 57.3 min warm even WITH the shared artifact --
     # this job pays a release compile on top of that, so sized well above it.
     timeout-minutes: 90
     steps:
@@ -673,7 +758,7 @@ jobs:
           python-version: "3.13"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           enable-cache: true
 
@@ -694,9 +779,6 @@ jobs:
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable  # rolling ref by design: tracks latest stable Rust toolchain, do not SHA-pin
-
-      - name: Install LAPACK (for varpro on Linux)
-        run: sudo apt-get install -y liblapack-dev libopenblas-dev
 
       - name: Sync dependencies
         run: uv sync --extra benchmark
@@ -762,7 +844,7 @@ jobs:
           python-version: "3.13"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           enable-cache: true
 
@@ -784,9 +866,6 @@ jobs:
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable  # rolling ref by design: tracks latest stable Rust toolchain, do not SHA-pin
 
-      - name: Install LAPACK (for varpro on Linux)
-        run: sudo apt-get install -y liblapack-dev libopenblas-dev
-
       - name: Sync dependencies
         run: uv sync --extra benchmark
 
@@ -804,7 +883,7 @@ jobs:
           set -e
           if [ -s gate-solo.json ]; then
             {
-              echo "### Benchmark gate (spectrafit solo — speed/accuracy axes are self-comparison tautologies by construction; the live signal is \`regressions\`)"
+              echo "### Benchmark gate (spectrafit solo — speed/accuracy axes are self-comparison tautologies by construction; the live signals are \`regressions\` and \`sigma_calibration\`)"
               echo ""
               echo '```json'
               cat gate-solo.json
@@ -843,7 +922,7 @@ jobs:
           python-version: "3.13"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           enable-cache: false
 

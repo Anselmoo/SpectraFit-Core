@@ -2,45 +2,30 @@
 //! for evaluation.
 //!
 //! Responsibilities:
-//!   - Instantiate model objects from `ModelTypeStr`
-//!   - Resolve per-node parameter lists and `free_mask`
+//!   - Take the kernels, parameter names and the plan of the ties from the structure of the
+//!     graph, which a [`CompiledGraphCache`] keeps
+//!   - Resolve the `free_mask` of each node
 //!   - Build the ordered `free_keys` vector (node alpha-sorted, then model param order)
-//!   - Reject duplicate node IDs
-//!   - Reject duplicate or cyclic `expr_edge` targets
+//!
+//! A graph that breaks a rule of [`crate::validate`] is refused first.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use spectrafit_models::model_from_str_with_dims;
-use spectrafit_types::{CoreError, FitGraphSpec, ModelTypeStr, ParameterSpec};
+use spectrafit_types::{CoreError, FitGraphSpec};
 
+use crate::arena::lower;
+use crate::cache::CompiledGraphCache;
 use crate::error::GraphError;
 use crate::expr::TiedPlan;
+use crate::operators::Operators;
+use crate::tie_gradient::TieGradients;
+use crate::topology::Topology;
 
 // Re-export Model for downstream use without needing to import spectrafit_models directly.
+use spectrafit_models::primitive::{Primitive, Signature};
 pub use spectrafit_models::Model;
-
-/// Infer the dimensionality `D` of a parametric N-D kernel from a node's
-/// parameters. For `gaussian_nd`, `D` is the number of `center_<i>` parameters
-/// (`center_0`, `center_1`, …); contiguous indexing and the matching
-/// `sigma_<i>` set are enforced downstream by the missing-parameter check
-/// against `GaussianND::param_names()`. Returns `None` for fixed-dimensionality
-/// models, which carry their own `n_dims` via the `Model` trait.
-fn infer_parametric_n_dims(
-    type_str: &str,
-    params: &HashMap<String, ParameterSpec>,
-) -> Option<usize> {
-    if type_str != ModelTypeStr::GaussianNd.as_str() {
-        return None;
-    }
-    let d = params
-        .keys()
-        .filter(|k| {
-            k.strip_prefix("center_")
-                .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
-        })
-        .count();
-    Some(d)
-}
+use spectrafit_models::Tangent;
 
 // ---------------------------------------------------------------------------
 // Public data structures
@@ -50,10 +35,12 @@ fn infer_parametric_n_dims(
 pub struct NodeEntry {
     /// Node identifier (matches `ModelNodeSpec::id`).
     pub id: String,
-    /// Boxed model kernel.
-    pub model: Box<dyn Model>,
+    /// What the node evaluates.
+    pub primitive: Arc<Primitive>,
+    /// The number of parameters and coordinates of `primitive`.
+    pub signature: Signature,
     /// Local parameter names in the order expected by the model.
-    pub param_names: Vec<String>,
+    pub param_names: Arc<[String]>,
     /// `true` if the parameter is free (vary=true AND no expr).
     pub free_mask: Vec<bool>,
     /// Dataset scope (mirrors [`ModelNodeSpec::dataset_index`]). `None` = global
@@ -65,32 +52,45 @@ pub struct NodeEntry {
 
 /// The compiled representation of a [`FitGraphSpec`], ready for evaluation.
 pub struct CompiledGraph {
-    /// Nodes in their original declaration order (used for evaluation).
+    /// Nodes in their original declaration order (used for evaluation), then the operators and then the
+    /// hidden variables of the relations.
     pub nodes: Vec<NodeEntry>,
     /// Keys `"node_id.param_name"` for all free parameters,
     /// sorted by node_id alphabetically, then by model param order within a node.
     pub free_keys: Vec<String>,
+    /// Where each free parameter lives, in `free_keys` order: `(index in nodes, position in
+    /// that node's param_names)`. The nodes keep the order of the request, so the first
+    /// index is the one of the node there too.
+    pub free_slots: Vec<(usize, usize)>,
     /// Per-node Jacobian column layout, pre-computed during [`compile`].
     ///
     /// `node_free_cols[i]` lists `(local_param_idx, jac_col)` for every free
     /// parameter on `nodes[i]`.  Used by the solver to avoid string-parsing
     /// `free_keys` on every iteration.
     pub node_free_cols: Vec<Vec<(usize, usize)>>,
+    /// The free parameters of each node as tangents, one per parameter, so that a node is asked for the
+    /// partials of its free parameters only.
+    pub node_free_tangents: Vec<Vec<Tangent>>,
     /// Dependency-ordered plan for tied (`expr_edge`) parameters.
     ///
     /// Empty when the graph declares no `expr_edges`.  When non-empty, the
-    /// solver calls [`TiedPlan::apply`] on the flat parameter map after
+    /// solver evaluates it in its prepared form ([`TieGradients::apply`]) after
     /// updating the free parameters on every iteration, so that each tied
     /// target is recomputed from its expression before the model is evaluated.
     ///
     /// Applied per-iteration by `spectrafit-solver::lm_problem::set_free_and_tied`
     /// — the single `set_params` entry shared by both the nalgebra-LM and faer
-    /// trust-region front-ends. The FD Jacobian re-applies ties per
-    /// perturbation, and the analytic Jacobian is swapped for FD when ties are
-    /// present so chain-rule terms are captured. End-to-end coverage:
+    /// trust-region front-ends. The Jacobian differentiates the plan
+    /// (`tie_gradients`) and applies the chain rule
+    /// ([`jacobian_tied_into`](crate::jacobian_tied_into)). End-to-end coverage:
     /// `dispatch::tests::test_tied_amplitude_fit_recovers_ratio` and
     /// `test_tied_fit_reduces_free_param_count` in the solver crate.
-    pub tied_plan: TiedPlan,
+    pub tied_plan: Arc<TiedPlan>,
+    /// Where each tied parameter lives, in the order of `tied_plan`, as in `free_slots`.
+    pub tied_slots: Vec<(usize, usize)>,
+    /// The values of `tied_plan` and their derivatives over `free_keys`, prepared
+    /// once because the solver asks for them at every point.
+    pub tie_gradients: TieGradients,
     /// Per-dataset point boundaries for simultaneous multi-dataset ("global
     /// analysis") fits: cumulative offsets of length `n_datasets + 1`, so
     /// dataset `i` owns the concatenated point-range `[offsets[i], offsets[i+1])`.
@@ -101,173 +101,69 @@ pub struct CompiledGraph {
     /// [`NodeEntry::dataset_index`]; otherwise every node contributes to all
     /// points exactly as before (the all-global path is byte-identical).
     pub dataset_offsets: Vec<usize>,
+    /// The operators, whose entries stand behind those of the nodes in `nodes`; `None` for a graph without any.
+    pub(crate) operators: Option<Operators>,
+}
+
+/// The part of a [`CompiledGraph`] that acts on one dataset ([`CompiledGraph::of_dataset`]).
+pub struct DatasetGraph {
+    /// The nodes that act on the dataset, as if it were the only one.
+    pub graph: CompiledGraph,
+    /// The index of each of these nodes in the whole graph.
+    pub nodes: Vec<usize>,
+    /// The free column of the whole graph for each free column of this one.
+    pub columns: Vec<usize>,
 }
 
 // ---------------------------------------------------------------------------
-// compile() sub-steps, extracted as named helpers so each can be read (and
-// unit-tested) independently of the outer orchestration in `compile()`.
+// The steps of `CompiledGraph::bind`.
 // ---------------------------------------------------------------------------
 
-/// Step 0: reject duplicate node IDs.
+/// The free columns in solver order, as `(node index in nodes,
+/// parameter position in that node)`: nodes alpha-sorted by id, then model
+/// parameter order within a node. `build_free_keys` and `build_node_free_cols`
+/// both read this one order, so key `k` and Jacobian column `k` always agree.
+/// `by_id` holds the positions of the nodes in the order of their ids.
+fn free_order(nodes: &[NodeEntry], by_id: &[usize]) -> Vec<(usize, usize)> {
+    by_id
+        .iter()
+        .flat_map(|&node_idx| {
+            nodes[node_idx]
+                .free_mask
+                .iter()
+                .enumerate()
+                .filter(|&(_, &is_free)| is_free)
+                .map(move |(local_idx, _)| (node_idx, local_idx))
+        })
+        .collect()
+}
+
+/// `free_keys` (`"{node_id}.{param_name}"`) in `free_order`.
+fn build_free_keys(nodes: &[NodeEntry], order: &[(usize, usize)]) -> Vec<String> {
+    order
+        .iter()
+        .filter_map(|&(node_idx, local_idx)| {
+            let node = nodes.get(node_idx)?;
+            let pname = node.param_names.get(local_idx)?;
+            Some(format!("{}.{}", node.id, pname))
+        })
+        .collect()
+}
+
+/// Pre-compute per-node Jacobian column layout.
 ///
-/// Node IDs key the free-column layout (`node_idx_by_id`) and the per-node
-/// component map (`evaluate_components_compiled`).  A duplicate ID silently
-/// keeps only the last index (dropping/doubling free columns) and overwrites
-/// one node's component with another — wrong fits with no error.  Reject up
-/// front instead.
-fn reject_duplicate_ids(graph: &FitGraphSpec) -> Result<(), CoreError> {
-    let mut seen_ids: std::collections::HashSet<&str> =
-        std::collections::HashSet::with_capacity(graph.nodes.len());
-    for node_spec in &graph.nodes {
-        if !seen_ids.insert(node_spec.id.as_str()) {
-            // Typed boundary error: a duplicate node id silently corrupts
-            // the per-node free-column layout and component map (see the
-            // GraphError::DuplicateNodeId docs).
-            return Err(GraphError::DuplicateNodeId(node_spec.id.clone()).into());
-        }
-    }
-    Ok(())
-}
-
-/// Step 1b: collect every tied parameter target, from both `expr_edges` and
-/// any node parameter with its own `ParameterSpec.expr` set. Both sources are
-/// harvested into `tied_plan` by `build_tied_plan`; both must also exclude the
-/// parameter from the free set in `compile_nodes`.
-fn collect_tied_targets(graph: &FitGraphSpec) -> std::collections::HashSet<(String, String)> {
-    let mut tied_targets: std::collections::HashSet<(String, String)> = graph
-        .expr_edges
-        .iter()
-        .map(|e| (e.target_node.clone(), e.target_param.clone()))
-        .collect();
-    for node_spec in &graph.nodes {
-        for (pname, spec) in &node_spec.parameters {
-            if spec.expr.is_some() {
-                tied_targets.insert((node_spec.id.clone(), pname.clone()));
-            }
-        }
-    }
-    tied_targets
-}
-
-/// Step 2: instantiate each node's model kernel and resolve its parameter
-/// metadata (required-parameter presence, free/tied mask).
-fn compile_nodes(
-    graph: &FitGraphSpec,
-    tied_targets: &std::collections::HashSet<(String, String)>,
-) -> Result<Vec<NodeEntry>, CoreError> {
-    let mut nodes: Vec<NodeEntry> = Vec::with_capacity(graph.nodes.len());
-
-    for node_spec in &graph.nodes {
-        let type_str = node_spec.model_type.as_str();
-        // Parametric N-D kernels (`gaussian_nd`) carry no fixed dimensionality:
-        // infer D from the node's indexed `center_<i>` parameters so the
-        // compiler builds a `GaussianND` of the right dimensionality. Fixed
-        // models pass `None` and ignore it. A `gaussian_nd` node with no
-        // `center_i` is degenerate (D == 0) — surface a clear missing-param
-        // error rather than silently building a 0-D (constant) model.
-        let n_dims = infer_parametric_n_dims(type_str, &node_spec.parameters);
-        if matches!(n_dims, Some(0)) {
-            return Err(GraphError::MissingParameter {
-                node: node_spec.id.clone(),
-                param: "center_0".to_string(),
-            }
-            .into());
-        }
-        let model = model_from_str_with_dims(type_str, n_dims)
-            .ok_or_else(|| GraphError::UnknownModelType(type_str.to_string()))?;
-
-        let param_names: Vec<String> = model.param_names().iter().map(|s| s.to_string()).collect();
-
-        // Ensure every model-required parameter is present in the spec.
-        for pname in &param_names {
-            if !node_spec.parameters.contains_key(pname) {
-                return Err(GraphError::MissingParameter {
-                    node: node_spec.id.clone(),
-                    param: pname.clone(),
-                }
-                .into());
-            }
-        }
-
-        let free_mask: Vec<bool> = param_names
-            .iter()
-            .map(|pname| {
-                let ps = &node_spec.parameters[pname];
-                let is_tied = tied_targets.contains(&(node_spec.id.clone(), pname.clone()));
-                ps.vary && ps.expr.is_none() && !is_tied
-            })
-            .collect();
-
-        nodes.push(NodeEntry {
-            id: node_spec.id.clone(),
-            model,
-            param_names,
-            free_mask,
-            dataset_index: node_spec.dataset_index,
-        });
-    }
-
-    Ok(nodes)
-}
-
-/// Step 3: build `free_keys`, alpha-sorted by node_id, then by model param
-/// order within a node.
-fn build_free_keys(nodes: &[NodeEntry]) -> Vec<String> {
-    let mut sorted_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
-    sorted_ids.sort_unstable();
-
-    // Quick lookup: node_id → index in `nodes`
-    let node_idx_by_id: HashMap<&str, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(i, n)| (n.id.as_str(), i))
-        .collect();
-
-    let mut free_keys: Vec<String> = Vec::new();
-    for nid in &sorted_ids {
-        let idx = node_idx_by_id[nid];
-        let node = &nodes[idx];
-        for (pname, &is_free) in node.param_names.iter().zip(node.free_mask.iter()) {
-            if is_free {
-                free_keys.push(format!("{}.{}", nid, pname));
-            }
-        }
-    }
-    free_keys
-}
-
-/// Step 4: pre-compute per-node Jacobian column layout.
-///
-/// Maps each free_key to (node_idx_in_nodes, local_param_pos) once at compile
-/// time.  The solver reads `node_free_cols` directly instead of re-parsing
-/// `free_keys` strings on every iteration.
-fn build_node_free_cols(nodes: &[NodeEntry], free_keys: &[String]) -> Vec<Vec<(usize, usize)>> {
-    let node_idx_by_id: HashMap<&str, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(i, n)| (n.id.as_str(), i))
-        .collect();
-
+/// For each node, the `(local_param_pos, column)` pairs of its free
+/// parameters, from `free_order`. The solver reads `node_free_cols` directly
+/// instead of re-parsing `free_keys` strings on every iteration. Built from
+/// indices, never by splitting a key at a dot, so no node id or parameter name
+/// can make it fail; out-of-range indices (impossible from `free_order`) are
+/// skipped rather than indexed.
+fn build_node_free_cols(nodes: &[NodeEntry], order: &[(usize, usize)]) -> Vec<Vec<(usize, usize)>> {
     let mut node_free_cols: Vec<Vec<(usize, usize)>> = vec![Vec::new(); nodes.len()];
-    for (col, key) in free_keys.iter().enumerate() {
-        // key was built as "{node_id}.{param_name}"; the first '.' is the separator.
-        // INVARIANT: every `key` in `free_keys` was produced by
-        // `format!("{}.{}", nid, pname)` in `build_free_keys`, so it always
-        // contains exactly one '.' separator — `find` is infallible here.
-        let dot = key.find('.').unwrap();
-        let node_id = &key[..dot];
-        let param_name = &key[dot + 1..];
-        // INVARIANT: `node_id` came from `nodes`, so `node_idx_by_id` is
-        // guaranteed to contain it.
-        let node_idx = node_idx_by_id[node_id];
-        // INVARIANT: `param_name` came from `node.param_names` during
-        // `build_free_keys`, so the same slice is guaranteed to contain it.
-        let local_idx = nodes[node_idx]
-            .param_names
-            .iter()
-            .position(|p| p == param_name)
-            .unwrap();
-        node_free_cols[node_idx].push((local_idx, col));
+    for (col, &(node_idx, local_idx)) in order.iter().enumerate() {
+        if let Some(cols) = node_free_cols.get_mut(node_idx) {
+            cols.push((local_idx, col));
+        }
     }
     node_free_cols
 }
@@ -279,39 +175,129 @@ fn build_node_free_cols(nodes: &[NodeEntry], free_keys: &[String]) -> Vec<Vec<(u
 impl CompiledGraph {
     /// Compile a [`FitGraphSpec`] into a [`CompiledGraph`].
     ///
+    /// A shared parameter is in the result as its first place, `"node.param"`, with the other
+    /// places tied to it ([`lower`]).
+    ///
+    /// The structure comes from the [`CompiledGraphCache`] of the thread.
+    ///
     /// # Errors
-    /// Returns [`CoreError::Eval`] if:
-    /// - an unknown model type is encountered
-    /// - a required parameter is missing from the spec
-    /// - two nodes share the same `id` (would silently corrupt the free-column
-    ///   layout and overwrite components)
-    /// - `expr_edges` contain duplicate targets (cycle / conflict)
+    /// The first problem of [`validate`](crate::validate) as
+    /// [`CoreError::Spec`]: the graph must pass every semantic check.
     pub fn compile(graph: &FitGraphSpec) -> Result<Self, CoreError> {
-        reject_duplicate_ids(graph)?;
+        CompiledGraphCache::current().compile(graph)
+    }
 
-        // Parse every `expr_edge`, topologically order the tied targets, and
-        // reject cycles / duplicate targets.  This replaces the former
-        // `ExpressionNotImplemented` reject-block: the parse + topo-order +
-        // cycle-detection structure is now real and stored on the compiled
-        // graph as `tied_plan`.
-        //
-        // The per-iteration evaluation of `tied_plan` is wired in the solver
-        // crate: `spectrafit-solver::lm_problem::set_free_and_tied` applies it on
-        // every iteration for both solver front-ends (landed in M6; see
-        // `dispatch::tests::test_tied_amplitude_fit_recovers_ratio`).
-        let tied_plan = build_tied_plan(graph)?;
-        let tied_targets = collect_tied_targets(graph);
-        let nodes = compile_nodes(graph, &tied_targets)?;
-        let free_keys = build_free_keys(&nodes);
-        let node_free_cols = build_node_free_cols(&nodes, &free_keys);
-
-        Ok(CompiledGraph {
+    /// Everything that depends on which parameters of `graph` vary, on top of its structure.
+    ///
+    /// The ties are evaluated on every iteration by the solver crate:
+    /// `spectrafit-solver::lm_problem::set_free_and_tied` applies `tied_plan` for both
+    /// solver front-ends.
+    pub(crate) fn bind(topology: &Topology, graph: &FitGraphSpec) -> Self {
+        let arena = lower(graph);
+        let graph = arena.graph();
+        let datasets = graph.nodes.iter().map(|node| node.dataset_index);
+        let datasets = datasets.chain(std::iter::repeat(None));
+        let specs = graph.parameter_sets().zip(datasets);
+        let nodes: Vec<NodeEntry> = specs
+            .zip(&topology.nodes)
+            .map(|(((id, parameters), dataset_index), node)| {
+                let varies = |name| parameters.get(name).is_some_and(|p| p.vary);
+                let names = node.param_names.iter().zip(&node.tied);
+                NodeEntry {
+                    id: id.to_owned(),
+                    primitive: Arc::clone(&node.primitive),
+                    signature: node.signature,
+                    param_names: Arc::clone(&node.param_names),
+                    free_mask: names.map(|(name, tied)| varies(name) && !tied).collect(),
+                    dataset_index,
+                }
+            })
+            .collect();
+        let order = free_order(&nodes, &topology.by_id);
+        let free_keys = build_free_keys(&nodes, &order);
+        let node_free_cols = build_node_free_cols(&nodes, &order);
+        let tangent = |free: &bool| if *free { Tangent::Unit } else { Tangent::Zero };
+        let node_free_tangents = nodes
+            .iter()
+            .map(|node| node.free_mask.iter().map(tangent).collect())
+            .collect();
+        CompiledGraph {
+            tie_gradients: TieGradients::new(&topology.tied_plan, &free_keys),
             nodes,
             free_keys,
+            free_slots: order,
             node_free_cols,
-            tied_plan,
+            node_free_tangents,
+            tied_plan: Arc::clone(&topology.tied_plan),
+            tied_slots: topology.tied_slots.clone(),
             dataset_offsets: Vec::new(),
+            operators: Operators::bind(graph),
+        }
+    }
+
+    /// The nodes that act on dataset `dataset`: its own and the global ones. `None` for a graph with ties or
+    /// operators, which can reach over the datasets.
+    #[must_use]
+    pub fn of_dataset(&self, dataset: usize) -> Option<DatasetGraph> {
+        if !self.tied_plan.is_empty() || self.operators.is_some() {
+            return None;
+        }
+        let acts = |i: &usize| self.nodes[*i].dataset_index.is_none_or(|d| d == dataset);
+        let kept: Vec<usize> = (0..self.nodes.len()).filter(acts).collect();
+        let nodes: Vec<NodeEntry> = kept
+            .iter()
+            .map(|&i| {
+                let node = &self.nodes[i];
+                NodeEntry {
+                    id: node.id.clone(),
+                    primitive: Arc::clone(&node.primitive),
+                    signature: node.signature,
+                    param_names: Arc::clone(&node.param_names),
+                    free_mask: node.free_mask.clone(),
+                    dataset_index: None,
+                }
+            })
+            .collect();
+        let (columns, order): (Vec<usize>, Vec<_>) = self
+            .free_slots
+            .iter()
+            .enumerate()
+            .filter_map(|(column, &(node, param))| {
+                let place = kept.binary_search(&node).ok()?;
+                Some((column, (place, param)))
+            })
+            .unzip();
+        let free_keys = build_free_keys(&nodes, &order);
+        let tangents = kept.iter().map(|&i| self.node_free_tangents[i].clone());
+        let graph = CompiledGraph {
+            tie_gradients: TieGradients::new(&self.tied_plan, &free_keys),
+            node_free_cols: build_node_free_cols(&nodes, &order),
+            node_free_tangents: tangents.collect(),
+            nodes,
+            free_keys,
+            free_slots: order,
+            tied_plan: Arc::clone(&self.tied_plan),
+            tied_slots: Vec::new(),
+            dataset_offsets: Vec::new(),
+            operators: None,
+        };
+        Some(DatasetGraph {
+            graph,
+            nodes: kept,
+            columns,
         })
+    }
+
+    /// How often the graph was evaluated as a whole, for a graph with operators; `None` without.
+    #[must_use]
+    pub fn operator_passes(&self) -> Option<usize> {
+        self.operators.as_ref().map(Operators::passes)
+    }
+
+    /// How many Fourier transforms of a kernel the operators calculated so far.
+    #[must_use]
+    pub fn kernel_spectra(&self) -> usize {
+        self.operators.as_ref().map_or(0, Operators::kernel_spectra)
     }
 
     /// Extract the parameter value vector for node at `node_idx` from the flat dict.
@@ -355,9 +341,9 @@ impl CompiledGraph {
         let Some(first) = iter.next() else {
             return Ok(1);
         };
-        let nd = first.model.n_dims();
+        let nd = first.signature.n_dims;
         for node in iter {
-            let other = node.model.n_dims();
+            let other = node.signature.n_dims;
             if other != nd {
                 return Err(GraphError::DimensionalityMismatch {
                     first: first.id.clone(),
@@ -370,64 +356,6 @@ impl CompiledGraph {
         }
         Ok(nd)
     }
-}
-
-// ---------------------------------------------------------------------------
-// Private helpers
-// ---------------------------------------------------------------------------
-
-/// Parse every `expr_edge` and every `Parameter.expr` into a
-/// dependency-ordered [`TiedPlan`].
-///
-/// Returns an empty plan when the graph declares neither `expr_edges` nor any
-/// per-parameter `expr` fields.  Otherwise the returned plan is topologically
-/// ordered and guaranteed cycle-free; duplicate target assignments (including
-/// a param targeted by both an `expr_edge` and its own `ParameterSpec.expr`)
-/// and full expression-language cycles (e.g. `a → b → a`) are rejected with
-/// [`CoreError::Eval`].
-///
-/// Targets are stored as the fully-qualified `"node.param"` key so they match
-/// the `free_keys` / `params_flat` convention used throughout the engine.
-fn build_tied_plan(graph: &FitGraphSpec) -> Result<TiedPlan, CoreError> {
-    // Materialise "node.param" target keys for expr_edges so the borrowed
-    // `(&str, &str)` pairs handed to `TiedPlan::build` outlive the call.
-    let edge_targets: Vec<String> = graph
-        .expr_edges
-        .iter()
-        .map(|e| format!("{}.{}", e.target_node, e.target_param))
-        .collect();
-
-    // Materialise "node.param" target keys for Parameter.expr fields.
-    // Each entry is (fully-qualified target, expression source string).
-    // Note: HashMap iteration order is nondeterministic, but that is safe —
-    // TiedPlan::build's topo_sort orders by dependency, not insertion order.
-    let param_expr_pairs: Vec<(String, String)> = graph
-        .nodes
-        .iter()
-        .flat_map(|node| {
-            node.parameters.iter().filter_map(|(pname, spec)| {
-                spec.expr
-                    .as_ref()
-                    .map(|src| (format!("{}.{}", node.id, pname), src.clone()))
-            })
-        })
-        .collect();
-
-    if edge_targets.is_empty() && param_expr_pairs.is_empty() {
-        return Ok(TiedPlan::default());
-    }
-
-    // Chain expr_edge edges followed by per-parameter expr edges.
-    let expr_edge_iter = edge_targets
-        .iter()
-        .zip(graph.expr_edges.iter())
-        .map(|(target, edge)| (target.as_str(), edge.expression.as_str()));
-
-    let param_expr_iter = param_expr_pairs
-        .iter()
-        .map(|(target, src)| (target.as_str(), src.as_str()));
-
-    TiedPlan::build(expr_edge_iter.chain(param_expr_iter))
 }
 
 // ---------------------------------------------------------------------------
@@ -456,16 +384,22 @@ mod tests {
         params.insert("center".to_string(), make_param(cen, true));
         params.insert("sigma".to_string(), make_param(sig, true));
         ModelNodeSpec {
+            shared: Default::default(),
             id: id.to_string(),
             model_type: ModelTypeStr::Gaussian,
             dataset_index: None,
-            parameters: params,
+            parameters: params.into_iter().collect(),
+            table: None,
         }
     }
 
     #[test]
     fn compile_single_node_free_keys() {
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![gaussian_node("g1", 1.0, 0.0, 1.0)],
             expr_edges: vec![],
@@ -483,6 +417,10 @@ mod tests {
     fn compile_free_keys_sorted_by_node_id() {
         // Two nodes: "z_node" and "a_node" — free_keys should list "a_node" first
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![
                 gaussian_node("z_node", 1.0, 0.0, 1.0),
@@ -505,12 +443,18 @@ mod tests {
         params.insert("center".to_string(), make_param(0.0, true));
 
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: "g1".to_string(),
                 model_type: ModelTypeStr::Gaussian,
                 dataset_index: None,
-                parameters: params,
+                parameters: params.into_iter().collect(),
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -520,6 +464,10 @@ mod tests {
     #[test]
     fn compile_duplicate_expr_edge_target_returns_error() {
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![gaussian_node("g1", 1.0, 0.0, 1.0)],
             expr_edges: vec![
@@ -538,13 +486,17 @@ mod tests {
         assert!(CompiledGraph::compile(&graph).is_err());
     }
 
-    /// A2 follow-up: the typed `GraphError::DuplicateNodeId` variant must be
+    /// The typed `GraphError::DuplicateNodeId` variant must be
     /// the source of the boundary-side `CoreError::Eval`. The match arms
     /// below pin the conversion path so a regression to a stringly-typed
     /// constructor breaks loudly.
     #[test]
     fn compile_duplicate_node_id_emits_graph_error_variant() {
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![
                 gaussian_node("dup", 1.0, 0.0, 1.0),
@@ -562,7 +514,7 @@ mod tests {
         assert_eq!(format!("{err}"), format!("{core_err}"));
     }
 
-    /// A2 follow-up: unknown model type → typed `GraphError::UnknownModelType`.
+    /// Unknown model type → typed `GraphError::UnknownModelType`.
     #[test]
     fn gaussian_nd_infers_dimensionality_from_center_params() {
         use spectrafit_types::ModelTypeStr;
@@ -573,12 +525,18 @@ mod tests {
             params.insert(format!("sigma_{i}"), make_param(1.0, true));
         }
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: "gnd".to_string(),
                 model_type: ModelTypeStr::GaussianNd,
                 dataset_index: None,
-                parameters: params,
+                parameters: params.into_iter().collect(),
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -596,12 +554,18 @@ mod tests {
         let mut params = HashMap::new();
         params.insert("amplitude".to_string(), make_param(1.0, true));
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: "gnd".to_string(),
                 model_type: ModelTypeStr::GaussianNd,
                 dataset_index: None,
-                parameters: params,
+                parameters: params.into_iter().collect(),
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -624,6 +588,10 @@ mod tests {
         // the `model_from_str` boundary by deserialising raw JSON.
         node.model_type = ModelTypeStr::Gaussian; // baseline
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![node],
             expr_edges: vec![],
@@ -637,7 +605,7 @@ mod tests {
         assert!(format!("{err}").contains("unknown model type"));
     }
 
-    /// A2 follow-up: missing parameter → typed `GraphError::MissingParameter`.
+    /// Missing parameter → typed `GraphError::MissingParameter`.
     #[test]
     fn compile_missing_parameter_emits_graph_error_variant() {
         // Build a Gaussian node spec but drop the required `sigma` parameter.
@@ -645,12 +613,18 @@ mod tests {
         params.insert("amplitude".to_string(), make_param(1.0, true));
         params.insert("center".to_string(), make_param(0.0, true));
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: "g1".to_string(),
                 model_type: ModelTypeStr::Gaussian,
                 dataset_index: None,
-                parameters: params,
+                parameters: params.into_iter().collect(),
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -666,12 +640,16 @@ mod tests {
         assert_eq!(format!("{err}"), format!("{core_err}"));
     }
 
-    /// G2 regression: two nodes sharing an `id` must be rejected at compile
+    /// Two nodes sharing an `id` must be rejected at compile
     /// time (otherwise the free-column layout drops/doubles columns and one
     /// node's component silently overwrites the other).
     #[test]
     fn compile_duplicate_node_id_returns_error() {
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![
                 gaussian_node("dup", 1.0, 0.0, 1.0),
@@ -693,6 +671,10 @@ mod tests {
     #[test]
     fn node_params_extracts_correct_order() {
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![gaussian_node("g1", 3.0, 5.0, 0.5)],
             expr_edges: vec![],
@@ -720,10 +702,12 @@ mod tests {
         params.insert("center".to_string(), make_param(cen, true));
         params.insert("sigma".to_string(), make_param(sig, true));
         ModelNodeSpec {
+            shared: Default::default(),
             id: id.to_string(),
             model_type: ModelTypeStr::Gaussian,
             dataset_index: None,
-            parameters: params,
+            parameters: params.into_iter().collect(),
+            table: None,
         }
     }
 
@@ -734,6 +718,10 @@ mod tests {
     #[test]
     fn compile_builds_tied_plan_from_expr_edge() {
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![
                 gaussian_node("g1", 1.0, 0.0, 1.0),
@@ -758,6 +746,10 @@ mod tests {
     #[test]
     fn compile_tied_param_excluded_from_free_keys() {
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![
                 gaussian_node("g1", 1.0, 0.0, 1.0),
@@ -785,6 +777,10 @@ mod tests {
     #[test]
     fn compile_rejects_expr_cycle_a_b_a() {
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![
                 gaussian_node("a", 0.0, 1.0, 1.0), // plain — no Parameter.expr
@@ -828,13 +824,19 @@ mod tests {
         sigma_tied.expr = Some("p0.sigma".to_string());
         p1_params.insert("sigma".to_string(), sigma_tied);
         let p1 = ModelNodeSpec {
+            shared: Default::default(),
             id: "p1".to_string(),
             model_type: ModelTypeStr::Gaussian,
             dataset_index: None,
-            parameters: p1_params,
+            parameters: p1_params.into_iter().collect(),
+            table: None,
         };
 
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![gaussian_node("p0", 1.0, 0.0, 1.0), p1],
             expr_edges: vec![], // intentionally empty — no expr_edge for p1.sigma
@@ -869,13 +871,17 @@ mod tests {
 
     /// I1: When `g2.amplitude` carries both a `Parameter.expr` AND an `expr_edge`
     /// targeting the same parameter, `compile` must return the
-    /// `DuplicateExprTarget` error — the conflict rule mandated by T1.
+    /// `DuplicateExprTarget` error: a parameter has at most one tie.
     #[test]
     fn compile_rejects_when_expr_edge_and_param_expr_target_same_param() {
         // g2 node: amplitude is tied via Parameter.expr …
         let g2 = gaussian_node_tied_amplitude("g2", 1.0, 1.0, "0.5 * g1.amplitude");
 
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![gaussian_node("g1", 1.0, 0.0, 1.0), g2],
             // … AND an expr_edge also targets g2.amplitude — duplicate!
@@ -890,7 +896,7 @@ mod tests {
             Err(e) => e,
             Ok(_) => panic!("expected DuplicateExprTarget error, got Ok"),
         };
-        // The error is a CoreError::Eval wrapping GraphError::DuplicateExprTarget.
+        // The error is the CoreError converted from GraphError::DuplicateExprTarget.
         let expected: CoreError = GraphError::DuplicateExprTarget("g2.amplitude".into()).into();
         assert_eq!(
             format!("{err}"),
@@ -911,6 +917,10 @@ mod tests {
         let node_b = gaussian_node_tied_amplitude("b", 1.0, 1.0, "a.amplitude * 2.0");
 
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![node_a, node_b],
             expr_edges: vec![], // cycle comes from Parameter.expr alone

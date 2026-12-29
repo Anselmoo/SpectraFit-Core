@@ -1,5 +1,5 @@
 /**
- * Unit 5 — Standing facts-landing card test.
+ * Standing facts-landing card test.
  *
  * The old gate-verdict card (standalone headline with speedup + rung) has been
  * replaced by the factsLandingCard (neutral masthead + per-backend table).

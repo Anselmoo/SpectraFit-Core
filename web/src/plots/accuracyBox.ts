@@ -3,8 +3,8 @@
  *
  * Mirrors the timing box plot pattern (horizontal boxes, whiskers p5→p75,
  * median tick) but drops p95 (AccuracyDist only has p5/p25/median/p75).
- * χ² ≈ 1 means the model fits the noise correctly; > 1 overfits noise,
- * < 1 may indicate overfitting or underestimated uncertainties.
+ * The value is not divided by the noise: it is in the unit of the data squared, so
+ * nearness to 1 says nothing and no line marks it. Compare the backends with each other.
  */
 import * as Plot from "@observablehq/plot";
 import type { AccuracyBox } from "../series/accuracy";
@@ -57,8 +57,6 @@ export function accuracyBoxPlot(
           stroke: "backend",
           strokeWidth: 2,
         }),
-        // Reference line at χ²_red = 1 (perfect fit)
-        Plot.ruleX([1], { stroke: "var(--text-tertiary)", strokeDasharray: "3,3", strokeOpacity: 0.6 }),
       ],
     })
   );

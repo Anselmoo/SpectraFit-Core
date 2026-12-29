@@ -62,7 +62,7 @@ side by side.
 
 A printed table invites eyeballing "close enough", which can hide a
 systematic drift a numeric tolerance would catch — so agreement is asserted
-in code (`1e-4` on every parameter and on chi2), not just left for a reader
+in code ($10^{-4}$ on every parameter and on chi2), not just left for a reader
 to judge from the table above.
 
 ```python
@@ -130,9 +130,9 @@ UV-Vis, ...) actually looks like than a single clean peak in flat noise.
    difference.
 
 5. **Agreement, asserted not just claimed** — the script asserts every
-   fitted parameter agrees between backends to within `1e-4`, and `chi2`
-   agrees to within `1e-4` too. In practice, on this problem, both land
-   within about `4e-6` of each other — two independently-implemented
+   fitted parameter agrees between backends to within $10^{-4}$, and `chi2`
+   agrees to within $10^{-4}$ too. In practice, on this problem, both land
+   within about $4 \times 10^{-6}$ of each other — two independently-implemented
    optimizers converging on the same optimum from the same starting point.
 
 ## See also

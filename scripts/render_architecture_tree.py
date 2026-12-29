@@ -38,7 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from publish_exclusions import PRIVATE_ROOTS
+from publish_exclusions import PRIVATE_ROOTS, git_paths
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ARCHITECTURE_MD = REPO_ROOT / "docs" / "contributor-guide" / "architecture.md"
@@ -87,15 +87,8 @@ def _tracked_prefixes() -> set[str]:
     was added for; a scratch file at the repo root reproduced it exactly.
     Filtering on tracked-ness fixes the class rather than one more instance.
     """
-    listing = subprocess.run(
-        ["git", "ls-files"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
     prefixes: set[str] = set()
-    for path in listing.splitlines():
+    for path in git_paths("ls-files", "-z", cwd=REPO_ROOT):
         parts = path.split("/")
         for depth in range(1, len(parts) + 1):
             prefixes.add("/".join(parts[:depth]))

@@ -1,20 +1,10 @@
 /**
  * Button — standard action button (form submits, dialog confirms, toolbar
- * actions, CLI-style "run" triggers). Ported from the DesignSync handbook's
- * components/core/Button.jsx, adapted onto this repo's tokens.css names.
+ * actions, CLI-style "run" triggers).
  *
- * Token mapping notes (handbook name -> tokens.css name):
- *   --accent            -> --system-blue
- *   --accent-soft       -> --system-blue-soft   (focus ring)
- *   --accent-hover /
- *   --accent-active     -> no dedicated ramp step exists in tokens.css yet;
- *                          derived locally with color-mix(), the same technique
- *                          tokens.css itself uses for --blue-200/--blue-400.
- *   --text-on-accent    -> --text-primary (this dashboard is dark-only and
- *                          --text-primary is #FFFFFF, which is what accent-filled
- *                          buttons need for contrast).
- *   --surface-sunken    -> --surface-page (the darkest/most-recessed surface
- *                          this dashboard has).
+ * tokens.css has no step for hover and active, so they are derived here with
+ * color-mix(), as tokens.css does for --blue-200/--blue-400. Filled buttons use
+ * --text-primary, which is white on this dark-only dashboard, for contrast.
  */
 import { useState } from "react";
 import type { ReactNode, CSSProperties } from "react";

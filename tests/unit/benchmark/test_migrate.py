@@ -1,7 +1,6 @@
-"""TDD red phase: the migrate scaffold the contract-evolution policy needs.
+"""The migrate scaffold the contract-evolution policy needs.
 
-These tests fail to import / fail their assertions until
-``python/extras/bench/migrate.py`` exists. They pin four properties:
+These tests pin four properties:
 
 1. Identity when ``from_v == to_v`` — the zero-cost happy path.
 2. Unknown ``(from, to)`` pairs raise a clear ``ValueError`` — never silently
@@ -13,8 +12,7 @@ These tests fail to import / fail their assertions until
    one ``@register_migration`` decoration, not an ``if/elif`` chain inside the
    migrate function.
 
-Closes Top-10 #3 (registry-driven round-trip coverage):
-the registry-driven round-trip block at the bottom of this file actually exercises
+The registry-driven round-trip block at the bottom of this file actually exercises
 every registered ``(from_v, to_v)`` migrator end-to-end, so the first breaking
 schema bump cannot discover the dispatcher missing an arm at 2 a.m.
 """
@@ -93,7 +91,7 @@ def test_migrations_registry_is_extensible_via_decorator() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Registered-path round-trip (Top-10 #3): every migrator runs end-to-end.
+# Registered-path round-trip: every migrator runs end-to-end.
 #
 # The tests above pin the *shape* of the registry; the block below pins that
 # every entry actually produces a payload that survives Pydantic validation.
@@ -281,7 +279,7 @@ def test_migrate_payload_to_current_raises_on_unknown_version() -> None:
 def test_chain_migration_validates_final_payload(
     current_payload_dict: dict,
 ) -> None:
-    """EF-PY-10: a stamp-only migration that yields an INVALID payload must raise.
+    """A stamp-only migration that yields an INVALID payload must raise.
 
     The 1.3→1.4 / 1.4→1.5 migrators only advance the version stamp ("Pydantic
     defaults fill the new fields"). Nothing proved the *stamped* payload still
@@ -303,7 +301,7 @@ def test_chain_migration_validates_final_payload(
 def test_chain_migration_lets_valid_payload_round_trip(
     current_payload_dict: dict,
 ) -> None:
-    """EF-PY-10 anti-regression: a structurally VALID legacy payload still passes.
+    """A structurally VALID legacy payload still passes.
 
     The post-migration validation must not reject good payloads — a 1.4 payload
     (missing only the additive 1.5 ``theta_distance`` field) chain-migrates and
@@ -375,7 +373,7 @@ def test_migrate_1_5_to_1_6_renames_time_resolved_to_global_fit() -> None:
     """1.5 → 1.6: the misleading ``timeResolved`` field is renamed to ``globalFit``.
 
     The field was always a shared-model multi-spectrum joint global fit, not a
-    time-specific feature (SP-3). The migrator also rewrites the time-specific
+    time-specific feature. The migrator also rewrites the time-specific
     sub-keys (``times``→``datasetAxis``, ``tLabel``→``axisLabel``, per-slice
     ``t``→``coord``) so the wire is fully axis-neutral after migration.
     """
@@ -414,7 +412,7 @@ def test_migrate_1_5_to_1_6_renames_time_resolved_to_global_fit() -> None:
 
 
 def test_migrate_1_6_to_1_7_drops_legacy_multidim() -> None:
-    """1.6 → 1.7: the 2-D-only ``multidim`` is reshaped to a genuine N-D fit (SP-2).
+    """1.6 → 1.7: the 2-D-only ``multidim`` is reshaped to a genuine N-D fit.
 
     Old 2-D map instances (nx/ny + 2-D grids + cx/cy/sx/sy peaks) cannot be mapped
     to the N-D shape and are synthetic + regenerated each run, so the migrator

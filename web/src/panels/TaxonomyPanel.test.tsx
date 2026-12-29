@@ -3,10 +3,10 @@ import { afterEach, expect, it, describe } from "vitest";
 import { TaxonomyPanel } from "./TaxonomyPanel";
 afterEach(cleanup);
 
-describe("TaxonomyPanel — Wave B2 progressive disclosure", () => {
-  it("shows Track-0 self-catch rows by default (W2a + W3)", () => {
+describe("TaxonomyPanel — progressive disclosure", () => {
+  it("shows the engine self-catch rows by default (W2a + W3)", () => {
     const { container, getAllByText } = render(<TaxonomyPanel />);
-    // Track-0 catches are always visible (2 rows).
+    // Engine self-catches are always visible (2 rows).
     expect(container.querySelectorAll("[data-failure-row]").length).toBe(2);
     // W2a and W3 guard ids confirm the right rows are shown.
     expect(getAllByText(/W2a/).length).toBeGreaterThanOrEqual(1);
@@ -23,7 +23,7 @@ describe("TaxonomyPanel — Wave B2 progressive disclosure", () => {
     getByText(/replaceChildren/);
   });
 
-  it("warm lead-in text is rendered (Kare)", () => {
+  it("warm lead-in text is rendered", () => {
     const { container } = render(<TaxonomyPanel />);
     const lead = container.querySelector("[data-taxonomy-lead]");
     expect(lead?.textContent).toMatch(/benchmark|trustworthy|audit/i);

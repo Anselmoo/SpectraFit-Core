@@ -10,7 +10,7 @@ description: |
   first principles", "what's missing", "make it memorable", "elevate
   this", "Time Machine treatment", "Apple-style", "future-proof this",
   "Vista trap", or when a tri-stream cycle's stuck-mode escape hits
-  rung 3. Composes with superpowers:brainstorming.
+  rung 3. Composes with loom:brainstorm.
 license: MIT
 ---
 
@@ -72,7 +72,7 @@ For a stuck-mode rung-3 convening: same shape PLUS:
 
 ## Composes with
 
-1. `superpowers:brainstorming` — for the design question form ("what
+1. `loom:brainstorm` — for the design question form ("what
    should this feel like").
 2. Whichever stream skill owns the artifact post-critique.
 3. NOT a substitute for verification — RIGOR remains the

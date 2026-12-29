@@ -13,17 +13,16 @@ minimizes, and which of two different covariance formulas it uses to report
 [Solver — Post-fit statistics](../../explanation/solver-selection.md#post-fit-statistics)
 documents both paths precisely:
 
-* No ``sigma`` supplied: ``cov = (JᵀJ)⁻¹ · (chi2 / dof)`` — a
+* No ``sigma`` supplied: ``cov = (JᵀJ)⁺ · (chi2 / (n - rank))`` — a
   "scale-from-residuals" estimate that assumes every point is equally
   reliable.
 * ``sigma`` supplied: ``cov = (Jw'Jw)⁻¹`` with ``Jw[i, :] = J[i, :] / sigma_i``
   — the Jacobian itself is weighted by each point's actual uncertainty
   before the covariance is formed.
 
-Note that the *reported* ``chi2`` is always the same fresh unweighted
-sum-of-squares regardless of ``sigma`` (see the same reference) — ``sigma``
-changes what the solver optimizes and how ``stderr`` is computed, not how
-``chi2`` is reported.
+The reported ``chi2``, ``reduced_chi2``, ``aic`` and ``bic`` follow ``sigma`` as
+well: with it each residual is divided by its ``sigma``. ``rss`` is the plain
+sum of squared residuals in both cases.
 """
 
 import numpy as np

@@ -1,0 +1,238 @@
+/*
+ * Pictures and gradients shared with the SpectraFit documentation: the top bar,
+ * the band behind the head of the home page and the overview pages, the footer,
+ * and the ground of the icon tiles.
+ *
+ * Another site takes this file as it is and changes only the block of values:
+ * the colours and two pictures per scheme.
+ */
+
+[data-md-color-scheme="default"] {
+  --sf-tint-1: #eaf3ff;
+  --sf-tint-2: #d9e9fd;
+  --sf-glyph: #0a6cdb;
+  --sf-glyph-edge: #0050ae;
+  --sf-glyph-shadow: rgba(11, 42, 82, 0.22);
+  --sf-foot: #d9e9fd;
+  --sf-formula: rgb(10 90 190 / 40%);
+  --sf-spectra-head: url("../../images/spectra-head-light.svg");
+  --sf-spectra-foot: url("../../images/spectra-foot-light.svg");
+}
+
+[data-md-color-scheme="slate"] {
+  --sf-tint-1: #1c2430;
+  --sf-tint-2: #161b23;
+  --sf-glyph: #7cbcff;
+  --sf-glyph-edge: #1a7df0;
+  --sf-glyph-shadow: rgba(0, 0, 0, 0.55);
+  --sf-foot: #0d2747;
+  --sf-formula: rgb(120 180 255 / 52%);
+  --sf-spectra-head: url("../../images/spectra-head-dark.svg");
+  --sf-spectra-foot: url("../../images/spectra-foot-dark.svg");
+}
+
+/* The site has a dark scheme of its own, so a browser need not darken the light one. */
+:root:has(body[data-md-color-scheme="default"]) {
+  color-scheme: only light;
+}
+
+:root:has(body[data-md-color-scheme="slate"]) {
+  color-scheme: dark;
+}
+
+/* Banner, top bar, page and footer stand on one ground, without lines between them.
+   Text that scrolls under the bar fades out below its edge. */
+.md-banner,
+.md-header,
+.md-header .md-tabs {
+  background-color: var(--sf-page);
+}
+
+.md-header,
+.md-header .md-tabs,
+.md-footer {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.md-header::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 1rem;
+  background: linear-gradient(var(--sf-page), transparent);
+  pointer-events: none;
+}
+
+/* Behind the head of every page but the home page: a series of spectra as fine lines
+   that fades into the page on every side. It is a background and takes no room; an
+   overview page, which opens with a banner of its own, shows more of it. */
+.md-container {
+  position: relative;
+}
+
+.md-container:not(:has(.sf-hero))::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 9.5rem;
+  background: var(--sf-spectra-head) right center / max(60rem, 70%) auto no-repeat;
+  -webkit-mask: linear-gradient(transparent, #000 35%, #000 55%, transparent) center / 100% 100%, linear-gradient(to right, transparent 42%, #000 80%) center / 100% 100%;
+  -webkit-mask-composite: source-in;
+  mask: linear-gradient(transparent, #000 35%, #000 55%, transparent), linear-gradient(to right, transparent 42%, #000 80%);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+
+.md-container:has(.sf-section-hero)::before {
+  height: 24rem;
+  background-size: cover;
+}
+
+/* The lines end before the table of contents: they would strike its small text through. */
+.md-sidebar--secondary .md-sidebar__inner {
+  background: var(--sf-page);
+  box-shadow: 0 0 1rem 1rem var(--sf-page);
+}
+
+/* On a phone the text stands on the lines, not beside them. */
+@media (max-width: 44.9844em) {
+  .md-container:not(:has(.sf-hero))::before {
+    opacity: 0.4;
+  }
+}
+
+.md-container > * {
+  position: relative;
+}
+
+/* The picture of the home page brings its own ground in the colour of the page. The blending
+   keeps its edge invisible where a browser shows the page in another colour. */
+.sf-hero__media {
+  position: relative;
+  overflow: visible;
+  background: transparent;
+}
+
+/* Formulas of the package around the motif. The file leaves the motif free; the picture lies
+   over it, and its own ground vanishes through the blending below. */
+.sf-hero__media::before {
+  content: "";
+  position: absolute;
+  inset: -40.1% 0;
+  background: var(--sf-formula);
+  -webkit-mask: url("../../images/formulas.svg") center / 100% auto no-repeat;
+  mask: url("../../images/formulas.svg") center / 100% auto no-repeat;
+  pointer-events: none;
+}
+
+.sf-hero__media-img {
+  position: relative;
+}
+
+/* On a phone the picture stands under the text, so only the formulas beside the motif stay. */
+@media (max-width: 44.9844em) {
+  .sf-hero__media::before {
+    inset: 0;
+    opacity: 0.8;
+  }
+}
+
+.sf-hero__media-img--light {
+  mix-blend-mode: multiply;
+}
+
+.sf-hero__media-img--dark {
+  mix-blend-mode: screen;
+}
+
+/* Footer: the page runs through a series of spectra into the ground of the site map. */
+.md-footer {
+  margin-top: var(--space-6);
+  padding-top: 9rem;
+  background: var(--sf-spectra-foot) top center / 100% 9rem no-repeat, linear-gradient(var(--sf-foot), var(--sf-foot)) 0 calc(9rem - 1px) / 100% 100% no-repeat;
+}
+
+.md-footer .sf-footer-columns {
+  border-top: 0;
+}
+
+/* Text on a picture is darker (light scheme) or lighter (dark scheme) than on the page. */
+.sf-hero,
+.sf-section-hero__tagline,
+.md-footer {
+  --md-default-fg-color--light: color-mix(in srgb, var(--sf-ink) 80%, transparent);
+}
+
+.sf-section-hero__tagline,
+.md-footer .md-footer__direction,
+html .md-footer-meta.md-footer-meta .md-copyright a {
+  color: var(--md-default-fg-color--light);
+}
+
+.md-footer .sf-footer-columns,
+.md-footer .md-footer-meta {
+  background-color: transparent;
+}
+
+/* Icon tiles and the badge of a section: the ground of the drawn tiles, the icon in
+   the same blue with a darker lower edge and a soft shadow. */
+.sf-card__icon,
+.sf-section-hero__icon {
+  background: linear-gradient(var(--sf-tint-1), var(--sf-tint-2));
+}
+
+.sf-card__icon svg,
+.sf-section-hero__icon svg {
+  stroke: var(--sf-glyph);
+}
+
+.sf-card__icon svg {
+  overflow: visible;
+  stroke-width: 1.75;
+  filter: drop-shadow(0 3px 0 var(--sf-glyph-edge)) drop-shadow(0 7px 7px var(--sf-glyph-shadow));
+}
+
+/* An idea with its picture beside it, in turn on the right and on the left. */
+.sf-explain {
+  display: grid;
+  align-items: center;
+  gap: var(--space-3) var(--space-6);
+  margin: var(--space-5) 0;
+}
+
+.sf-explain h3 {
+  margin-top: 0;
+}
+
+.sf-explain p:last-child {
+  margin-bottom: 0;
+}
+
+.sf-explain img {
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-lg);
+}
+
+@media (min-width: 45em) {
+  .sf-explain {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .sf-explain--flip > :first-child {
+    order: 1;
+  }
+}
+
+/* A reader who asks for more contrast or less decoration gets plain grounds. */
+@media (prefers-contrast: more) {
+  .md-footer {
+    padding-top: 0;
+    background: none;
+  }
+
+  .md-container:has(.sf-section-hero)::before {
+    content: none;
+  }
+}

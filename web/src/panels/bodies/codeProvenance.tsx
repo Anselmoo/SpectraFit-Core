@@ -1,5 +1,5 @@
 /**
- * Code-provenance + winner-why panel body (Wave B1).
+ * Code-provenance + winner-why panel body.
  *
  * Renders for the Evidence `case` sub-view:
  *   - winnerReason (SuiteCase field) — prominently, the "why" sentence
@@ -11,11 +11,10 @@
  * winner rationale.
  *
  * Gated-on-data: returns null when winnerReason and modelSourceFile are both
- * absent (no empty shell, no leaked null — Tog).
+ * absent (no empty shell, no leaked null).
  * No ?? PRIMARY fallback. No hardcoded backend ids — uses solversOf pattern.
  *
- * Voices: Kare (human-readable empty state), Tog (panel shows exactly what it
- * claims), Dye (hierarchy: verdict first, then source, then supporting signals).
+ * Order: verdict first, then source, then supporting signals.
  */
 import type { ReactNode } from "react";
 import type { BenchReport, SuiteCase, SuiteMetric } from "../../contract";
@@ -103,7 +102,7 @@ export function provenanceBody(report: BenchReport, ctx: PanelCtx): ReactNode {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)" }}>
-      {/* Winner-why — prominently first (Dye: verdict before detail) */}
+      {/* Winner-why — prominently first (verdict before detail) */}
       {winnerReason != null && (
         <div>
           <p
@@ -131,7 +130,7 @@ export function provenanceBody(report: BenchReport, ctx: PanelCtx): ReactNode {
         </div>
       )}
 
-      {/* Source provenance — "this number came from THIS code" (Kare) */}
+      {/* Source provenance — "this number came from THIS code" */}
       {modelSourceFile != null && (
         <div
           style={{

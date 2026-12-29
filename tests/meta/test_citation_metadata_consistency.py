@@ -89,11 +89,11 @@ _MIT_SPDX_URL = "https://spdx.org/licenses/MIT"
 
 
 def test_license_is_mit_everywhere() -> None:
+    # PEP 639: an SPDX expression for the whole wheel, the project's own MIT first.
+    # tests/meta/test_third_party_notices.py compares the rest with the notices.
     pyproject_license = _pyproject()["license"]
-    # PEP 639: license is now a plain SPDX expression string.
-    assert pyproject_license == "MIT", (
-        f"pyproject.toml [project.license] must be the PEP 639 SPDX string "
-        f"'MIT', got {pyproject_license!r}"
+    assert pyproject_license.split(" AND ")[0] == "MIT", (
+        f"pyproject.toml [project.license] must begin with 'MIT', got {pyproject_license!r}"
     )
 
     citation_license = _citation()["license"]
@@ -233,8 +233,12 @@ def test_preferred_citation_is_the_published_article() -> None:
 
 
 def test_readme_and_docs_home_cite_the_article() -> None:
-    """The README and the docs home page both give the article's DOI under "Citing"."""
-    for page in (_README, REPO_ROOT / "docs" / "index.md"):
+    """The README, the docs home page and its first screen all give the article's DOI."""
+    for page in (
+        _README,
+        REPO_ROOT / "docs" / "index.md",
+        REPO_ROOT / "overrides" / "home.html",
+    ):
         assert _ARTICLE_DOI in page.read_text(), f"{page.name} does not cite doi:{_ARTICLE_DOI}"
 
 

@@ -1,31 +1,14 @@
 /**
  * Tabs — underline-only destination switcher.
  *
- * Ported from the design handbook's navigation Tabs component (DesignSync
- * project 055588fe-eb37-44e5-a211-7226ba4b5f4c, components/navigation/Tabs).
- * Tabs.prompt.md's own usage example is a Standing/Evidence two-tab
- * switcher and its Anatomy section is explicit: "A row of mono,
- * letter-spaced labels over a hairline, with a 2px accent underline marking
- * the active tab — no pill/segmented-control background; the underline
- * alone carries state." This file is that visual spec, applied to real
- * markup — nothing here invents a look the handbook didn't already spell out.
+ * A row of mono, letter-spaced labels over a hairline, with a 2px accent
+ * underline marking the active tab — no pill or segmented-control background;
+ * the underline alone carries the state.
  *
- * Two deliberate extensions beyond the handbook source (both called out so
- * they read as documented additions, not silent drift):
- *
- *  1. Real ARIA tab semantics. The handbook's Tabs.jsx is plain unlabelled
- *     `<button>`s, and Tabs.prompt.md flags this itself: "for real
- *     screen-reader tab semantics, the call site should add
- *     role="tablist"/"tab"/aria-selected/role="tabpanel" wiring before this
- *     ships in a page that needs it; flag if you want that baked into the
- *     component itself." This is exactly such a page (top-level app nav),
- *     so it's baked in here: role="tablist" on the container, role="tab" +
- *     aria-selected + roving tabindex + arrow/Home/End key navigation on
- *     each button, and a companion <TabPanel> for role="tabpanel".
- *  2. `blurb?: string` per tab. The handbook's TabItem has no slot for a
- *     secondary description line; this app's nav shows a one-line blurb
- *     under each destination label, so the prop is added here as a
- *     documented, optional extension.
+ * The tabs are the top-level navigation, so they have real ARIA tab semantics:
+ * role="tablist" on the container, role="tab" + aria-selected + roving tabindex
+ * + arrow/Home/End key navigation on each button, and a companion <TabPanel>
+ * for role="tabpanel". `blurb` is an optional line under a label.
  */
 import { useRef } from "react";
 import type { CSSProperties, KeyboardEvent, ReactElement, ReactNode } from "react";
@@ -33,7 +16,7 @@ import type { CSSProperties, KeyboardEvent, ReactElement, ReactNode } from "reac
 export interface TabItem<T extends string = string> {
   id: T;
   label: string;
-  /** Optional one-line description rendered under the label (handbook extension, not present in the source Tabs.jsx). */
+  /** Optional one-line description rendered under the label. */
   blurb?: string;
 }
 

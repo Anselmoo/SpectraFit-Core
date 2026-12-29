@@ -51,7 +51,7 @@ graph = GlobalFitGraph(
     shared_local_params=["center", "sigma"],  # shared shape; amplitude stays per-slice
 )
 result = graph.fit(datasets)
-print("shared center:", result.parameters["peak_s0.center"].value)
+print("shared center:", result.parameters["peak_center"].value)
 for i in range(len(amps_true)):
     print(f"  slice {i} amplitude:", result.parameters[f"peak_s{i}.amplitude"].value)
 # --8<-- [end:stacked_slices]

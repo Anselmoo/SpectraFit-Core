@@ -34,6 +34,18 @@ describe("EvidenceVerdict", () => {
     expect(text.toLowerCase()).not.toContain("spectrafit");
   });
 
+  it("does not say pass when the standard errors failed, and names the check and the rung", () => {
+    const failedRun = {
+      ...withManifest,
+      inference: { calibration: { passed: false, skipped: false, coverage: 0.636, nominal: 0.6827 } },
+      trustBlock: { rung: 2 },
+    } as unknown as BenchReport;
+    const text = render(<EvidenceVerdict report={failedRun} />).container.textContent ?? "";
+    expect(text).toMatch(/^fail/);
+    expect(text).toContain("standard errors not calibrated (63.6 %");
+    expect(text).toContain("rung 2 of 5");
+  });
+
   it("renders nothing when the manifest is absent", () => {
     const noManifest = { baselineSolverId: "lmfit", manifest: null } as unknown as BenchReport;
     const { container } = render(<EvidenceVerdict report={noManifest} />);

@@ -1,5 +1,5 @@
 /**
- * EF-PLOTS-08 — convergence caption must not hardcode backend ids.
+ * Convergence caption must not hardcode backend ids.
  *
  * The caption for the "convergence" panel (registry.tsx) must derive the
  * reconstructed-backend list from the data (historySource === "reconstructed")
@@ -54,7 +54,7 @@ function makeReport(analyzedProfiles: Array<Record<string, { historySource: stri
   } as unknown as BenchReport;
 }
 
-describe("EF-PLOTS-08 — convergence caption is data-derived, not hardcoded", () => {
+describe("convergence caption is data-derived, not hardcoded", () => {
   it("caption is produced by a function (data-derived), not a static string", () => {
     // The old caption was a static string. The new caption must be a function
     // so it can derive the reconstructed-backend list from the data.

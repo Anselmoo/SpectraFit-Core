@@ -10,10 +10,10 @@ export interface FailureMode {
 }
 
 export const FAILURE_MODES: FailureMode[] = [
-  // Track-0 self-catches: defects the audit pipeline caught in the benchmark
+  // Engine self-catches: defects the audit pipeline caught in the benchmark
   // engine itself — before we could claim the dashboard was trustworthy.
   {
-    bug: "σ-weighted vs unweighted χ²_red (W2a, Track 0)",
+    bug: "σ-weighted vs unweighted χ²_red (W2a)",
     before:
       "W2a recomputed reduced-χ² σ-weighted while the engine stores it unweighted — a ~10⁴× mismatch on noisy cases, and σ=0 noiseless (optfn) cases drove |Δ| → ∞, capping the trust rung at 2/5",
     fix: "W2a now recomputes χ²_red under the engine's own unweighted definition; σ=0 no longer divides",
@@ -24,9 +24,9 @@ export const FAILURE_MODES: FailureMode[] = [
     category: "track0",
   },
   {
-    bug: "W3 stale cross-run state (W3, Track 0)",
+    bug: "W3 stale cross-run state",
     before:
-      "W3 read the pytest lastfailed cache file-level, so a stale round-trip failure for an OLDER run pinned the current run's trust red (run_031 itself passed)",
+      "W3 read the pytest lastfailed cache file-level, so a stale round-trip failure for an OLDER run pinned the trust of a current run red that itself passed",
     fix: "W3 now scopes to the current run id, reflecting only this run's artifact",
     guard: "The standing masthead shows the current run's facts, never stale state",
     // guardId references the Standing neutral masthead test — the Audit wire-matrix

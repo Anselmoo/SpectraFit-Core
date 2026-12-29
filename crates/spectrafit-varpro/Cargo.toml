@@ -16,19 +16,14 @@ categories = { workspace = true }
 spectrafit-types = { workspace = true }
 spectrafit-models = { workspace = true }
 spectrafit-graph = { workspace = true }
+# The bounded variable projection runs on the workspace's faer
+# Levenberg-Marquardt driver (no new external crate).
+spectrafit-levenberg-marquardt = { workspace = true }
+faer = { workspace = true }
 nalgebra = { workspace = true }
-
-# LAPACK backend per platform. macOS links Apple Accelerate; Linux builds
-# netlib LAPACK from source. Windows gets NO lapack feature: `netlib-src` needs a
-# Fortran compiler the Windows wheel runners do not have, and varpro's pure-Rust
-# nalgebra backend compiles and passes this crate's tests without one.
-[target.'cfg(target_os = "macos")'.dependencies]
-varpro = { workspace = true, features = ["lapack-accelerate"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-varpro = { workspace = true, features = ["lapack-netlib"] }
-
-[target.'cfg(not(any(target_os = "macos", target_os = "linux")))'.dependencies]
+# Pure-Rust linear algebra only. The core calls `LevMarSolver::solve`, which
+# runs varpro's nalgebra SVD solver; the crate's optional features would only
+# add QR solvers, which the core never calls, at the price of a Fortran build.
 varpro = { workspace = true }
 
 [dev-dependencies]

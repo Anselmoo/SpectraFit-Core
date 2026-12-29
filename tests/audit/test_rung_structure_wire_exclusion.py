@@ -1,4 +1,4 @@
-"""SL-11 regression: structure-wire passes must not inflate the rung.
+"""Structure-wire passes must not inflate the rung.
 
 ``_compute_rung`` correctly excluded structure (S-prefixed) wire *failures*
 from the RUNG_2 fail-floor check, but did not exclude structure-wire *passes*
@@ -6,8 +6,7 @@ from `core` (the pass_count source for RUNG_3/RUNG_4) — so a wire set with
 few or zero real numerical passes but several passing structure wires could
 reach RUNG_4 purely on structural checks, contradicting the function's own
 documented intent that structure wires are non-capping ("verify the repo's
-self-description, not a run's numbers"). Confirmed by an independent
-two-judge panel before this fix landed, including the stronger case: 0 real
+self-description, not a run's numbers"). The stronger case: 0 real
 numerical passes + 6 structure-wire passes alone reaching RUNG_4.
 """
 
@@ -37,7 +36,7 @@ def test_few_numerical_passes_plus_structure_passes_does_not_reach_rung4() -> No
 
 def test_structure_wire_failures_still_do_not_floor_the_rung() -> None:
     """A failing structure wire must still be non-capping — this direction of the
-    exclusion (numerical) was already correct before the SL-11 fix and must not
+    exclusion (numerical) was already correct before the fix for passes and must not
     regress: an otherwise-RUNG_4-earning wire set stays at RUNG_4 with S1='fail'."""
     core_rung4 = [
         _w("W1", "pass"),

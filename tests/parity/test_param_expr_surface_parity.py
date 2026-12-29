@@ -1,4 +1,4 @@
-"""SP-1 T4 / R2 — parity test: Parameter.expr vs ExprEdge produce identical fits.
+"""Parity test: Parameter.expr vs ExprEdge produce identical fits.
 
 Invariant under test:
     The same constraint expressed via a graph ``ExprEdge`` (Graph A) and via
@@ -8,8 +8,7 @@ Invariant under test:
 
 This test will FAIL if the two constraint surfaces ever diverge.
 
-R2 broadens the matrix from the original single cell
-(LM × identity × clean) to:
+The matrix:
   - 2 expression shapes × 2 data variants × 4 solvers = 16 cells
   - expressions: ``identity`` (``g2.sigma = g1.sigma``) and
     ``arithmetic`` (``g2.amplitude = 0.5 * g1.amplitude``)
@@ -19,9 +18,8 @@ R2 broadens the matrix from the original single cell
 Determinism notes:
   - Noise is seeded via ``np.random.default_rng(0)`` — identical between
     Graph A and Graph B for every noisy cell.
-  - The ``global`` DE solver hard-codes seed 42 in ``DeConfig::default()``
-    and that seed is NOT exposed through ``FitOptions``; both surfaces
-    therefore follow the exact same trajectory, so the cross-surface
+  - The ``global`` DE solver runs with ``FitOptions(seed=42)`` on both
+    surfaces, so both follow the exact same trajectory, and the cross-surface
     tolerance is kept tight (``rel=1e-6``) even for ``global``.
   - Ground-truth recovery tolerances are looser for noisy cells (``rel=0.05``
     vs ``rel=0.02`` for clean) because low-SNR noise shifts the optimum.
@@ -361,9 +359,8 @@ def test_param_expr_matches_expr_edge(
     Cross-surface tolerance: ``rel=1e-6`` for all cells.
 
     Tolerance rationale for the ``global`` solver:
-        DE is seeded at 42 (``DeConfig::default().seed``) and that seed is NOT
-        exposed through ``FitOptions`` — both Graph A and Graph B use the same
-        seed and therefore follow the exact same DE trajectory.  The cross-surface
+        DE is seeded with ``FitOptions(seed=42)`` for both Graph A and Graph B,
+        so both follow the exact same DE trajectory.  The cross-surface
         comparison is therefore as tight as for LM (``rel=1e-6``).
 
     Ground-truth recovery tolerance: ``rel=0.02`` for clean data,
@@ -371,7 +368,7 @@ def test_param_expr_matches_expr_edge(
     """
     is_noisy = data is _DATA_NOISY or data is _DATA_ARITH_NOISY
 
-    opts = FitOptions(solver=solver)
+    opts = FitOptions(solver=solver, seed=42 if solver == "global" else None)
 
     graph_a: FitGraph = graph_a_fn()
     graph_b: FitGraph = graph_b_fn()

@@ -1,6 +1,6 @@
 """Real per-iteration convergence history from the faer solver drivers.
 
-Phase 3 of the benchmark rebuild added additive observability to the core: the LM
+The LM
 and trust-region drivers record the cost / gradient-norm trajectory. These tests
 pin that it is real (monotone, terminal cost matches), length-consistent, and that
 solvers without a native trace (lm-legacy oracle) report an empty history.

@@ -1,7 +1,7 @@
 """Coverage for the zero-copy numpy array paths in ``crates/spectrafit-core/src/lib.rs``.
 
 These tests target three groups of previously-uncovered branches in the PyO3
-binding shim (Task A of the binding-coverage follow-up):
+binding shim:
 
 * ``fit_arrays_numpy`` — the whole `#[pyfunction]` was never exercised by
   ``tests/unit/spectrafit_core`` before this file. ``spectrafit_core.fit_fast``
@@ -13,8 +13,8 @@ binding shim (Task A of the binding-coverage follow-up):
   point fit twice under uniform vs. heavily down-weighted sigma — that the
   ``sigma`` argument is actually honoured by the solver, not merely accepted.
 * ``split_array_datasets`` edge branches: the ``checked_mul`` overflow guard
-  on ``n_total * n_dims`` and the "sigma slice out of bounds" guard, neither
-  of which the size-mismatch tests in ``test_core_error_paths.py`` reach.
+  on ``n_total * n_dims`` and the typed ``sigma`` length check before it,
+  neither of which the size-mismatch tests in ``test_core_error_paths.py`` reach.
   ``split_array_datasets`` is a single private helper shared by
   ``fit_arrays`` and ``fit_arrays_numpy``, so exercising these guards through
   either entrypoint hits the identical Rust lines; this file owns both guards
@@ -35,13 +35,16 @@ import numpy as np
 import pytest
 from spectrafit_core import (
     FitGraph,
+    FitOptions,
     MeasurementData,
     ModelNodeSpec,
     ModelType,
     Parameter,
+    SpecError,
     _core,
     fit_fast,
 )
+from spectrafit_core.exceptions import SpecificationError
 
 # ---------------------------------------------------------------------------
 # Local helpers
@@ -388,17 +391,15 @@ def test_fit_arrays_numpy_rejects_dataset_sizes_x_overflow() -> None:
 
 
 def test_fit_arrays_numpy_rejects_sigma_shorter_than_y() -> None:
-    """A `sigma` array shorter than `y` trips the "sigma slice out of bounds" guard.
+    """A `sigma` array shorter than `y` is a typed error naming the dataset.
 
     `dataset_sizes`/`x`/`y` are all self-consistent (5 points, 1-D), so only the
-    sigma slice — which has no length precondition of its own — goes
-    out-of-bounds when `split_array_datasets` tries to slice
-    `point_offset..point_offset + size` out of a too-short sigma buffer.
+    sigma length is wrong; the binding reports it as the JSON path does.
     """
     x = np.linspace(0.0, 1.0, 5, dtype=np.float64)
     y = np.zeros(5, dtype=np.float64)
     sigma = np.ones(3, dtype=np.float64)  # shorter than y (5 points).
-    with pytest.raises(ValueError, match="sigma slice out of bounds"):
+    with pytest.raises(SpecificationError, match=r"dataset 0: sigma has 3 entries, expected 5"):
         _core.fit_arrays_numpy(
             _gaussian_graph_json("g"),
             x,
@@ -418,19 +419,16 @@ def test_fit_arrays_numpy_rejects_sigma_shorter_than_y() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_core_fit_json_path_empty_dataset_x_is_noop() -> None:
-    """An entirely empty dataset (`x = []`, `y = []`) hits the early-return no-op.
+def test_core_fit_json_path_refuses_an_empty_dataset() -> None:
+    """An entirely empty dataset (`x = []`, `y = []`) is a typed error, not a panic.
 
     `transpose_x_for_solver` returns the spec unchanged when `spec.x.is_empty()`
-    (line 140) rather than indexing `spec.x[0]`; the solver then runs on zero
-    points and completes (with `success = False`) instead of raising or panicking.
+    rather than indexing `spec.x[0]`, so the check for data without points sees it.
     """
     data_j = _single_data_json(x_vals=[], y_vals=[])
-    result_json = _core.fit(_gaussian_graph_json("g"), data_j, _options_json())
-    payload = json.loads(result_json)
-
-    assert payload["success"] is False
-    assert payload["best_fit"] == []
+    with pytest.raises(SpecError, match="dataset 0: it has no points") as refusal:
+        _core.fit(_gaussian_graph_json("g"), data_j, _options_json())
+    assert refusal.value.kind == "empty_data"
 
 
 def test_core_fit_json_path_rejects_empty_coordinate_row() -> None:
@@ -455,3 +453,22 @@ def test_core_fit_json_path_rejects_ragged_x() -> None:
         match=r"fit\(\) received ragged x: point 0 has 1 coordinate\(s\) but point 1 has 2",
     ):
         _core.fit(_gaussian_graph_json("g"), data_j, _options_json())
+
+
+def test_a_mask_byte_other_than_one_leaves_the_point_out() -> None:
+    x = np.linspace(-4.0, 4.0, 41)
+    y = _gaussian_y(x, 2.0, 0.3, 0.9)
+    y[7] = 50.0
+    one = np.zeros(x.size, dtype=np.uint8)
+    one[7] = 1
+    graph = _gaussian_graph().model_dump_json()
+
+    options = FitOptions().model_dump_json()
+
+    def fitted(mask: np.ndarray) -> dict[str, float]:
+        raw = _core.fit_arrays(graph, x, y, None, [x.size], 1, options, mask=mask)
+        return {name: p["value"] for name, p in json.loads(raw)["parameters"].items()}
+
+    expected = fitted(one.view(bool))
+    for byte in (2, 255):
+        assert fitted((one * byte).astype(np.uint8).view(bool)) == expected

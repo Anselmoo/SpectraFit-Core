@@ -2,18 +2,12 @@
  * StatusStrip — flat, non-blurred disclosure strip for persistent status
  * banners (preview-run completeness, dev-stack liveness).
  *
- * Not one of the design handbook's 9 named core components — built directly
- * from its guidelines/patterns-status-disclosure.card.html sample, which
- * documents the brand's "state your own limitations" voice rule as a
- * persistent UI strip: flat --surface-sunken background, 1px --border-subtle
- * border, --radius-md corners, no blur, a leading tone-pill + body text. Per
- * the handbook's explicit retirement of the left-border-accent admonition
- * pattern, there is deliberately NO borderLeft accent stripe here — the pill
- * carries the warning signal instead.
+ * It states a limitation where the reader sees it: flat --surface-sunken
+ * background, 1px --border-subtle border, --radius-md corners, no blur, a
+ * leading tone-pill + body text. There is deliberately no accent stripe at the
+ * left; the pill carries the warning.
  *
- * EXTENSION over the sample: an optional `action` slot for a trailing
- * control. The handbook's own pattern sample has no action slot — this is a
- * documented spectrafit-core-specific extension, not a silent departure:
+ * The optional `action` slot takes a trailing control:
  * LivenessBanner's "stale" state needs to offer a manual reload inline with
  * the message rather than bolting an ad hoc button on next to a shared
  * component.

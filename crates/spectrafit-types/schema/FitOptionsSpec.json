@@ -1,0 +1,213 @@
+{
+  "$defs": {
+    "BudgetSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "max_iter": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "max_nfev": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [],
+      "title": "BudgetSpec",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "budget": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BudgetSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "de_init": {
+      "anyOf": [
+        {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "de_refine_top_k": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "de_update": {
+      "default": "immediate",
+      "enum": [
+        "immediate",
+        "generational"
+      ],
+      "type": "string"
+    },
+    "delta0": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "eta": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "jacobian": {
+      "default": "analytic",
+      "enum": [
+        "analytic",
+        "finite_difference"
+      ],
+      "type": "string"
+    },
+    "jacobian_mode": {
+      "default": "dense",
+      "enum": [
+        "dense",
+        "chunked",
+        "block_arrow"
+      ],
+      "type": "string"
+    },
+    "max_delta": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "max_iterations": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "noise_scale": {
+      "default": "common",
+      "enum": [
+        "common",
+        "per_dataset"
+      ],
+      "type": "string"
+    },
+    "objective": {
+      "default": "least_squares",
+      "enum": [
+        "least_squares",
+        "poisson"
+      ],
+      "type": "string"
+    },
+    "return_jacobian": {
+      "default": false,
+      "type": "boolean"
+    },
+    "return_leverage": {
+      "default": false,
+      "type": "boolean"
+    },
+    "ridge": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "schema_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "seed": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "solver": {
+      "type": "string"
+    },
+    "tolerance": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "max_iterations",
+    "solver",
+    "tolerance"
+  ],
+  "title": "FitOptionsSpec",
+  "type": "object"
+}

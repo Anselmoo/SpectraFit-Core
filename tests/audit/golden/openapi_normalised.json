@@ -220,6 +220,18 @@
             "description": "Git branch name at benchmark run time. None when git is unavailable. Additive field.",
             "title": "Gitbranch"
           },
+          "gitChangedFiles": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether tracked files differed from `git_commit` when the run started or ended. None when not captured. Additive field.",
+            "title": "Gitchangedfiles"
+          },
           "gitCommit": {
             "anyOf": [
               {
@@ -260,6 +272,18 @@
             },
             "title": "Panels",
             "type": "array"
+          },
+          "runFinishedUnix": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unix epoch seconds when the last fit of the run had ended. A test counts for this run only if it began later. None when not captured. Additive field.",
+            "title": "Runfinishedunix"
           },
           "runTimestampUnix": {
             "anyOf": [
@@ -340,7 +364,7 @@
       },
       "CalibrationResult": {
         "additionalProperties": false,
-        "description": "Frozen contract view of ``oracles.inference.CalibrationStat`` (Task 5.3).\n\nResult of a binomial calibration test on parameter pulls \u2014 each pull is\n(fitted value \u2212 true value) / its standard error. All fields mirror\n``CalibrationStat`` exactly\nso the engine can pass the stat object straight into ``model_validate``.\n\nWhen fewer than ``InferenceConfig.min_pulls`` pulls were collected, the\nengine still emits a **populated** record with ``skipped=True, passed=False,\ncoverage=0.0, binomial_p=1.0`` \u2014 it is never ``None`` for insufficient data.\n``None`` on ``InferenceBlock`` only appears for old payloads that predate\nthe field (additive-minor schema upgrade); the web layer must check\n``skipped`` to distinguish \"test ran but data was insufficient\" from\n\"old payload that never had the field\".\n\n``binomial_p`` is retained as an *honest strict diagnostic*: it reports the\npoint-null test of H0: coverage = nominal.  At large n this has extreme power\nand will reject even a negligible deviation; it is NOT the gate criterion.\n\n``passed`` uses a practical-equivalence rule: the Clopper\u2013Pearson CI must lie\nentirely within ``[nominal - equivalence_margin, nominal + equivalence_margin]``.\n``equivalence_margin`` carries the pre-registered band (default 0.03 = $\\pm$3 pp).\nAdditive field \u2014 old payloads without it default to 0.03 (matching the engine\ndefault) so validation is lossless.",
+        "description": "Frozen contract view of ``oracles.inference.CalibrationStat``.\n\nResult of a binomial calibration test on parameter pulls \u2014 each pull is\n(fitted value \u2212 true value) / its standard error. All fields mirror\n``CalibrationStat`` exactly\nso the engine can pass the stat object straight into ``model_validate``.\n\nWhen no case with noise was fitted, the engine still emits a **populated** record with ``skipped=True, passed=False,\ncoverage=0.0, binomial_p=1.0``. When cases were fitted but fewer than\n``InferenceConfig.min_pulls`` pulls came back, ``skipped`` is False and the check failed.\n``None`` on ``InferenceBlock`` only appears for old payloads that predate\nthe field (additive-minor schema upgrade); the web layer must check\n``skipped`` to distinguish \"there was nothing to fit\" from\n\"old payload that never had the field\".\n\n``binomial_p`` is retained as an *honest strict diagnostic*: it reports the\npoint-null test of H0: coverage = nominal.  At large n this has extreme power\nand will reject even a negligible deviation; it is NOT the gate criterion.\n\n``coverage`` speaks only about fits that gave standard errors; read it together with\n``fits_without_errors``.\n\n``passed`` uses a practical-equivalence rule: the interval of the coverage must lie\nentirely within ``[nominal - equivalence_margin, nominal + equivalence_margin]``.\n``equivalence_margin`` carries the pre-registered band (default 0.03 = $\\pm$3 pp).\nAdditive field \u2014 old payloads without it default to 0.03 (matching the engine\ndefault) so validation is lossless.",
         "properties": {
           "alpha": {
             "title": "Alpha",
@@ -349,6 +373,30 @@
           "binomialP": {
             "title": "Binomialp",
             "type": "number"
+          },
+          "cases": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cases that were fitted (noise above 0).",
+            "title": "Cases"
+          },
+          "casesWithoutNoise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cases left out: without noise a standard error is only rounding.",
+            "title": "Caseswithoutnoise"
           },
           "coverage": {
             "title": "Coverage",
@@ -367,6 +415,14 @@
             "title": "Equivalencemargin",
             "type": "number"
           },
+          "fitsWithoutErrors": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Fits that gave no standard error at all, by reason: not_successful, successful_without_errors or fit_raised. They are not part of the coverage.",
+            "title": "Fitswithouterrors",
+            "type": "object"
+          },
           "ksP": {
             "title": "Ksp",
             "type": "number"
@@ -379,6 +435,18 @@
             "title": "N",
             "type": "integer"
           },
+          "nFits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fits behind the pulls; the interval is a bootstrap over these fits within each case, never narrower than for independent pulls. None in a run from before that, whose interval takes the pulls for independent.",
+            "title": "Nfits"
+          },
           "nominal": {
             "title": "Nominal",
             "type": "number"
@@ -390,6 +458,18 @@
           "skipped": {
             "title": "Skipped",
             "type": "boolean"
+          },
+          "valuesWithoutError": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free parameters without a standard error in the fits that gave some.",
+            "title": "Valueswithouterror"
           }
         },
         "required": [
@@ -655,7 +735,7 @@
                 "type": "null"
               }
             ],
-            "description": "Nested-model adequacy V&V result for this case. Populated when the benchmark engine runs the nested-order oracle (Task 4.3). None for cases without a known generative order or when the oracle was not executed. Additive-minor field \u2014 old payloads without nestedAdequacy validate with None."
+            "description": "Nested-model adequacy V&V result for this case. Populated when the benchmark engine runs the nested-order oracle. None for cases without a known generative order or when the oracle was not executed. Additive-minor field \u2014 old payloads without nestedAdequacy validate with None."
           },
           "noise": {
             "title": "Noise",
@@ -852,7 +932,7 @@
       },
       "InferenceBlock": {
         "additionalProperties": false,
-        "description": "Top-level inference attached to BenchReport (additive 1.3 -> 1.4).\n\n``calibration`` and ``speed_inference`` are additive-minor fields (Task 5.3):\nold payloads that lack them validate with ``None``; the gate axis is inert\nwhen ``None`` (no-pass-by-absence rule).",
+        "description": "Top-level inference attached to BenchReport (additive 1.3 -> 1.4).\n\n``calibration`` and ``speed_inference`` are additive-minor fields:\nold payloads that lack them validate with ``None``; the gate axis is inert\nwhen ``None`` (no-pass-by-absence rule).",
         "properties": {
           "calibration": {
             "anyOf": [
@@ -910,7 +990,7 @@
       },
       "InferenceConfig": {
         "additionalProperties": false,
-        "description": "Pre-registered inference parameters (written to the manifest, not tuned).\n\nThe four new fields are the Bonferroni-split family $\\alpha$ values and the\ncalibration-test hyper-parameters of the pre-registered inference protocol.\nThey carry defaults so old payloads that lack them validate without a migrator.\n\nNote:\n    ``calibration_margin`` is the pre-registered equivalence band for the\n    $\\sigma$-calibration gate (A2 fix): the gate uses a CI-inclusion\n    TOST, passing iff the Clopper\u2013Pearson CI of empirical coverage lies\n    entirely within ``[coverage_nominal - calibration_margin,\n    coverage_nominal + calibration_margin]``.",
+        "description": "Pre-registered inference parameters (written to the manifest, not tuned).\n\nThe four new fields are the Bonferroni-split family $\\alpha$ values and the\ncalibration-test hyper-parameters of the pre-registered inference protocol.\nThey carry defaults so old payloads that lack them validate without a migrator.\n\nNote:\n    ``calibration_margin`` is the pre-registered equivalence band for the\n    $\\sigma$-calibration gate (A2 fix): the gate uses a CI-inclusion\n    TOST, passing iff the interval of the empirical coverage lies\n    entirely within ``[coverage_nominal - calibration_margin,\n    coverage_nominal + calibration_margin]``.",
         "properties": {
           "alphaCalibration": {
             "default": 0.025,
@@ -930,6 +1010,30 @@
             "default": 0.03,
             "title": "Calibrationmargin",
             "type": "number"
+          },
+          "calibrationRepeats": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fits per case for the calibration. None in a run from before it was recorded.",
+            "title": "Calibrationrepeats"
+          },
+          "calibrationSeed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Base of the noise of the calibration fits. None in a run from before it was recorded.",
+            "title": "Calibrationseed"
           },
           "coverageNominal": {
             "default": 0.6827,
@@ -1278,6 +1382,30 @@
             "description": "$-\\log_{10}\\left(|\\mathrm{fitted}-\\mathrm{certified}|/|\\mathrm{certified}|\\right)$; $\\infty$-capped for exact agreement.",
             "title": "Sigfigsagreed",
             "type": "number"
+          },
+          "stderrCertified": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NIST certified standard deviation of the estimate. None for payloads written before this field existed.",
+            "title": "Stderrcertified"
+          },
+          "stderrLre": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Digits of the fitted standard error $\\hat{s}$ that agree with the certified $s$: $-\\log_{10}(|\\hat{s}-s|/|s|)$, capped at 15. None without a fitted standard error, and for payloads written before this field existed.",
+            "title": "Stderrlre"
           }
         },
         "required": [
@@ -1685,7 +1813,7 @@
       },
       "SpeedInferenceResult": {
         "additionalProperties": false,
-        "description": "Frozen contract view of ``oracles.inference.SpeedStat`` (Task 5.3).\n\nResult of a geomean-speedup significance test: bootstrap CI on the\ngeometric mean of per-case speedup ratios plus sign-test and Wilcoxon\nsigned-rank p-values. All fields mirror ``SpeedStat`` exactly.\n\nWhen fewer than 2 valid per-case speedups were available, the engine still\nemits a **populated** record with ``skipped=True, passed=False,\ngeomean_speedup=0.0, ci_lo=0.0, ci_hi=0.0`` \u2014 it is never ``None`` for\ninsufficient data. ``None`` on ``InferenceBlock`` only appears for old\npayloads that predate the field (additive-minor schema upgrade); the web\nlayer must check ``skipped`` to distinguish \"test ran but data was\ninsufficient\" from \"old payload that never had the field\".",
+        "description": "Frozen contract view of ``oracles.inference.SpeedStat``.\n\nResult of a geomean-speedup significance test: bootstrap CI on the\ngeometric mean of per-case speedup ratios plus sign-test and Wilcoxon\nsigned-rank p-values. All fields mirror ``SpeedStat`` exactly.\n\nWhen fewer than 2 valid per-case speedups were available, the engine still\nemits a **populated** record with ``skipped=True, passed=False,\ngeomean_speedup=0.0, ci_lo=0.0, ci_hi=0.0`` \u2014 it is never ``None`` for\ninsufficient data. ``None`` on ``InferenceBlock`` only appears for old\npayloads that predate the field (additive-minor schema upgrade); the web\nlayer must check ``skipped`` to distinguish \"test ran but data was\ninsufficient\" from \"old payload that never had the field\".",
         "properties": {
           "alpha": {
             "title": "Alpha",
@@ -1809,6 +1937,18 @@
         "additionalProperties": false,
         "description": "One row in the all-cases suite (regression map / win-rate tables).",
         "properties": {
+          "acceptedByPolicy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the case is free of a regression when every fit is judged by the acceptance policy 'r2_floor' (see SuiteMetric.accepted_by_policy) in place of its `success`. `regression` does not use it. None in runs written before the field existed.",
+            "title": "Acceptedbypolicy"
+          },
           "category": {
             "title": "Category",
             "type": "string"
@@ -1869,6 +2009,18 @@
         "additionalProperties": false,
         "description": "Single-point per-solver metrics for a suite row.",
         "properties": {
+          "acceptedByPolicy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the benchmark accepts the fit under the acceptance policy 'r2_floor': the solver reports success, or $r^2 \\ge 0.9$. `success` stays the verdict of the solver. None in runs written before the field existed.",
+            "title": "Acceptedbypolicy"
+          },
           "convergenceEfficiency": {
             "anyOf": [
               {

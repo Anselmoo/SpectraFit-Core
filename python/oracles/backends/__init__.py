@@ -8,7 +8,7 @@ from oracles.backends._tolerance import ToleranceMode, tolerances_for
 __all__ = ["ABLATION_BACKENDS", "Backend", "BackendOutcome", "get_backends"]
 
 ABLATION_BACKENDS: frozenset[str] = frozenset({"spectrafit_fd"})
-"""Backend names that exist only for ablation runs (#93) and are never part of
+"""Backend names that exist only for ablation runs and are never part of
 the default roster: ``spectrafit_fd`` is the subject with every kernel's analytic
 Jacobian replaced by a forward difference. They run only when named explicitly
 (``--backends spectrafit,spectrafit_fd,...``), so default runs and the

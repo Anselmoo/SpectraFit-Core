@@ -106,7 +106,7 @@ def test_fit_smoke_crosses_python_rust_json_boundary() -> None:
     result = fit(graph, data, options)
 
     assert isinstance(result, FitResult)
-    assert result.schema_version == "0.1"
+    assert result.schema_version == "0.2"
     assert set(result.params) == {"peak.amplitude", "peak.center", "peak.sigma"}
     # Smoke test: max_iterations=1 so this is a single LM step, not a converged
     # fit. The faer trust-region core takes a deterministic first step to ~1.84

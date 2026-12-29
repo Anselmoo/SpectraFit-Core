@@ -30,14 +30,14 @@ deliberately **not** one of them (step 4). For a model-add, the thing that
 catches a half-finished chain is CI, not your commit.
 
 1. **Rust kernel** — implement the evaluation in `crates/spectrafit-models/`.
-   `Model::jacobian` ships a working forward-difference default, so a new
-   kernel is usable without writing a derivative at all. Override `jacobian`
-   (and, for the hot path, `jacobian_into`) only when you want an analytical
-   Jacobian for better performance or precision — it's an optimisation, not
-   a requirement: a real and growing minority of built-in kernels rely on
-   the finite-difference default instead (see
-   [Architecture](architecture.md#rust-model-kernels) for the current
-   roster).
+   A kernel gives its exact derivative (`jacobian_into`), says so (`derivative_rule`), one length per
+   parameter over which its curve changes (`feature_scales`), and the parameters
+   its curve is linear in (`linear_reach`). None of them has a
+   default, so a kernel without them does not compile, and neither does a type without an arm in
+   `spectrafit_models::kernel`. Every built-in kernel
+   but `kinetic_ode` has a closed form. Where none can be derived, `jacobian_into` may call
+   `finite_difference` with the lengths (see
+   [Architecture](architecture.md#rust-model-kernels)).
 2. **`ModelTypeStr`** — add the wire-string variant in
    `crates/spectrafit-types/src/types.rs`. Downstream hand-lists are derived
    from `ModelTypeStr::ALL` rather than repeated, so this is the single place

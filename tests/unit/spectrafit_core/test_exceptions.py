@@ -22,7 +22,14 @@ from oracles.exceptions import (
     RegistryError,
     UnknownKeyError,
 )
-from spectrafit_core.exceptions import SpecificationError, SpectraFitError
+from spectrafit_core.exceptions import (
+    EngineError,
+    InternalError,
+    ParseError,
+    SpecError,
+    SpecificationError,
+    SpectraFitError,
+)
 
 
 class TestSpectraFitCoreTaxonomy:
@@ -37,6 +44,25 @@ class TestSpectraFitCoreTaxonomy:
     def test_package_base_is_not_a_value_error(self) -> None:
         # The base must stay catchable without also catching every ValueError.
         assert not issubclass(SpectraFitError, ValueError)
+
+    def test_spec_and_parse_are_value_errors_engine_is_not(self) -> None:
+        assert issubclass(SpecError, ValueError)
+        assert issubclass(ParseError, ValueError)
+        assert not issubclass(EngineError, ValueError)
+        for exc in (SpecError, ParseError, EngineError, InternalError):
+            assert issubclass(exc, SpectraFitError)
+
+    def test_internal_error_is_a_runtime_error_not_a_value_error(self) -> None:
+        """A caught panic is a bug in the engine, not an invalid input.
+
+        So an ``except ValueError`` written for bad input must not swallow it.
+        """
+        assert issubclass(InternalError, RuntimeError)
+        assert not issubclass(InternalError, ValueError)
+        err = InternalError("boom")
+        assert (str(err), err.kind, err.node, err.param) == ("boom", "panic", None, None)
+        with pytest.raises(RuntimeError, match="boom"):
+            raise err
 
     def test_legacy_except_value_error_still_catches(self) -> None:
         with pytest.raises(ValueError, match="boom"):

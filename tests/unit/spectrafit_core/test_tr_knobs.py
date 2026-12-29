@@ -129,7 +129,7 @@ def test_tr_knob_eta_in_range_reaches_the_solver() -> None:
     reach the same `converged_ftol` end point (measured at 30 vs. 25 on this
     fixture, reproducible across runs since the solver has no RNG). That end
     point is not stationary (Gauss-Newton predicted decrease 6.35e-3 of the
-    RSS), so both fits report `success=False` (#93); the test reads only the
+    RSS), so both fits report `success=False`; the test reads only the
     iteration counts. If
     `eta` were silently dropped before reaching
     `dispatch.rs::TrustRegionConfig`, both runs would take the identical

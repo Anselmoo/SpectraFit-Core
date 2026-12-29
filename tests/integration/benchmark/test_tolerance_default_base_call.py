@@ -3,7 +3,7 @@
 The stored golden (``test_tolerance_default_golden.py``) is bound to the host that
 recorded it. This check runs on every host, in one process: for each default-roster
 backend and each golden case it compares the outcome of the default-mode adapter with
-the outcome of the library call the base code (34cf94d6) made, written here with the
+the outcome of the library call the code before the change made, written here with the
 base's literal arguments.
 
 Independence: the code under test is the tolerance-mode argument construction and
@@ -52,20 +52,24 @@ def _cases() -> dict[str, Any]:
 
 
 def _spectrafit_base(backend: Any, case: Any) -> Any:
-    """``fit_fast(graph, data, FitOptions(solver=..., max_iterations=...))`` as at 34cf94d6."""
+    """``fit_fast(graph, data, FitOptions(solver=..., max_iterations=...))`` as in an earlier version.
+
+    The global case passes ``seed=42``, the seed that call used implicitly then;
+    an unseeded global fit now draws its seed.
+    """
     from spectrafit_core import FitOptions, fit_fast
 
     graph, data, _adapter_options = backend.build(case)
     match case.solver_hint:
         case "global":
-            options = FitOptions(solver=case.solver_hint, max_iterations=500)
+            options = FitOptions(solver=case.solver_hint, max_iterations=500, seed=42)
         case _:
             options = FitOptions(solver=case.solver_hint, max_iterations=2000)
     return fit_fast(graph, data, options)
 
 
 def _lmfit_base(backend: Any, case: Any) -> Any:
-    """``Model.fit(y, params, x=x[, method=..., fit_kws=...])`` as at 34cf94d6."""
+    """``Model.fit(y, params, x=x[, method=..., fit_kws=...])`` as in an earlier version."""
     composite, params, x, y = backend.build(case)
     match case.solver_hint:
         case "global":
@@ -81,7 +85,7 @@ def _lmfit_base(backend: Any, case: Any) -> Any:
 
 
 def _scipy_base(method: str, backend: Any, case: Any) -> Any:
-    """``least_squares(residual, x0, method=...[, bounds=...])`` as at 34cf94d6."""
+    """``least_squares(residual, x0, method=...[, bounds=...])`` as in an earlier version."""
     from oracles.backends._scipy_ls import (
         _make_bounded_residual,
         _make_lm_residual,
@@ -105,7 +109,7 @@ def _scipy_base(method: str, backend: Any, case: Any) -> Any:
 
 
 def _jax_base(backend: Any, case: Any) -> Any:
-    """``optx.least_squares`` with ``LevenbergMarquardt(rtol=1e-8, atol=1e-8)`` as at 34cf94d6."""
+    """``optx.least_squares`` with ``LevenbergMarquardt(rtol=1e-8, atol=1e-8)`` as in an earlier version."""
     import optimistix as optx
     from oracles.backends._jax import _residual_for
 

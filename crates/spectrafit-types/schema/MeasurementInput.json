@@ -1,0 +1,150 @@
+{
+  "$defs": {
+    "BandedNoiseSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "bandwidth": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "diagonals": {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "banded"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "bandwidth",
+        "diagonals",
+        "kind"
+      ],
+      "title": "BandedNoiseSpec",
+      "type": "object"
+    },
+    "MeasurementSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mask": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "noise": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BandedNoiseSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "nonfinite": {
+          "anyOf": [
+            {
+              "enum": [
+                "error",
+                "mask"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "schema_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sigma": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "x": {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "y": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "title": "MeasurementSpec",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/MeasurementSpec"
+    },
+    {
+      "items": {
+        "$ref": "#/$defs/MeasurementSpec"
+      },
+      "type": "array"
+    }
+  ],
+  "title": "MeasurementInput"
+}

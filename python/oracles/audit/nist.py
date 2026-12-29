@@ -38,6 +38,12 @@ values is not guaranteed from either NIST start.  Like Bennett5, it is in the te
 suite's ``_OPTIONAL_DATASETS`` set, not excluded from this module's own
 ``NistValidation.passed``.
 
+**Standard errors:** NIST certifies the standard deviation of every estimate too.
+``NistParam.stderr_lre`` counts the digits of the fitted standard error that agree with it. A NIST
+parameter that is a function of fitted ones gets its standard error from their covariance,
+$s^2 = g^T C g$ with the gradient $g$ of the projection (``_NistRecipe.slopes``). The count is recorded
+and does not decide ``passed``.
+
 **Threshold & denominator:** ``NIST_SIGFIG_THRESHOLD`` (4.0) is the minimum
 significant-figure agreement required for a dataset to "pass". The scenario
 tests assert 1e-3 relative (~3 sig figs) on parameters; this emitter holds
@@ -67,6 +73,7 @@ from spectrafit_core import (
     Parameter,
     fit,
 )
+from spectrafit_core.options import KEEP_MAX_ITERATIONS
 
 from oracles.nist_strd import (
     bennett5,
@@ -106,7 +113,20 @@ _SIGFIG_CAP = 15.0
     certified one (rel == 0); avoids a +inf that would not serialize to JSON.
 """
 
-_LM_OPTS = FitOptions(solver="lm", max_iterations=10000, tolerance=1e-12)
+LANCZOS1_EXCLUSION_REASON = (
+    "The Lanczos1 data are the model itself up to the rounding of the printed digits: the certified "
+    "residual sum of squares is 1.4e-25, a residual of about 1e-13 per point. A curve in double "
+    "precision is wrong by up to 1e-15, a hundredth of that. The standard errors scale with the "
+    "residuals, so four digits of them are not to be had."
+)
+"""Info:
+    Why the bound on ``stderr_lre`` does not hold for Lanczos1. Its count is still recorded.
+"""
+
+_LM_OPTS = FitOptions.model_validate(
+    {"solver": "lm", "max_iterations": 10000},
+    context=KEEP_MAX_ITERATIONS,
+)
 
 
 def _sig_figs(fitted: float, certified: float) -> float:
@@ -399,6 +419,49 @@ def _project_bennett5(result: FitResult) -> dict[str, float]:
     }
 
 
+type _Slopes = dict[str, dict[str, float]]
+"""Info:
+    The gradient of a projection: per NIST parameter, its derivative by each fitted parameter
+    that it is made of.
+"""
+
+
+def _constant(**slopes: str | dict[str, float]) -> Callable[[FitResult], _Slopes]:
+    """The slopes of a linear projection. A name alone is a fitted parameter taken as it is."""
+    out = {b: {s: 1.0} if isinstance(s, str) else s for b, s in slopes.items()}
+    return lambda _result: out
+
+
+_SLOPES_TWO_GAUSSIAN = _constant(
+    b1="exp.A1",
+    b2="exp.lam1",
+    b3="g1.amplitude",
+    b4="g1.center",
+    b5={"g1.sigma": SQRT2},
+    b6="g2.amplitude",
+    b7="g2.center",
+    b8={"g2.sigma": SQRT2},
+)
+_SLOPES_LANCZOS = _constant(
+    b1="exp12.A1",
+    b2="exp12.lam1",
+    b3="exp12.A2",
+    b4="exp12.lam2",
+    b5="exp3.A1",
+    b6="exp3.lam1",
+)
+_SLOPES_CHWIRUT = _constant(b1="eol.rate", b2="eol.lin_const", b3="eol.lin_slope")
+_SLOPES_RATIONAL_CUBIC = _constant(
+    b1="rat.a0",
+    b2="rat.a1",
+    b3="rat.a2",
+    b4="rat.a3",
+    b5="rat.b1",
+    b6="rat.b2",
+    b7="rat.b3",
+)
+
+
 class _NistRecipe(BaseModel):
     """Declarative recipe for one NIST StRD dataset validation."""
 
@@ -410,6 +473,7 @@ class _NistRecipe(BaseModel):
     start: dict[str, float]
     build: Callable[[dict[str, float]], FitGraph]
     project: Callable[[FitResult], dict[str, float]]
+    slopes: Callable[[FitResult], _Slopes]
     x: list[float]
     y: list[float]
 
@@ -440,6 +504,13 @@ def _project_eckerle4(result: FitResult) -> dict[str, float]:
     p = result.params
     sigma = p["g.sigma"].value
     return {"b1": p["g.amplitude"].value * sigma, "b2": sigma, "b3": p["g.center"].value}
+
+
+def _slopes_eckerle4(result: FitResult) -> _Slopes:
+    r"""$b_1 = A\sigma$ is a product, so both derivatives and the covariance of the two enter."""
+    p = result.params
+    b1 = {"g.amplitude": p["g.sigma"].value, "g.sigma": p["g.amplitude"].value}
+    return {"b1": b1, "b2": {"g.sigma": 1.0}, "b3": {"g.center": 1.0}}
 
 
 def _build_roszman1_graph(start: dict[str, float]) -> FitGraph:
@@ -505,6 +576,12 @@ def _build_danwood_graph(start: dict[str, float]) -> FitGraph:
 def _project_danwood(result: FitResult) -> dict[str, float]:
     p = result.params
     return {"b1": p["pw.amplitude"].value, "b2": -1.0 / p["pw.shape"].value}
+
+
+def _slopes_danwood(result: FitResult) -> _Slopes:
+    r"""$b_2 = -1/m$ of the shape $m$ has the derivative $1/m^2$."""
+    shape = result.params["pw.shape"].value
+    return {"b1": {"pw.amplitude": 1.0}, "b2": {"pw.shape": 1.0 / shape**2}}
 
 
 def _build_rational_cubic_graph(
@@ -633,6 +710,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=gauss1.START2,
         build=_build_two_gaussian_graph,
         project=_project_two_gaussian,
+        slopes=_SLOPES_TWO_GAUSSIAN,
         x=gauss1.X.tolist(),
         y=gauss1.Y.tolist(),
     ),
@@ -643,6 +721,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=gauss2.START2,
         build=_build_two_gaussian_graph,
         project=_project_two_gaussian,
+        slopes=_SLOPES_TWO_GAUSSIAN,
         x=gauss2.X.tolist(),
         y=gauss2.Y.tolist(),
     ),
@@ -653,6 +732,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=gauss3.START2,
         build=_build_two_gaussian_graph,
         project=_project_two_gaussian,
+        slopes=_SLOPES_TWO_GAUSSIAN,
         x=gauss3.X.tolist(),
         y=gauss3.Y.tolist(),
     ),
@@ -663,6 +743,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=lanczos1.START2,
         build=_build_lanczos_graph,
         project=_project_lanczos,
+        slopes=_SLOPES_LANCZOS,
         x=lanczos1.X.tolist(),
         y=lanczos1.Y.tolist(),
     ),
@@ -673,6 +754,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=boxbod.START2,
         build=_build_boxbod_graph,
         project=_project_boxbod,
+        slopes=_constant(b1="bod.amplitude", b2="bod.rate"),
         x=boxbod.X.tolist(),
         y=boxbod.Y.tolist(),
     ),
@@ -683,6 +765,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=misra1a.START2,
         build=_build_misra1a_graph,
         project=_project_misra1a,
+        slopes=_constant(b1="m1a.amplitude", b2="m1a.rate"),
         x=misra1a.X.tolist(),
         y=misra1a.Y.tolist(),
     ),
@@ -693,6 +776,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=misra1b.START2,
         build=_build_misra1b_graph,
         project=_project_misra1b,
+        slopes=_constant(b1="m1b.amplitude", b2="m1b.rate"),
         x=misra1b.X.tolist(),
         y=misra1b.Y.tolist(),
     ),
@@ -703,6 +787,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=mgh17.START2,
         build=_build_mgh17_graph,
         project=_project_mgh17,
+        slopes=_constant(b1="bg.c", b2="exp.A1", b3="exp.A2", b4="exp.lam1", b5="exp.lam2"),
         x=mgh17.X.tolist(),
         y=mgh17.Y.tolist(),
     ),
@@ -713,6 +798,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=bennett5.START2,
         build=_build_bennett5_graph,
         project=_project_bennett5,
+        slopes=_constant(b1="b5.amplitude", b2="b5.offset", b3="b5.shape"),
         x=bennett5.X.tolist(),
         y=bennett5.Y.tolist(),
     ),
@@ -723,6 +809,12 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=mgh09.START2,
         build=_build_mgh09_graph,
         project=_project_mgh09,
+        slopes=_constant(
+            b1="mgh09.amplitude",
+            b2="mgh09.num_lin",
+            b3="mgh09.den_lin",
+            b4="mgh09.den_const",
+        ),
         x=mgh09.X.tolist(),
         y=mgh09.Y.tolist(),
     ),
@@ -733,6 +825,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=lanczos2.START2,
         build=_build_lanczos_graph,
         project=_project_lanczos,
+        slopes=_SLOPES_LANCZOS,
         x=lanczos2.X.tolist(),
         y=lanczos2.Y.tolist(),
     ),
@@ -743,6 +836,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=lanczos3.START2,
         build=_build_lanczos_graph,
         project=_project_lanczos,
+        slopes=_SLOPES_LANCZOS,
         x=lanczos3.X.tolist(),
         y=lanczos3.Y.tolist(),
     ),
@@ -753,6 +847,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=eckerle4.START2,
         build=_build_eckerle4_graph,
         project=_project_eckerle4,
+        slopes=_slopes_eckerle4,
         x=eckerle4.X.tolist(),
         y=eckerle4.Y.tolist(),
     ),
@@ -763,6 +858,12 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=roszman1.START2,
         build=_build_roszman1_graph,
         project=_project_roszman1,
+        slopes=_constant(
+            b1="lin.intercept",
+            b2={"lin.slope": -1.0},
+            b3="atan.sigma",
+            b4="atan.center",
+        ),
         x=roszman1.X.tolist(),
         y=roszman1.Y.tolist(),
     ),
@@ -773,6 +874,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=danwood.START2,
         build=_build_danwood_graph,
         project=_project_danwood,
+        slopes=_slopes_danwood,
         x=danwood.X.tolist(),
         y=danwood.Y.tolist(),
     ),
@@ -783,6 +885,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=kirby2.START2,
         build=lambda s: _build_rational_cubic_graph(s, cubic=False),
         project=lambda r: _project_rational_cubic(r, cubic=False),
+        slopes=_constant(b1="rat.a0", b2="rat.a1", b3="rat.a2", b4="rat.b1", b5="rat.b2"),
         x=kirby2.X.tolist(),
         y=kirby2.Y.tolist(),
     ),
@@ -793,6 +896,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=hahn1.START2,
         build=lambda s: _build_rational_cubic_graph(s, cubic=True),
         project=lambda r: _project_rational_cubic(r, cubic=True),
+        slopes=_SLOPES_RATIONAL_CUBIC,
         x=hahn1.X.tolist(),
         y=hahn1.Y.tolist(),
     ),
@@ -803,6 +907,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=thurber.START2,
         build=lambda s: _build_rational_cubic_graph(s, cubic=True),
         project=lambda r: _project_rational_cubic(r, cubic=True),
+        slopes=_SLOPES_RATIONAL_CUBIC,
         x=thurber.X.tolist(),
         y=thurber.Y.tolist(),
     ),
@@ -813,6 +918,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=rat42.START2,
         build=lambda s: _build_logistic_graph(s, richards=False),
         project=lambda r: _project_logistic(r, richards=False),
+        slopes=_constant(b1="log.amplitude", b2="log.shift", b3="log.rate"),
         x=rat42.X.tolist(),
         y=rat42.Y.tolist(),
     ),
@@ -823,6 +929,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=rat43.START2,
         build=lambda s: _build_logistic_graph(s, richards=True),
         project=lambda r: _project_logistic(r, richards=True),
+        slopes=_constant(b1="log.amplitude", b2="log.shift", b3="log.rate", b4="log.shape"),
         x=rat43.X.tolist(),
         y=rat43.Y.tolist(),
     ),
@@ -833,6 +940,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=chwirut1.START2,
         build=_build_chwirut_graph,
         project=_project_chwirut,
+        slopes=_SLOPES_CHWIRUT,
         x=chwirut1.X.tolist(),
         y=chwirut1.Y.tolist(),
     ),
@@ -843,6 +951,7 @@ _RECIPES: tuple[_NistRecipe, ...] = (
         start=chwirut2.START2,
         build=_build_chwirut_graph,
         project=_project_chwirut,
+        slopes=_SLOPES_CHWIRUT,
         x=chwirut2.X.tolist(),
         y=chwirut2.Y.tolist(),
     ),
@@ -853,6 +962,19 @@ r"""Info:
 """
 
 
+def _projected_stderr(result: FitResult, slopes: dict[str, float]) -> float | None:
+    r"""$\sqrt{g^T C g}$ with the ``slopes`` $g$; None where the covariance does not say."""
+    order, covariance = result.covariance_param_order, result.covariance
+    if order is None or covariance is None or not slopes.keys() <= set(order):
+        return None
+    at = {key: order.index(key) for key in slopes}
+    entries = [
+        (g * h, covariance[at[a]][at[b]]) for a, g in slopes.items() for b, h in slopes.items()
+    ]
+    variance = math.fsum(math.nan if c is None else gh * c for gh, c in entries)
+    return math.sqrt(variance) if variance >= 0.0 else None
+
+
 def _validate_one(recipe: _NistRecipe, threshold: float) -> NistDataset:
     result = fit(
         recipe.build(recipe.start),
@@ -860,14 +982,18 @@ def _validate_one(recipe: _NistRecipe, threshold: float) -> NistDataset:
         _LM_OPTS,
     )
     recovered = recipe.project(result)
+    slopes = recipe.slopes(result)
+    stderrs = {name: _projected_stderr(result, slopes[name]) for name in recipe.certified}
     params = [
         NistParam(
             name=name,
             certified=certified_val,
             fitted=recovered[name],
             sig_figs_agreed=_sig_figs(recovered[name], certified_val),
+            stderr_certified=certified_stderr,
+            stderr_lre=None if (s := stderrs[name]) is None else _sig_figs(s, certified_stderr),
         )
-        for name, (certified_val, _stderr) in recipe.certified.items()
+        for name, (certified_val, certified_stderr) in recipe.certified.items()
     ]
     min_sig = min(p.sig_figs_agreed for p in params)
     return NistDataset(

@@ -1,13 +1,7 @@
 /*
- * Numeric table columns (model parameters, benchmark figures) read as a
- * column of numbers, not a column of left-ragged text — align digits and
- * keep the decimal points stacked, and right-align any cell whose entire
- * content is a single inline-code number.
+ * Digits of equal width, so that numbers in a column line up. A column of numbers is aligned to the
+ * right in its Markdown source (`---:`): a style rule cannot tell `0.5` from a name such as `rss`.
  */
 .md-typeset table:not([class]) td {
   font-variant-numeric: tabular-nums;
-}
-
-.md-typeset table:not([class]) td:has(> code:only-child) {
-  text-align: right;
 }

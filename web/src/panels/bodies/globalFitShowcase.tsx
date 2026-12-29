@@ -1,5 +1,5 @@
 /**
- * Global-fit showcase body (G18, SP-3).
+ * Global-fit showcase body.
  *
  * Renders the `analyzed[].globalFit` block from the first case that carries it:
  * the joint multi-dataset fit (one shared model — shared peak centers/widths —
@@ -31,7 +31,7 @@ export function globalFitShowcaseBody(report: BenchReport): ReactNode {
           lineHeight: 1.5,
         }}
       >
-        The shared-model joint fit (<code>GlobalFitGraph</code>, SP-3) is{" "}
+        The shared-model joint fit (<code>GlobalFitGraph</code>) is{" "}
         <strong>implemented</strong> but this served run did not record the
         showcase. Regenerate the benchmark to populate it; the panel then shows
         every slice fitted by one joint model plus the recovered per-peak

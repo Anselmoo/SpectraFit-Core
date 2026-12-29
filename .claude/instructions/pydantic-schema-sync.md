@@ -25,7 +25,7 @@ This file mandates imperative, testable rules for keeping Python (Pydantic v2) s
 3. **Use JSON strings only across the FFI boundary**
    - Never marshal Python objects or Rust structs directly
    - Always: `python_model.model_dump_json()` → pass to Rust → `RustModel::from_str()` → `model_validate_json()`
-   - **Action**: Every Rust function exported via PyO3 must accept `&str` (JSON string) and return `Result<String>` (JSON string), with exactly one allowlisted exemption (`fit_arrays_numpy`, which returns `(json, ndarray)` — see CLAUDE.md §4)
+   - **Action**: Every Rust function exported via PyO3 must accept `&str` (JSON string) and return `Result<String>` (JSON string), with exactly two allowlisted exemptions (`fit_arrays_numpy`, which returns `(json, ndarray)`, and `kernel_jacobian`, which returns `(json, 2-D ndarray)` — see CLAUDE.md §4)
 
 4. **Test JSON round-trips before merging**
    - Create a Python model instance → serialize to JSON → parse in Rust → serialize back → parse in Python

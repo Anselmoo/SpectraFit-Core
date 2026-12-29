@@ -33,7 +33,7 @@ describe("recoveryErrorPlot", () => {
     expect(svg.getAttribute("width")).toBe("560");
   });
 
-  // EF-PLOTS-04: label must reflect the RUNTIME scale, not the static spec scale.
+  // Label must reflect the RUNTIME scale, not the static spec scale.
   // The grammar renders log annotations as "(unit, log)" when a unit is also present,
   // so we check for the presence of the word "log" in the label (not the exact
   // substring "(log)" which only appears on dimensionless log axes).
@@ -44,7 +44,7 @@ describe("recoveryErrorPlot", () => {
     // Grammar produces "recovery error (%, log) →" — "log" is in the annotation.
     expect(label).toMatch(/\blog\b/);
   });
-  // EF-PLOTS-07 sibling sweep: a zero error (perfect recovery) used to fall back
+  // A zero error (perfect recovery) used to fall back
   // to a LINEAR axis, which squashes the accurate backends at the origin when one
   // backend (e.g. jax) is orders of magnitude worse. Recovery error is
   // non-negative, so symlog is the honest scale — log-like spread, defined at 0.

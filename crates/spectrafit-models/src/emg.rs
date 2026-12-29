@@ -1,5 +1,7 @@
-use crate::erf_ext::erfcx;
-use crate::Model;
+use crate::faddeeva::erfcx;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Exponentially-modified Gaussian (EMG) — a Gaussian convolved with a one-sided
 /// exponential, the canonical asymmetric/tailing chromatography & spectroscopy peak.
@@ -72,7 +74,7 @@ impl Model for ExpGaussian {
     /// In both branches, `E·g_u = gauss·(2/√π)` where
     /// `gauss = exp(−(x−c)²/(2σ²))`, because the identity
     /// `e_arg − u² = −(x−c)²/(2σ²)` holds exactly.
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let (a, c, sigma, gamma) = (params[0], params[1], params[2], params[3]);
         let sqrt2 = std::f64::consts::SQRT_2;
         let inv_sqrt_pi = 1.0 / std::f64::consts::PI.sqrt();
@@ -88,7 +90,8 @@ impl Model for ExpGaussian {
         };
 
         if !(a * 0.5 * gamma * ec).is_finite() {
-            return vec![0.0; 4];
+            out.fill(0.0);
+            return;
         }
 
         // E·g_u = gauss·(2/√π)  — works in both z branches.
@@ -101,13 +104,28 @@ impl Model for ExpGaussian {
         let c_minus_x_plus_gss = c - x[0] + gamma * sigma * sigma;
         let dg = 0.5 * a * ec + a * 0.5 * gamma * (c_minus_x_plus_gss * ec - e_g_u * sigma / sqrt2);
 
-        vec![da, dc, ds, dg]
+        out.set(0, || da);
+        out.set(1, || dc);
+        out.set(2, || ds);
+        out.set(3, || dg);
     }
 
-    #[inline]
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
-        let jac = self.jacobian(x, params);
-        out[..4].copy_from_slice(&jac);
+    /// The rising edge is as wide as `sigma`. `gamma` is a rate and is measured in `1/sigma` when it is 0.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma, gamma) = (params[0], params[2].abs(), params[3]);
+        vec![size_or(a, 1.0), sigma, sigma, size_or(gamma, 1.0 / sigma)]
+    }
+
+    /// `amplitude` is an area. The peak is about `1/(√(2π)·σ + 1/γ)` high per unit of it,
+    /// exact in both limits: a Gaussian of area 1 for large `γσ`, a decay of rate `γ` for small.
+    fn linear_reach(&self, params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        let (sigma, gamma) = (params[2].abs(), params[3].abs());
+        let height = gamma / (1.0 + (2.0 * std::f64::consts::PI).sqrt() * gamma * sigma);
+        vec![Some(height), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -123,6 +141,110 @@ impl Model for ExpGaussian {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
+
+    /// 50-digit derivatives of a narrow peak far from 0. `c + γσ² − x` loses digits there
+    /// (2.4e-11 of the column maximum measured), so `kernel_jacobian`, which promises
+    /// 1e-12, does not accept this kernel.
+    #[test]
+    fn jacobian_of_a_narrow_peak_far_from_zero_matches_exact_values() {
+        let p = [2.5, 7100.0, 0.01, 80.0];
+        let exact: [(f64, [f64; 4]); 9] = [
+            (
+                7099.96,
+                [
+                    0.0021441710559349054,
+                    -2.2477703041496766,
+                    8.908201818017151,
+                    5.664542067629369e-05,
+                ],
+            ),
+            (
+                7099.98,
+                [
+                    1.3942750292580597,
+                    -800.9643243178685,
+                    1518.8672009318063,
+                    0.033188413696952204,
+                ],
+            ),
+            (
+                7099.99,
+                [
+                    8.809695164444065,
+                    -3077.47545738842,
+                    2377.434124472131,
+                    0.18779780726594403,
+                ],
+            ),
+            (
+                7099.995,
+                [
+                    15.909610426959484,
+                    -3859.3844498556687,
+                    433.1457078160961,
+                    0.31010701119825146,
+                ],
+            ),
+            (
+                7100.005,
+                [
+                    28.216976955661014,
+                    -1397.9111441153625,
+                    -4638.982182992921,
+                    0.38927720349940875,
+                ],
+            ),
+            (
+                7100.01,
+                [
+                    28.67490301939123,
+                    895.5661136010131,
+                    -4122.961599502057,
+                    0.2687747552156487,
+                ],
+            ),
+            (
+                7100.02,
+                [
+                    19.68349119795801,
+                    2856.878909422121,
+                    125.86446715159582,
+                    -0.08337756904098297,
+                ],
+            ),
+            (
+                7100.04,
+                [
+                    4.48769524072938,
+                    894.8624436305395,
+                    705.1835368430947,
+                    -0.2190428034366828,
+                ],
+            ),
+            (
+                7100.1,
+                [
+                    0.036957991901456475,
+                    7.3915983802912955,
+                    5.913278704233036,
+                    -0.007345400890448088,
+                ],
+            ),
+        ];
+        for j in 0..4 {
+            let scale = exact.iter().map(|(_, d)| d[j].abs()).fold(0.0, f64::max);
+            for (x, want) in &exact {
+                let got = ExpGaussian.jacobian(&[*x], &p)[j];
+                let error = (got - want[j]).abs() / scale;
+                assert!(
+                    error < 1e-9,
+                    "column {j} at {x}: {got} for {}, {error:e}",
+                    want[j]
+                );
+            }
+        }
+    }
 
     #[test]
     fn finite_over_a_reasonable_grid() {
@@ -146,12 +268,6 @@ mod tests {
 
     #[test]
     fn jacobian_matches_central_difference_across_regimes() {
-        // No per-file FD check previously existed for EMG's analytic Jacobian
-        // (only the crate-wide `tests/jacobian_parity.rs` integration harness
-        // covered it, single-point/forward-difference). This closes the
-        // per-kernel gap with the same central-difference, multi-regime,
-        // multi-x-point pattern used across the rest of spectrafit-models.
-        use approx::assert_relative_eq;
         let m = ExpGaussian;
         let param_sets = [
             [4.0, 0.0, 1.0, 0.8],    // nominal
@@ -162,15 +278,11 @@ mod tests {
             let (c, sigma) = (p[1], p[2]);
             for &mult in &[-3.0_f64, -1.0, -0.1, 0.0, 0.1, 1.0, 3.0] {
                 let x = c + mult * sigma;
-                let j = m.jacobian(&[x], &p);
-                for i in 0..p.len() {
-                    let h = 1e-6 * p[i].abs().max(1.0);
-                    let (mut a, mut b) = (p, p);
-                    a[i] += h;
-                    b[i] -= h;
-                    let fd = (m.eval(&[x], &a) - m.eval(&[x], &b)) / (2.0 * h);
-                    assert_relative_eq!(j[i], fd, epsilon = 1e-7, max_relative = 1e-6);
-                }
+                let errors = difference_errors(&m, &[x], &p);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{p:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }

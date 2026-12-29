@@ -19,7 +19,19 @@ import re
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose
-from spectrafit_core import FitResult, ParameterResult
+from spectrafit_core import (
+    FitGraph,
+    FitResult,
+    MeasurementData,
+    ModelNodeSpec,
+    ModelType,
+    Parameter,
+    ParameterResult,
+    ResultWarning,
+    Stationarity,
+    fit,
+)
+from spectrafit_core.result import NoiseModel
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -32,16 +44,18 @@ def _make_result(
     n_iter: int = 12,
     message: str = "converged",
     reduced_chi2: float = 1.0,
+    noise_model: NoiseModel | None = "known_sigma",
     condition_number: float | None = None,
     aic: float = 0.0,
     parameters: dict[str, ParameterResult] | None = None,
 ) -> FitResult:
-    """Build a synthetic FitResult mirroring the contract."""
+    """Build a synthetic FitResult mirroring the contract, of data with ``sigma``."""
     return FitResult(
         success=success,
         n_iter=n_iter,
         message=message,
         reduced_chi2=reduced_chi2,
+        noise_model=noise_model,
         condition_number=condition_number,
         aic=aic,
         parameters=parameters or {},
@@ -153,6 +167,58 @@ def test_explain_failure_reports_iteration_count() -> None:
 def test_explain_goodness_verdicts(rchi2: float, expected_phrase: str) -> None:
     prose = _make_result(reduced_chi2=rchi2).explain()
     assert expected_phrase in prose
+
+
+VERDICTS = ("overfitting", "good fit", "misfit", "poor fit")
+
+
+@pytest.mark.parametrize("rchi2", [1e-9, 1.0, 2.0, 5e3])
+@pytest.mark.parametrize(
+    ("noise_model", "why"),
+    [
+        ("scale_from_residuals", "without sigma: the noise level is estimated from the residuals."),
+        (None, "the reduced χ² of this stored result is not measured against sigma."),
+        ("partial_sigma", "the reduced χ² of this stored result is not measured against sigma."),
+    ],
+)
+def test_explain_gives_no_verdict_on_a_chi2_without_a_scale(
+    noise_model: NoiseModel | None,
+    why: str,
+    rchi2: float,
+) -> None:
+    prose = _make_result(reduced_chi2=rchi2, noise_model=noise_model).explain()
+    assert "No goodness-of-fit verdict" in prose
+    assert why in prose
+    assert not any(verdict in prose for verdict in VERDICTS)
+
+
+@pytest.mark.parametrize("noise_model", ["known_sigma", "partial_sigma_scaled", "banded"])
+def test_explain_keeps_its_verdict_on_a_chi2_with_a_scale(noise_model: NoiseModel) -> None:
+    prose = _make_result(reduced_chi2=5.0, noise_model=noise_model).explain()
+    assert "indicates a poor fit" in prose
+
+
+@pytest.mark.parametrize("unit", [1e-3, 1.0, 1e4])
+@pytest.mark.parametrize("with_sigma", [False, True])
+def test_the_unit_of_the_data_does_not_change_the_sentence(unit: float, with_sigma: bool) -> None:
+    """The same good fit in another unit gets the same sentence, with and without ``sigma``."""
+    x = np.linspace(-5.0, 5.0, 101)
+    noise = np.random.default_rng(1).normal(0.0, 0.05, x.size)
+    y = unit * (5.0 * np.exp(-0.5 * x**2) + noise)
+    sigma = np.full_like(x, 0.05 * unit) if with_sigma else None
+    peak = ModelNodeSpec(
+        id="p",
+        model_type=ModelType.GAUSSIAN,
+        parameters={
+            "amplitude": Parameter(value=4.0 * unit),
+            "center": Parameter(value=0.0, min=-1.0, max=1.0),
+            "sigma": Parameter(value=1.0, min=0.5, max=2.0),
+        },
+    )
+    result = fit(FitGraph(nodes=[peak]), MeasurementData(x=x, y=y, sigma=sigma))
+    assert result.success
+    said = "indicating a good fit" if with_sigma else "No goodness-of-fit verdict without sigma"
+    assert said in result.explain()
 
 
 def test_explain_reduced_chi2_value_appears_in_prose() -> None:
@@ -379,3 +445,115 @@ def test_explain_negative_r_squared_does_not_crash() -> None:
     prose = result.explain()
     assert isinstance(prose, str)
     assert prose.strip()
+
+
+# ---------------------------------------------------------------------------
+# Missing standard errors
+# ---------------------------------------------------------------------------
+
+NO_MINIMUM = (
+    "No standard errors: the fit did not end at a minimum, so they would describe a point that is "
+    "none; the values are kept."
+)
+NOT_SHOWN = (
+    "No standard errors: the end point could not be shown to be a minimum, and they describe "
+    "one; the values are kept."
+)
+
+
+def _without_errors(
+    reason: str | None,
+    *,
+    measure: float | None = 0.3,
+    stationary: bool = False,
+    stderr: float | None = None,
+    warned: dict[str, tuple[str, ...]] | None = None,
+) -> str:
+    """The narrative of a fit whose one parameter has no standard error for ``reason``."""
+    entry = ParameterResult.model_validate(
+        {"value": 2.0, "name": "a.c", "stderr": stderr, "stderr_reason": reason},
+    )
+    result = _make_result(success=False, message="converged_ftol", parameters={"a.c": entry})
+    record = Stationarity(
+        gn_decrease_rel=measure,
+        tolerance=1e-6,
+        zero_residual=False,
+        stationary=stationary,
+    )
+    found = [
+        ResultWarning.model_validate({"kind": kind, "message": "text", "parameters": names})
+        for kind, names in (warned or {}).items()
+    ]
+    return result.model_copy(update={"stationarity": record, "warnings": found}).explain()
+
+
+@pytest.mark.parametrize("reason", ["not_stationary", "at_bound", "relation_active", None])
+def test_explain_says_why_the_errors_are_missing(reason: str | None) -> None:
+    """The record of the end point decides, whatever reason the parameters state."""
+    prose = _without_errors(reason)
+    assert NO_MINIMUM in prose
+    assert prose.startswith("Failed to converge after 12 iterations (message: converged_ftol).")
+    assert "No standard errors" not in _without_errors(reason, stationary=True)
+    assert "No standard errors" not in _make_result().explain(), "no record"
+
+
+def test_explain_does_not_deny_the_errors_of_a_stored_result() -> None:
+    """Earlier builds kept the standard errors at an end point that is not stationary."""
+    assert "No standard errors" not in _without_errors(None, stderr=0.1)
+
+
+def test_explain_does_not_deny_a_single_error_of_a_stored_result() -> None:
+    """One parameter that kept its error is enough: the sentence would say there are none."""
+    record = Stationarity(
+        gn_decrease_rel=1e-3,
+        tolerance=1e-6,
+        zero_residual=False,
+        stationary=False,
+    )
+    entries = {
+        "a.c": ParameterResult.model_validate({"value": 2.0, "name": "a.c", "stderr": 0.1}),
+        "a.w": ParameterResult.model_validate(
+            {"value": 1.0, "name": "a.w", "stderr": None, "stderr_reason": "at_bound"},
+        ),
+    }
+    result = _make_result(success=False, message="converged_ftol", parameters=entries)
+    prose = result.model_copy(update={"stationarity": record}).explain()
+    assert "No standard errors" not in prose
+
+
+def test_explain_does_not_claim_more_than_the_failed_check_shows() -> None:
+    """Without a measure nothing is known of the end point but that the check did not pass."""
+    prose = _without_errors("not_stationary", measure=None)
+    assert NOT_SHOWN in prose
+    assert NO_MINIMUM not in prose
+
+
+@pytest.mark.parametrize(
+    ("warned", "names"),
+    [
+        ({"parameter_unidentified": ("a.x",)}, "a.x"),
+        ({"parameter_poorly_determined": ("a.x", "a.y")}, "a.x, a.y"),
+        ({"parameter_unidentified": ("a.x", "a.y", "a.z")}, "a.x, a.y, a.z"),
+        ({"parameter_unidentified": ("a.x", "a.y", "a.z", "b.x")}, "a.x, a.y, a.z and 1 more"),
+        (
+            {
+                "parameter_unidentified": ("a.x", "a.y"),
+                "parameter_poorly_determined": ("a.y", "b.x", "b.y"),
+            },
+            "a.x, a.y, b.x and 1 more",
+        ),
+    ],
+)
+def test_explain_names_a_few_parameters_the_data_leave_open(
+    warned: dict[str, tuple[str, ...]],
+    names: str,
+) -> None:
+    prose = _without_errors("not_stationary", warned=warned)
+    advice = "fixing them, giving them a bound or removing the component they belong to can help."
+    assert f"{NO_MINIMUM} At this point the data leave open: {names}; {advice}" in prose
+    assert "leave open" not in _without_errors(None, stationary=True, warned=warned)
+
+
+@pytest.mark.parametrize("kind", ["covariance_ill_conditioned", "parameter_at_bound"])
+def test_explain_names_no_parameter_of_another_warning(kind: str) -> None:
+    assert "leave open" not in _without_errors("not_stationary", warned={kind: ("a.x",)})

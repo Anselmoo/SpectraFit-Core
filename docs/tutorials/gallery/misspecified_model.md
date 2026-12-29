@@ -1,6 +1,6 @@
 ---
 icon: lucide/scan-search
-description: A model that is simply wrong, fitted to real measured data — r-squared climbs to 0.97 and AIC falls by 551 while the residual stays structured at every step.
+description: A model that is simply wrong, fitted to real measured data — r-squared climbs to 0.97 and AIC falls by 552 while the residual stays structured at every step.
 tags:
   - Validation
   - Models
@@ -65,9 +65,9 @@ goodness-of-fit scores and one property of the residual disagree completely:
 |---|---:|---:|---:|---:|---:|
 | 1 Gaussian | 0.65723 | 4087.3 | 9 | 120.4 | $-14.5$ |
 | 2 Gaussians | 0.93153 | 3705.2 | 15 | 120.8 | $-13.7$ |
-| 3 Voigts | 0.96773 | 3535.9 | 16 | 121.5 | $-13.6$ |
+| 3 Voigts | 0.96783 | 3535.1 | 16 | 121.5 | $-13.6$ |
 
-$r^2$ climbs to 0.97. AIC falls by 551. **Both say "better" at every rung. The
+$r^2$ climbs to 0.97. AIC falls by 552. **Both say "better" at every rung. The
 runs test says "still the wrong model" at every rung, including the last — and
 unlike $r^2$, it barely moves.**
 

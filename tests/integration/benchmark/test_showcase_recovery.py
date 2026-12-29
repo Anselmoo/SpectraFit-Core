@@ -27,7 +27,7 @@ pytest.importorskip("spectrafit_core")
 
 from oracles.engine import _global_fit, _multidim
 
-# Planted truth in `_multidim` (engine.py): one 3-D Gaussian (SP-2 N-D showcase),
+# Planted truth in `_multidim` (engine.py): one 3-D Gaussian (the N-D showcase),
 # amplitude + per-axis center/sigma, fit with the parametric gaussian_nd kernel.
 _MULTIDIM_TRUTH_AMP = 6.0
 _MULTIDIM_TRUTH_CENTER = (-1.5, 1.0, 0.5)

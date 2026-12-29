@@ -1,0 +1,25 @@
+{
+  "pybaselines": "1.2.1",
+  "seeds": 50,
+  "points": 1000,
+  "rtol": 1e-6,
+  "atol_of_largest": 1e-9,
+  "variation": {
+    "asls": {
+      "relative": 5.730874165357082e-13,
+      "of_largest": 4.346521927650296e-13
+    },
+    "airpls": {
+      "relative": 2.2865012973359044e-12,
+      "of_largest": 1.5087797229261144e-12
+    },
+    "arpls": {
+      "relative": 2.7258674921712177e-10,
+      "of_largest": 2.520128126791675e-10
+    },
+    "modpoly": {
+      "relative": 3.437643976031302e-15,
+      "of_largest": 2.9161799464684267e-15
+    }
+  }
+}

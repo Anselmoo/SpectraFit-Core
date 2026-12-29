@@ -1,9 +1,11 @@
-"""Phase 8 — test_fit.py
+"""Tests of ``fit``.
 
 End-to-end tests for the fit() function.
 """
 
 from __future__ import annotations
+
+import json
 
 import numpy as np
 import pytest
@@ -15,7 +17,10 @@ from spectrafit_core import (
     ModelNodeSpec,
     ModelType,
     Parameter,
+    _core,
     fit,
+    gaussian,
+    kinetic_ode,
 )
 
 # ---------------------------------------------------------------------------
@@ -230,7 +235,7 @@ def test_dataset_slices_none_for_single_dataset() -> None:
 
 
 def test_schema_version_in_result() -> None:
-    """result.schema_version should be '0.1'."""
+    """result.schema_version should be '0.2'."""
     graph = FitGraph(
         nodes=[
             ModelNodeSpec(
@@ -246,7 +251,7 @@ def test_schema_version_in_result() -> None:
     )
     data = MeasurementData(x=[0.0, 1.0, 2.0], y=[1.0, 0.5, 0.1])
     result = fit(graph, data)
-    assert result.schema_version == "0.1"
+    assert result.schema_version == "0.2"
 
 
 # ---------------------------------------------------------------------------
@@ -387,7 +392,7 @@ def test_fit_honors_parameter_expr() -> None:
 
 
 def test_fit_accepts_3d_data_with_gaussian_nd() -> None:
-    """fit() no longer rejects n_dims > 2 (SP-2): a 3-D gaussian_nd graph fits.
+    """fit() no longer rejects n_dims > 2: a 3-D gaussian_nd graph fits.
 
     The old ``NotImplementedError`` guard at ``n_dims > 2`` is gone; the
     parametric ``gaussian_nd`` kernel handles ≥3-D, with D inferred from the
@@ -458,8 +463,7 @@ def test_fit_accepts_2d_data() -> None:
 def test_fit_unknown_solver_is_rejected() -> None:
     """Unknown solver strings are rejected, never silently defaulted to LM.
 
-    Matches the confirmed business rule (Phase 5 Behavior Contract,
-    `crates/spectrafit-solver/src/dispatch.rs:98-122`): an unrecognised
+    The rule of `crates/spectrafit-solver/src/dispatch.rs`: an unrecognised
     `FitOptions.solver` string raises rather than silently falling back —
     closing a foot-gun where a typo like ``lmm`` or wrong-case ``Trf`` would
     otherwise run LM with a misleading result. This test previously asserted
@@ -482,3 +486,45 @@ def test_fit_unknown_solver_is_rejected() -> None:
     opts = FitOptions(solver="not_a_real_solver")
     with pytest.raises(ValueError, match="unrecognised solver"):
         fit(graph, data, opts)
+
+
+@pytest.mark.skipif(
+    json.loads(_core.capabilities()).get("ode") is not True,
+    reason="the build lacks the cargo feature `ode`",
+)
+def test_ode_fit_reports_tolerances_and_repeats_bit_identically() -> None:
+    x = np.linspace(-1.0, 9.0, 80)
+    y = np.where(x > 0, 2.0 / (1.0 + 2.0 * 0.7 * np.maximum(x, 0.0)), 0.0)
+    y += 1e-3 * np.sin(2.399 * np.arange(x.size))
+    node = kinetic_ode(
+        "s",
+        amplitude_0=1.5,
+        k_0_0_to=0.5,
+        center=0.0,
+        center_vary=False,
+        rtol=1e-9,
+        atol=1e-13,
+    )
+    data = MeasurementData(x=x, y=y, sigma=np.full_like(x, 1e-3))
+    first, second = (fit(FitGraph(nodes=[node]), data) for _ in range(2))
+
+    assert first.success
+    assert first.parameters["s.k_0_0_to"].value == pytest.approx(0.7, rel=1e-2)
+    [solve] = first.ode_solves
+    assert solve.model_dump() == {
+        "node": "s",
+        "solver": "diffsol-bdf",
+        "rtol": 1e-9,
+        "atol": 1e-13,
+    }
+    # Shortest round-trip digits in JSON: equal text is equal bits.
+    assert first.model_dump_json() == second.model_dump_json()
+    assert json.loads(first.model_dump_json())["ode_solves"] == [solve.model_dump()]
+
+
+def test_a_fit_without_rate_equations_has_no_ode_solves() -> None:
+    x = np.linspace(-3.0, 3.0, 40)
+    node = gaussian("g", amplitude=0.8, center=0.1, sigma=1.1)
+    result = fit(FitGraph(nodes=[node]), MeasurementData(x=x, y=np.exp(-0.5 * x**2)))
+    assert result.ode_solves == []
+    assert "ode_solves" not in json.loads(result.model_dump_json())

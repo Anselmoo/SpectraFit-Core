@@ -151,6 +151,12 @@ def quadratic(x: Any, amplitude: Any, center: Any, offset: Any) -> Any:
     return amplitude * (x - center) ** 2 + offset
 
 
+def polynomial2(x: Any, c0: Any, c1: Any, c2: Any, x0: Any) -> Any:
+    """JAX twin of :func:`oracles.models.polynomial2`."""
+    u = x - x0
+    return c0 + u * (c1 + c2 * u)
+
+
 def arctan_step(x: Any, amplitude: Any, center: Any, sigma: Any) -> Any:
     """JAX twin of :func:`oracles.models.arctan_step`."""
     import jax.numpy as jnp
@@ -420,3 +426,92 @@ def exp_over_linear(x: Any, rate: Any, lin_const: Any, lin_slope: Any) -> Any:
     import jax.numpy as jnp
 
     return jnp.exp(-rate * x) / (lin_const + lin_slope * x)
+
+
+def pci_approx(x: Any, amplitude: Any, center: Any, sigma: Any, asymmetry: Any) -> Any:
+    r"""JAX twin of :func:`oracles.models.pci_approx`.
+
+    $S/\sinh(\pi S)$ is a series in $S$ close to 0, so that the gradient by the asymmetry exists there.
+    """
+    import jax.numpy as jnp
+
+    u = (x - center) / sigma
+    small = jnp.abs(asymmetry) < 1e-3
+    size = jnp.where(small, 1.0, jnp.abs(asymmetry))
+    side = jnp.where(asymmetry < 0.0, -1.0, 1.0)
+    lean = jnp.exp(-2.0 * size * jnp.arctan2(1.0, side * u))
+    closed = 2.0 * size / -jnp.expm1(-2.0 * math.pi * size) * lean
+    z = math.pi * asymmetry
+    series = (1.0 - z * z / 6.0 + 7.0 * z**4 / 360.0) / math.pi
+    near = series * jnp.exp(2.0 * jnp.where(small, asymmetry, 0.0) * jnp.arctan(u))
+    return amplitude / sigma * jnp.where(small, near, closed) / (1.0 + u * u)
+
+
+def _two_decays(x: Any, center: Any, lam1: Any, lam2: Any) -> tuple[Any, Any, Any]:
+    r"""The slower rate, its decay, and $(1 - e^{-\Delta u})/\Delta$, which is $u$ for equal rates."""
+    import jax.numpy as jnp
+
+    u = jnp.where(x >= center, x - center, 0.0)
+    slow, gap = jnp.minimum(lam1, lam2), jnp.abs(lam2 - lam1)
+    t = gap * u
+    small = t < 1e-4
+    safe = jnp.where(small, 1.0, t)
+    share = jnp.where(small, 1.0 - t / 2.0 + t * t / 6.0, -jnp.expm1(-safe) / safe)
+    return slow * u, jnp.exp(-slow * u), u * share
+
+
+def exp_conv_exp(x: Any, amplitude: Any, center: Any, lam1: Any, lam2: Any) -> Any:
+    """JAX twin of :func:`oracles.models.exp_conv_exp`."""
+    _, decay, rise = _two_decays(x, center, lam1, lam2)
+    return amplitude * lam1 * lam2 * decay * rise
+
+
+def exp_conv_exp_step(x: Any, amplitude: Any, center: Any, lam1: Any, lam2: Any) -> Any:
+    """JAX twin of :func:`oracles.models.exp_conv_exp_step`."""
+    import jax.numpy as jnp
+
+    early, decay, rise = _two_decays(x, center, lam1, lam2)
+    return amplitude * (-jnp.expm1(-early) - jnp.minimum(lam1, lam2) * decay * rise)
+
+
+def exp_gaussian_left(x: Any, amplitude: Any, center: Any, sigma: Any, gamma: Any) -> Any:
+    """JAX twin of :func:`oracles.models.exp_gaussian_left`."""
+    return exp_gaussian(center - x, amplitude, 0.0, sigma, gamma)
+
+
+def irf_exp(x: Any, amplitude: Any, center: Any, sigma: Any, tau: Any) -> Any:
+    """JAX twin of :func:`oracles.models.irf_exp`."""
+    return exp_gaussian(x, amplitude * tau, center, sigma, 1.0 / tau)
+
+
+def exp_gaussian_step(x: Any, amplitude: Any, center: Any, sigma: Any, gamma: Any) -> Any:
+    """JAX twin of :func:`oracles.models.exp_gaussian_step`."""
+    from jax.scipy.special import erfc as jerfc
+
+    rise = 0.5 * jerfc((center - x) / (_SQRT2 * sigma))
+    return amplitude * (rise - exp_gaussian(x, 1.0, center, sigma, gamma) / gamma)
+
+
+def hill(x: Any, amplitude: Any, x_half: Any, n: Any) -> Any:
+    """JAX twin of :func:`oracles.models.hill`."""
+    import jax.numpy as jnp
+    from jax.nn import sigmoid
+
+    positive = x > 0.0
+    log = jnp.log(jnp.where(positive, x, 1.0) / x_half)
+    return amplitude * jnp.where(positive, sigmoid(n * log), 0.5 * (1.0 - jnp.sign(n)))
+
+
+def logarithmic(x: Any, amplitude: Any, x_off: Any) -> Any:
+    """JAX twin of :func:`oracles.models.logarithmic`."""
+    import jax.numpy as jnp
+
+    u = x + x_off
+    return amplitude * jnp.where(u > 0.0, jnp.log(jnp.where(u > 0.0, u, 1.0)), jnp.nan)
+
+
+def sinusoid(x: Any, amplitude: Any, omega: Any, phase: Any) -> Any:
+    """JAX twin of :func:`oracles.models.sinusoid`."""
+    import jax.numpy as jnp
+
+    return amplitude * jnp.sin(omega * x + phase)

@@ -1,61 +1,40 @@
 /*
- * Brand palette tokens — systemBlue/systemIndigo (light + dark).
+ * Brand palette tokens: one accent, the core blue, in light and dark.
  *
- * zensical.toml's [[theme.palette]] blocks set primary/accent = "custom",
- * Material/Zensical's documented escape hatch for exact brand hex (see
- * <https://zensical.org/docs/setup/colors/>). "custom" tells the theme not
- * to apply any [data-md-color-primary=<slug>] / [data-md-color-accent=<slug>]
- * built-in swatch — these --md-*-fg-color overrides, scoped under Material's
- * own [data-md-color-scheme] toggle attribute, become the only source of
- * truth. No new toggle JS needed: the existing light/dark toggle already
- * stamps that attribute.
+ * zensical.toml's [[theme.palette]] blocks set primary/accent = "custom", the
+ * documented way to give exact colours (<https://zensical.org/docs/setup/colors/>).
+ * The theme then applies no swatch of its own, and the --md-*-fg-color values
+ * below, scoped under its [data-md-color-scheme] attribute, are the only source.
  *
- * --dark/--darker/--transparent variants are kept because they have real
- * consumers; --light was removed because it did not.
- *
- * The previous version of this comment claimed all of --light/--dark/
- * --transparent were referenced by "Material's own CSS", confirmed by grep.
- * That was checked against the wrong bundle. Against the `modern` variant this
- * site actually ships:
- *     var(--md-primary-fg-color--light)        0 occurrences
- *     var(--md-primary-fg-color--dark)         0 occurrences
- *     var(--md-accent-fg-color--transparent)   6 occurrences
- * --dark survives only because components/buttons.css:29 consumes it directly,
- * and --transparent because the theme does. The claim held for the `classic`
- * bundle. Re-grep the bundle named in site/index.html, not whichever one is
- * on disk, if this is ever revisited.
- *
- * Derived as tints/shades of the base hex, matching the same color-mix
- * tint/shade pattern web/src/style/tokens.css uses for --blue-200/--blue-400.
+ * --core-accent is text, links and borders at rest. --core-accent-hover is the
+ * hover and focus step of the same hue; the theme's accent is that step.
+ * --accent-fill is a filled surface with white on it; it is the theme's primary
+ * and needs its own token because the readable accent on a dark page is too
+ * light to carry white text.
  */
 
 [data-md-color-scheme="default"] {
-  --md-primary-fg-color: #007aff; /* systemBlue (light) */
-  --md-primary-fg-color--dark: color-mix(in srgb, #007aff 85%, black);
-  --md-primary-fg-color--darker: color-mix(in srgb, #007aff 70%, black);
-  --md-accent-fg-color: #5856d6; /* systemIndigo (light) */
-  --md-accent-fg-color--transparent: color-mix(in srgb, #5856d6 10%, transparent);
-  /* NOT #007aff (systemBlue-light, the --md-primary value above): as link
-     TEXT that is 4.02:1 on white, below AA's 4.5:1. This is a shade of the
-     same blue at 5.59:1. The chrome/primary token keeps #007aff — it is
-     used for fills and large type, where 4.02:1 clears both 3:1 and
-     AA-Large, so only the body-text role needed the darker value. */
-  --md-typeset-a-color: #0064d2;
-  /* NOT systemOrange #ff9500: at 2.20:1 on white it fails even the 3:1
-     non-text bar (WCAG 1.4.11), and every consumer here is non-text — an
-     admonition border-left and a masked icon fill (components/
-     admonitions.css:27,37). #cc7700 is the same hue (35deg) darkened to
-     3.38:1. Deliberately NOT Apple's increased-contrast orange #c93400
-     (5.28:1): that is red-shifted to ~14deg and collides with
-     --status-danger #ff3b30 (3deg), which would make warning and danger
-     admonitions hard to tell apart — an over-correction, since no consumer
-     needs 4.5:1. See the slate block for the matching dark value. */
-  --status-warning: #cc7700; /* systemOrange, darkened (light) — see above;
-     the slate block below for the matching dark value. Unlike
-     --status-success/--status-danger (still in :root, genuinely
-     scheme-invariant), --status-warning always needed a scheme-specific
-     value — the slate override already existed, the light one just hadn't
-     been given its own home yet. */
+  --core-accent: #0062cc; /* 5.8:1 on white */
+  --core-accent-hover: #0050a8;
+  --sf-accent: var(--core-accent); /* second colour of overrides/.icons/core */
+  --accent-fill: #0062cc;
+  --accent-fill-hover: #0050a8;
+  --accent-fill-active: #00438c;
+  --note-text: #5c5c61;
+  --note-soft: rgba(60, 60, 67, 0.08);
+  --md-primary-fg-color: var(--accent-fill);
+  --md-primary-fg-color--light: var(--accent-fill-hover);
+  --md-primary-fg-color--dark: var(--accent-fill-active);
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: rgba(255, 255, 255, 0.85);
+  --md-accent-fg-color: var(--core-accent-hover);
+  --md-accent-fg-color--transparent: color-mix(in srgb, var(--core-accent) 10%, transparent);
+  --md-accent-bg-color: #ffffff;
+  --md-accent-bg-color--light: #ffffff;
+  --md-typeset-a-color: var(--core-accent);
+  /* Sand, not orange: orange on white is 2.2:1 and sits next to the red of
+     --status-danger. */
+  --status-warning: #7f5c1d;
 
   /* ------------------------------------------------------------------
    * Per-solver identity colors — the docs-side half of the benchmark
@@ -174,25 +153,25 @@
 }
 
 [data-md-color-scheme="slate"] {
-  --status-warning: #ff9f0a; /* systemOrange (dark) */
-  --md-primary-fg-color: #0a84ff; /* systemBlue (dark) */
-  --md-primary-fg-color--dark: color-mix(in srgb, #0a84ff 85%, black);
-  --md-primary-fg-color--darker: color-mix(in srgb, #0a84ff 70%, black);
-  /* NOT systemIndigo-dark #5e5ce6: it is 3.86:1 on slate #0B0C0F, and this
-     token IS used as foreground text (components/buttons.css:46,
-     pages/hero.css:170,205), so AA's 4.5:1 applies. #7d7aff is Apple's
-     increased-contrast indigo-dark, 5.68:1.
-
-     This deliberately breaks the exact hex match with the dashboard's
-     --system-indigo. That is the correct trade: the dashboard sits on pure
-     black and is dark-only, whereas this token carries body text on slate.
-     The shared *vocabulary* is preserved where it matters — the solver
-     identity token --c-scipy-ls-trf below still carries #5e5ce6 verbatim,
-     so a jax/scipy swatch is the same colour on both surfaces; only the
-     text-bearing brand accent diverges, and only in dark. */
-  --md-accent-fg-color: #7d7aff; /* systemIndigo, increased contrast (dark) */
-  --md-accent-fg-color--transparent: color-mix(in srgb, #7d7aff 10%, transparent);
-  --md-typeset-a-color: #0a84ff;
+  --core-accent: #409cff;
+  --core-accent-hover: #85c2ff;
+  --sf-accent: var(--core-accent); /* second colour of overrides/.icons/core */
+  --accent-fill: #0062cc;
+  --accent-fill-hover: #0050a8;
+  --accent-fill-active: #00438c;
+  --note-text: #aeaeb2;
+  --note-soft: rgba(235, 235, 245, 0.1);
+  --status-warning: #cda76b;
+  --md-primary-fg-color: var(--accent-fill);
+  --md-primary-fg-color--light: var(--accent-fill-hover);
+  --md-primary-fg-color--dark: var(--accent-fill-active);
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: rgba(255, 255, 255, 0.85);
+  --md-accent-fg-color: var(--core-accent-hover);
+  --md-accent-fg-color--transparent: color-mix(in srgb, var(--core-accent) 16%, transparent);
+  --md-accent-bg-color: #0a0a0b;
+  --md-accent-bg-color--light: #0a0a0b;
+  --md-typeset-a-color: var(--core-accent);
 
   /* Per-solver identity — dark half. These ARE the dashboard's hexes
    * (web/src/style/tokens.css:81-92) verbatim, because both surfaces are
@@ -245,10 +224,11 @@
   --space-8: 64px;
   --space-9: 96px;
   --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
-  --radius-xl: 22px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-full: 999px;
+  --control-md: 36px; /* height of a button; 44px on touch, see the end */
   --status-success: #34c759; /* systemGreen */
   --status-danger: #ff3b30; /* systemRed */
 
@@ -296,4 +276,34 @@
   --layout-sidebar: 12.1rem;
   --layout-gutter: 1.2rem;
   --layout-content-inset: calc(var(--layout-sidebar) + var(--layout-gutter));
+}
+
+/* A reader who asks the system for more contrast gets darker (light scheme) or
+ * lighter (dark scheme) versions of the same hues. */
+@media (prefers-contrast: more) {
+  [data-md-color-scheme="default"] {
+    --core-accent: #00438c;
+    --core-accent-hover: #003166;
+    --accent-fill: #00438c;
+    --accent-fill-hover: #003166;
+    --accent-fill-active: #00244d;
+    --note-text: #3c3c43;
+    --status-warning: #59400f;
+  }
+
+  [data-md-color-scheme="slate"] {
+    --core-accent: #85c2ff;
+    --core-accent-hover: #a9d4ff;
+    --accent-fill: #00438c;
+    --accent-fill-hover: #003166;
+    --accent-fill-active: #00244d;
+    --note-text: #d1d1d6;
+    --status-warning: #e3c99a;
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control-md: 44px;
+  }
 }

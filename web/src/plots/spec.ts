@@ -11,7 +11,7 @@
  * This is the visualization analog of the value-provenance spine
  * (`python/oracles/audit/provenance.py`): assertive plots' `provenanceId` must be
  * a `VALUE_PROVENANCE` id whose value is real (no proxy). The grammar fields
- * carry the *target* rules; Phase 4 migrates each plot fn onto them.
+ * carry the *target* rules, onto which the plot fns are migrated.
  *
  * Grammar law (one rule, no exceptions — enforced by the suite):
  *  - a `log` axis label MUST end with "(log)";
@@ -115,7 +115,7 @@ const DESCRIPTIVE: PlotSpec[] = [
   { id: "winner-stability", kind: "descriptive", question: "Which backend wins most consistently under resampling?", criterion: null, provenanceId: null, x: A("win fraction (bootstrap)", "linear", "—"), y: A("solver", "linear", "—"), color: "byBackend", provenance: false },
   { id: "info-criteria", kind: "descriptive", question: "How do backends rank by ΔAIC / ΔBIC?", criterion: null, provenanceId: null, x: A("Δ information criterion", "linear", "—"), y: A("solver", "linear", "—"), color: "byBackend", provenance: false },
   { id: "accuracy-dist", kind: "descriptive", question: "How does the reduced-χ² distribution vary across backends for this case?", criterion: null, provenanceId: null, x: A("reduced χ²", "linear", "—"), y: A("solver", "linear", "—"), color: "byBackend", provenance: false },
-  // G18 showcases — descriptive: they demonstrate native-kernel capability
+  // Showcases — descriptive: they demonstrate native-kernel capability
   // (synthetic data, disclosed in the panel body), they make no verdict.
   { id: "multidim-projection", kind: "descriptive", question: "Does the native N-D kernel's fitted surface reproduce the multi-dimensional peak (axis-pair projection)?", criterion: null, provenanceId: null, x: A("column index", "linear", "—"), y: A("row index", "linear", "—"), color: "sequential", provenance: false },
   { id: "global-fit-slices", kind: "descriptive", question: "Does ONE shared model jointly fit every dataset slice of the series?", criterion: null, provenanceId: null, x: A("x", "linear", "arb. units"), y: A("intensity", "linear", "arb. units"), color: "sequential", provenance: false },

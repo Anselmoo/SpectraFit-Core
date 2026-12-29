@@ -22,27 +22,23 @@ site_author = "spectrafit-core contributors"
 # (see .gitlab/60-pages.yml — the new `build:docs` job wires this).
 
 # Drives the repo icon/link in the header on both published mirrors.
-# 2026-08-04 correction: this comment used to claim "GitHub Pages and GitLab
-# Pages both serve the docs from their domain root" — false for GitHub.
 # GitLab Pages serves this project at its own unique per-project domain
-# (spectrafit-core-<hash>.pages.mpcdf.de, no subpath) via
-# `is_unique_domain_enabled`, so root-absolute links there are correct — but
+# (no subpath) via
+# `is_unique_domain_enabled`, so root-absolute links there are correct. But
 # GitHub Pages serves Anselmoo/SpectraFit-Core as an ordinary PROJECT page
 # under /SpectraFit-Core/ (no CNAME/custom domain configured), so a
 # root-absolute link 404s there. CI-assembled links (report.html, rust-api/,
 # web/, reports/ — see tests/audit/test_audit_built_site_links.py's
 # `_CI_ASSEMBLED`) must be page-relative (`../report.html` etc.), not
-# root-absolute, to work on both. Confirmed live: all four root-absolute
-# forms 404'd on GitHub Pages before this fix.
+# root-absolute, to work on both.
 # Zensical auto-derives repo_name ("GitHub") and the header icon from the host.
 repo_url = "https://github.com/Anselmoo/SpectraFit-Core"
 # Backs content.action.edit/.view below. GitHub is a disposable, periodically
 # force-pushed mirror (see contributor-guide/github-mirror-workflow.md) — but
 # a non-collaborator clicking "Edit this page" gets GitHub's own fork+PR flow,
 # not a direct commit to the mirror, so the edit itself isn't at risk from the
-# next squash-push (user-confirmed 2026-08-01: only a maintainer with direct
-# push access could race the mirror, and that's already a known, accepted
-# risk of using GitHub as a mirror at all, not a new one this introduces).
+# next squash-push (only a maintainer with direct push access could race the
+# mirror, a known and accepted risk of using GitHub as a mirror at all).
 edit_uri = "edit/main/docs/"
 
 copyright = """
@@ -84,7 +80,7 @@ extra_javascript = [
   #
   # Zensical's `extra_javascript` is unconditional: every entry here loads on
   # all 55 built pages regardless of content. Measured against the deployed
-  # site (2026-08-22 docs review, item 5.1): mermaid.min.js is 3.57 MB raw /
+  # site: mermaid.min.js is 3.57 MB raw /
   # ~985 KB gzipped, and only a handful of pages actually contain a mermaid
   # diagram — every other page was paying that download for a runtime it
   # never invokes. mermaid.min.js and mermaid-init.js are instead emitted
@@ -139,11 +135,16 @@ extra_javascript = [
   # the same load-before-use ordering as katex.min.js -> katex-init.js above.
   "javascripts/abbr-map.generated.js",
   "javascripts/abbr-init.js",
+  # Sliders and search of the function catalogue; does nothing on every other page.
+  "javascripts/catalogue.js",
+  # Steps of the worked examples (docs/examples).
+  "javascripts/steps.js",
 ]
 
 nav = [
   { "Home" = "index.md" },
-  { "Why spectrafit-core" = "why-spectrafit-core.md" },
+  { "Catalogue" = "reference/models/index.md" },
+  { "Why" = "why-spectrafit-core.md" },
   { "Getting Started" = [
     "getting-started/index.md",
     { "Installation" = "getting-started/installation.md" },
@@ -151,6 +152,12 @@ nav = [
   ] },
   { "Tutorials" = [
     "tutorials/gallery/index.md",
+    { "Worked examples" = [
+      "examples/index.md",
+      { "Two overlapping lines" = "examples/two-lines/index.md" },
+      { "An iron K edge" = "examples/iron-k-edge/index.md" },
+      { "A series of UV/Vis spectra" = "examples/band-series/index.md" },
+    ] },
     { "Single-dataset fitting" = "tutorials/gallery/fitting.md" },
     { "N-D fitting" = "tutorials/gallery/3d_fitting.md" },
     { "Multi-dataset joint fitting" = "tutorials/gallery/multi_dataset.md" },
@@ -170,18 +177,25 @@ nav = [
   { "How-to" = [
     "how-to/index.md",
     { "Choosing a solver" = "how-to/choosing-a-solver.md" },
+    { "Reading a result" = "how-to/reading-a-result.md" },
+    { "Handling errors" = "how-to/handling-errors.md" },
     { "Adding a model" = "how-to/adding-a-model.md" },
   ] },
   { "Reference" = [
     "reference/index.md",
     { "Python: core API" = "reference/python/core-api.md" },
+    { "Python: batch fit" = "reference/batch-fit.md" },
+    { "Python: multi-start fit" = "reference/multistart.md" },
+    { "Python: reference spectra" = "reference/reference-spectra.md" },
+    { "Python: eigen-decomposition" = "reference/eigen-derivatives.md" },
+    { "Python: deglitch" = "reference/deglitch.md" },
+    { "Python: baselines" = "reference/baselines.md" },
     { "Python: shape factories" = "reference/python/shape-factories.md" },
     { "Python: benchmark API" = "reference/python/benchmark-api.md" },
     { "Python: benchmark harness" = "reference/python/benchmark-harness.md" },
     { "Rust: crate overview" = "reference/rust/overview.md" },
     { "Rust ↔ Python binding audit" = "reference/rust/binding-audit.md" },
-    { "Model formulas" = "reference/models/index.md" },
-    { "Model catalog & roadmap" = "reference/models/catalog-roadmap.md" },
+    { "Wire compatibility" = "reference/wire-compatibility.md" },
     { "NIST StRD results" = "reference/nist-strd.md" },
     { "Glossary" = "glossary.md" },
     { "References" = "references.md" },
@@ -191,7 +205,7 @@ nav = [
     "explanation/index.md",
     { "Model composition (DAG IR)" = "explanation/model-composition-dag.md" },
     { "Parameter model" = "explanation/parameter-model.md" },
-    { "Solver selection" = "explanation/solver-selection.md" },
+    { "What the numbers of a fit mean" = "explanation/solver-selection.md" },
     { "NIST StRD validation" = "explanation/nist-validation.md" },
     { "The self-auditing benchmark" = "explanation/self-auditing-benchmark.md" },
     { "Significant digits & the uncertainty budget" = "explanation/verification-measurements.md" },
@@ -210,12 +224,14 @@ nav = [
     { "GitHub mirror workflow" = "contributor-guide/github-mirror-workflow.md" },
     { "Cutting a release" = "contributor-guide/releasing.md" },
     { "Extending SpectraFit-Core" = "contributor-guide/extending.md" },
+    { "Threads and processes" = "contributor-guide/threads-and-processes.md" },
+    { "Dependency policy" = "contributor-guide/dependency-policy.md" },
     { "Benchmark engine (internal)" = "contributor-guide/benchmark-engine.md" },
     { "Web dashboard" = "contributor-guide/web-dashboard.md" },
     { "Code of Conduct" = "contributor-guide/code-of-conduct.md" },
   ] },
-  # Regrouped 2026-08-22. Previously Glossary, Release Notes, Security and
-  # Limitations were four separate top-level tabs, making 13 in all. Measured on
+  # Glossary, Release Notes, Security and Limitations are grouped here. As four
+  # separate top-level tabs they made 13 in all. Measured on
   # the live site, the tab row needed 1670px to render them; at a 1280px viewport
   # it had 1272px, so four tabs were clipped off-screen with NO scroll affordance
   # (.md-tabs::after computes to `content: none`, and macOS overlay scrollbars stay
@@ -228,8 +244,9 @@ nav = [
   #
   # Grouping alone was not enough (13 -> 10 tabs still needs ~1486px), so two
   # labels are shortened as well. Page titles are unchanged; only the nav labels
-  # differ. Estimated ~1212px for the ten tabs, from the per-tab widths measured
-  # live before the change — re-verify against the deployed site.
+  # differ. With "Catalogue" there are eleven tabs. They need about 1190px, so they
+  # fit from 1220px on, the width at which the theme shows the tab row; a longer
+  # label than "Why" for the second tab does not.
   { "Project" = [
     { "Release Notes" = "release-notes/changelog.md" },
     { "Security" = "security.md" },
@@ -254,19 +271,12 @@ language = "en"
 # tokens in stylesheets/tokens/palette.css instead, so the cascade has a single
 # source rather than a default that must be out-fought selector by selector.
 font = false
-# Shared brand mark: a glass-inspired squircle mark (systemBlue/systemIndigo
-# gradient background, a frosted backdrop layer, an off-axis specular
-# glint, a lifted foreground glyph, plus a small corner badge marking this
-# specifically as the spectrafit-core variant) used by the benchmark
-# dashboard's favicon (web/public/favicon.svg, kept byte-identical), also referenced in docs/images/ so
-# both sites maintain visual identity.
-#
-# Deliberately described as "glass-inspired," not "Liquid Glass" in Apple's
-# literal technical sense: real Liquid Glass is a dynamic material the
-# system renders at draw time (Icon Composer + OS-level specular/
-# refraction, confirmed via Apple's own live HIG documentation) — a static
-# SVG favicon has no equivalent pipeline, so this is a static aesthetic
-# approximation of that material's spirit, not an implementation of it.
+# Shared brand mark: the curve as a window in a gear on a core-blue tile; the
+# gear marks this as the core. Used by the
+# benchmark dashboard's favicon (web/public/favicon.svg, kept byte-identical)
+# and referenced in docs/images/, so both sites show the same mark. The full
+# mark has three tones instead of two and needs 48 px or more; it is used in the
+# social card and the touch icon.
 #
 # theme.logo and theme.favicon are genuinely separate, independently
 # settable keys (confirmed via Zensical's own docs) — deliberately kept
@@ -291,8 +301,8 @@ features = [
   "navigation.instant",
   "navigation.instant.prefetch",
   # Thin progress bar during instant-nav page loads — instant navigation
-  # otherwise gives zero feedback while the next page fetches (a real gap:
-  # Tog's "no silent state change" principle), and this is Zensical's own
+  # otherwise gives zero feedback while the next page fetches (a silent
+  # state change), and this is Zensical's own
   # documented answer to exactly that, not a new mechanism of our own.
   "navigation.instant.progress",
   "navigation.path",
@@ -306,14 +316,14 @@ features = [
   # header.autohide and announce.dismiss were evaluated and deliberately NOT
   # added (see docs/stylesheets/components/header.css's header comment) —
   # don't re-add without re-litigating those reasons. search.suggest and
-  # search.share were checked against Zensical's own docs (2026-08-01, three
-  # separate queries) and don't appear to exist in the current build at all
+  # search.share were checked against Zensical's own docs
+  # and don't appear to exist in the current build at all
   # — not Material-parity gaps worth chasing yet, just unimplemented.
 ]
 
 [[theme.palette]]
 # `media` makes the initial palette follow the reader's OS/browser preference.
-# Without it (the state before 2026-08-22) both palettes were manual-toggle only,
+# Without it both palettes were manual-toggle only,
 # so a reader whose browser reports `prefers-color-scheme: dark` was served the
 # full-brightness light page until they found the toggle. Verified live before the
 # change: forcing the viewport to dark still yielded `data-md-color-scheme="default"`
@@ -354,8 +364,8 @@ permalink = true
 [markdown_extensions.pymdownx.caret]
 [markdown_extensions.pymdownx.details]
 # emoji + keys: Zensical's own documented defaults (see the header comment's
-# audit note), added here since they were previously absent — audited
-# 2026-07-26 against <https://zensical.org/docs/setup/extensions/about/>.
+# audit note), added here since they were previously absent; see
+# <https://zensical.org/docs/setup/extensions/about/>.
 # `pymdownx.emoji` also backs Material's `:material-...:`/`:lucide-...:` icon
 # shortcode syntax, so it's needed the first time a page reaches for one, not
 # just for literal emoji. `emoji_generator`/`emoji_index` mirror Zensical's
@@ -381,7 +391,7 @@ pygments_lang_class = true
 # renderer does not work here — with our own script removed entirely and the
 # builtin left to run alone, all three diagrams on contributor-guide/
 # architecture/ produced empty divs, zero SVG, and no console error (tested
-# 2026-08-13, both locally and against the deployed site). It has never worked;
+# both locally and against the deployed site). It has never worked;
 # the diagrams have never rendered in production.
 #
 # Renaming was tried once before and reverted, because the bundle also uses that
@@ -404,7 +414,7 @@ combine_header_slug = true
 [markdown_extensions.pymdownx.tasklist]
 custom_checkbox = true
 [markdown_extensions.pymdownx.tilde]
-# Enabled 2026-08-02: reference/models/index.md's 34 model formulas moved
+# Enabled because reference/models/index.md's 34 model formulas moved
 # from unicode-glyph approximations to real LaTeX ($...$), the first
 # consumer. `generic = true` emits MathJax/KaTeX-compatible \(...\) / \[...\]
 # markup (Zensical's own default for this extension) rather than a
@@ -413,7 +423,7 @@ custom_checkbox = true
 # docs/stylesheets/components/katex.css), not a MathJax CDN script: this repo
 # already self-hosts its body/code fonts specifically to avoid third-party
 # font/script requests (see theme.font = false above), and a CDN math script
-# would be the first exception to that. cupertino-council pass on record in
+# would be the first exception to that. The design notes are in
 # docs/stylesheets/components/katex.css's own header comment.
 [markdown_extensions.pymdownx.arithmatex]
 generic = true
@@ -429,7 +439,7 @@ check_paths = true
 # tooltip lines into every page (markdown_extensions.abbr, enabled above,
 # renders them as dotted-underline hover text) without a per-page snippet import.
 #
-# The `.txt` extension is deliberate (renamed from `.md` on 2026-08-22). Zensical
+# The `.txt` extension is deliberate. Zensical
 # renders every `.md` under `docs/` as a page and has no `exclude_docs`/`not_in_nav`
 # escape hatch — verified against the installed build's config.py and compiled
 # core, neither of which knows either key. So this snippet source was being
@@ -447,12 +457,10 @@ auto_append = ["docs/includes/abbreviations.txt"]
 # ----------------------------------------------------------------------------
 # Tags: SUPPORTED NATIVELY as of the pinned Zensical build — no plugin, no
 # config. Page front-matter `tags:` renders `<span class="md-tag">` chips.
-# Verified empirically on 0.0.52 (2026-08-21) by building a throwaway project
+# Verified empirically on 0.0.52 by building a throwaway project
 # and grepping the output HTML, not by reading upstream docs.
 #
-# This REVERSES the 2026-08-02 note that previously sat here, which recorded
-# that "nothing in Zensical ever populates `tags`, so it would silently render
-# nothing". That was true of the build installed then; it is not true now.
+# An older build rendered nothing for `tags`.
 # Upstream lists `tags` as a Tier 1 plugin at zensical.org/compatibility/plugins/.
 #
 # Still NOT available: tag *listings* (a browsable tag index page). Upstream
@@ -469,13 +477,13 @@ search = {}
 glightbox = {}
 
 [[plugins]]
-# griffe-pydantic (COV-07). It works, and it is worth keeping — but the
+# griffe-pydantic. It works, and it is worth keeping — but the
 # rationale originally recorded here was wrong, so it is corrected rather than
 # deleted.
 #
 # The old note said "71 of 85 Pydantic models carry no Google-style
 # `Attributes:` block — their per-field semantics live in
-# `Field(description=...)`". Measured 2026-08-22 across the eight documented
+# `Field(description=...)`". Measured across the eight documented
 # modules, of 104 discovered models:
 #
 #     Attributes: block only        10   -> renders a doc-section-item table
@@ -492,8 +500,7 @@ glightbox = {}
 # its own heading with LaTeX intact (`BackendProfile.jacobian_condition_number`
 # renders "\(\kappa(J)\) at convergence. Structural property of the case..."),
 # and an `Attributes:` block renders as a table. Both shapes work. No plugin or
-# option change will populate the 82 — that is authoring work, tracked as Tier 8
-# of the 2026-08-22 docs review, not a rendering defect.
+# option change will populate the 82 — that is authoring work, not a rendering defect.
 #
 # What the extension still buys: the 12 models that do carry descriptions, and
 # `schema = true` for the rest.
@@ -506,7 +513,7 @@ glightbox = {}
 # no-op, not an error. Verified against the installed griffe-pydantic 1.3.1.
 [plugins.mkdocstrings.handlers.python.options]
 extensions = [{ griffe_pydantic = { schema = true } }]
-# Shared defaults, added 2026-08-22. Before this, only benchmark-api.md and
+# Shared defaults. Without them only benchmark-api.md and
 # benchmark-harness.md set these per page, so core-api.md and shape-factories.md
 # silently inherited the mkdocstrings-python defaults instead: 69 and 36 inline
 # "Source code in ..." dumps respectively, and alphabetical member order against

@@ -20,9 +20,16 @@ serde_json = { workspace = true }
 thiserror  = { workspace = true }
 rayon      = { workspace = true }
 nalgebra   = { workspace = true }
+realfft    = { workspace = true }
+
+[features]
+# Exports `spectrafit_graph::testing` (`check_graph_jvp`, a Jacobian check of a whole graph) for
+# tests in this and downstream crates. Adds no dependency.
+testing = ["spectrafit-models/testing"]
 
 [dev-dependencies]
 approx = { workspace = true }
+spectrafit-models = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

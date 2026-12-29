@@ -109,8 +109,7 @@ on render — that's a presentation decision; the wire stays lowercase.
 Note: pinned by the same pattern as the Rust-side `ModelTypeStr::as_str()`
 parity test (`model_type_as_str_matches_serde_wire_for_every_variant`) —
 `tests/parity/test_canonical_wire_strings.py` guards this wire string
-against producer(Python)/consumer(TS) drift, the bug class Top-10 #7 was
-raised to prevent.
+against producer(Python)/consumer(TS) drift.
 """
 
 GATE_STATES: tuple[GateState, ...] = ("pass", "warn", "fail")
@@ -133,7 +132,7 @@ KNOWN_SOLVER_IDS: frozenset[str] = frozenset(
 )
 """Closed roster of currently registered backend ids. New backends are a
 deliberate one-line addition here PLUS a `register_backend(...)` entry in
-the bench backends module — see Top-10 #2 (deferred). A new bench run with
+the bench backends module. A new bench run with
 an unknown id round-trips through the contract because `SolverId = str`,
 but the parity test in `tests/parity/test_canonical_wire_strings.py`
 flags the orphan so the maintainer adds it to the roster intentionally."""
@@ -454,7 +453,7 @@ class BackendProfile(_Base):
 
 
 # --------------------------------------------------------------------------- #
-# Nested-model adequacy V&V (Task 4.3)
+# Nested-model adequacy V&V
 # --------------------------------------------------------------------------- #
 class SelectionStats(_Base):
     r"""Frozen contract view of ``oracles.nested.SelectionStats``.
@@ -542,7 +541,7 @@ class Featured(_Base):
         default=None,
         description=(
             "Nested-model adequacy V&V result for this case. Populated when the "
-            "benchmark engine runs the nested-order oracle (Task 4.3). "
+            "benchmark engine runs the nested-order oracle. "
             "None for cases without a known generative order or when the oracle "
             "was not executed. Additive-minor field — old payloads without "
             "nestedAdequacy validate with None."
@@ -629,6 +628,14 @@ class SuiteMetric(_Base):
             'e.g. "sigma=0 (noiseless)". Additive field.'
         ),
     )
+    accepted_by_policy: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the benchmark accepts the fit under the acceptance policy 'r2_floor': the "
+            r"solver reports success, or $r^2 \ge 0.9$. `success` stays the verdict of the solver. "
+            "None in runs written before the field existed."
+        ),
+    )
 
     @field_validator("speedup", "r2", "red_chi2", "med_ms", "param_err", mode="after")
     @classmethod
@@ -669,6 +676,14 @@ class SuiteCase(_Base):
             r"key signals ($\kappa(J)$, n_iter, convergence_efficiency) for the winner "
             "vs the baseline. None when the required signals are absent. "
             "Additive field — old payloads validate with None."
+        ),
+    )
+    accepted_by_policy: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the case is free of a regression when every fit is judged by the acceptance "
+            "policy 'r2_floor' (see SuiteMetric.accepted_by_policy) in place of its `success`. "
+            "`regression` does not use it. None in runs written before the field existed."
         ),
     )
 
@@ -857,7 +872,7 @@ class InferenceConfig(_Base):
     Note:
         ``calibration_margin`` is the pre-registered equivalence band for the
         $\sigma$-calibration gate (A2 fix): the gate uses a CI-inclusion
-        TOST, passing iff the Clopper–Pearson CI of empirical coverage lies
+        TOST, passing iff the interval of the empirical coverage lies
         entirely within ``[coverage_nominal - calibration_margin,
         coverage_nominal + calibration_margin]``.
     """
@@ -875,29 +890,42 @@ class InferenceConfig(_Base):
     coverage_nominal: float = 0.6827
     min_pulls: int = 20
     calibration_margin: float = 0.03
+    calibration_repeats: int | None = Field(
+        default=None,
+        description="Fits per case for the calibration. None in a run from before it was recorded.",
+    )
+    calibration_seed: int | None = Field(
+        default=None,
+        description=(
+            "Base of the noise of the calibration fits. None in a run from before it was recorded."
+        ),
+    )
 
 
 class CalibrationResult(_Base):
-    r"""Frozen contract view of ``oracles.inference.CalibrationStat`` (Task 5.3).
+    r"""Frozen contract view of ``oracles.inference.CalibrationStat``.
 
     Result of a binomial calibration test on parameter pulls — each pull is
     (fitted value − true value) / its standard error. All fields mirror
     ``CalibrationStat`` exactly
     so the engine can pass the stat object straight into ``model_validate``.
 
-    When fewer than ``InferenceConfig.min_pulls`` pulls were collected, the
-    engine still emits a **populated** record with ``skipped=True, passed=False,
-    coverage=0.0, binomial_p=1.0`` — it is never ``None`` for insufficient data.
+    When no case with noise was fitted, the engine still emits a **populated** record with ``skipped=True, passed=False,
+    coverage=0.0, binomial_p=1.0``. When cases were fitted but fewer than
+    ``InferenceConfig.min_pulls`` pulls came back, ``skipped`` is False and the check failed.
     ``None`` on ``InferenceBlock`` only appears for old payloads that predate
     the field (additive-minor schema upgrade); the web layer must check
-    ``skipped`` to distinguish "test ran but data was insufficient" from
+    ``skipped`` to distinguish "there was nothing to fit" from
     "old payload that never had the field".
 
     ``binomial_p`` is retained as an *honest strict diagnostic*: it reports the
     point-null test of H0: coverage = nominal.  At large n this has extreme power
     and will reject even a negligible deviation; it is NOT the gate criterion.
 
-    ``passed`` uses a practical-equivalence rule: the Clopper–Pearson CI must lie
+    ``coverage`` speaks only about fits that gave standard errors; read it together with
+    ``fits_without_errors``.
+
+    ``passed`` uses a practical-equivalence rule: the interval of the coverage must lie
     entirely within ``[nominal - equivalence_margin, nominal + equivalence_margin]``.
     ``equivalence_margin`` carries the pre-registered band (default 0.03 = $\pm$3 pp).
     Additive field — old payloads without it default to 0.03 (matching the engine
@@ -916,10 +944,34 @@ class CalibrationResult(_Base):
     equivalence_margin: float = 0.03
     passed: bool
     skipped: bool
+    n_fits: int | None = Field(
+        default=None,
+        description=(
+            "Fits behind the pulls; the interval is a bootstrap over these fits within each case, "
+            "never narrower than for independent pulls. "
+            "None in a run from before that, whose interval takes the pulls for independent."
+        ),
+    )
+    cases: int | None = Field(default=None, description="Cases that were fitted (noise above 0).")
+    cases_without_noise: int | None = Field(
+        default=None,
+        description="Cases left out: without noise a standard error is only rounding.",
+    )
+    fits_without_errors: dict[str, int] = Field(
+        default_factory=dict,
+        description=(
+            "Fits that gave no standard error at all, by reason: not_successful, "
+            "successful_without_errors or fit_raised. They are not part of the coverage."
+        ),
+    )
+    values_without_error: int | None = Field(
+        default=None,
+        description="Free parameters without a standard error in the fits that gave some.",
+    )
 
 
 class SpeedInferenceResult(_Base):
-    """Frozen contract view of ``oracles.inference.SpeedStat`` (Task 5.3).
+    """Frozen contract view of ``oracles.inference.SpeedStat``.
 
     Result of a geomean-speedup significance test: bootstrap CI on the
     geometric mean of per-case speedup ratios plus sign-test and Wilcoxon
@@ -948,7 +1000,7 @@ class SpeedInferenceResult(_Base):
 class InferenceBlock(_Base):
     """Top-level inference attached to BenchReport (additive 1.3 -> 1.4).
 
-    ``calibration`` and ``speed_inference`` are additive-minor fields (Task 5.3):
+    ``calibration`` and ``speed_inference`` are additive-minor fields:
     old payloads that lack them validate with ``None``; the gate axis is inert
     when ``None`` (no-pass-by-absence rule).
     """
@@ -1028,6 +1080,20 @@ class BenchReport(_Base):
         default=None,
         description=(
             "Unix epoch seconds when the benchmark run started (int). "
+            "None when not captured. Additive field."
+        ),
+    )
+    run_finished_unix: float | None = Field(
+        default=None,
+        description=(
+            "Unix epoch seconds when the last fit of the run had ended. A test counts for this "
+            "run only if it began later. None when not captured. Additive field."
+        ),
+    )
+    git_changed_files: bool | None = Field(
+        default=None,
+        description=(
+            "Whether tracked files differed from `git_commit` when the run started or ended. "
             "None when not captured. Additive field."
         ),
     )

@@ -1,7 +1,7 @@
 /**
- * Wave B1 — ProvenanceFooter git-provenance extension tests.
+ * ProvenanceFooter git-provenance extension tests.
  *
- * TDD red-first: verifies the footer shows gitCommit (short), gitBranch,
+ * Verifies the footer shows gitCommit (short), gitBranch,
  * and a human-readable timestamp from runTimestampUnix, gated-on-present.
  */
 import { render, cleanup } from "@testing-library/react";

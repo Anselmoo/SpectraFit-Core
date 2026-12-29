@@ -1,5 +1,5 @@
 # Lint stage — cheap checks that surface obvious drift before the expensive tests.
-# cmake/gfortran/mold are baked into the CI image, so no NEEDS_BUILD_DEPS here.
+# mold is baked into the CI image, so no NEEDS_BUILD_DEPS here.
 # Cache-bucket design (and why rust-* excludes target/) is documented in
 # docs/contributor-guide/ci-pipeline.md; each job declares only the bucket(s)
 # it needs.
@@ -18,7 +18,7 @@ lint:python:
     - |
       # `--no-sync` skips uv's default-re-resolve-on-run, which would otherwise
       # try to install the local spectrafit-core editable wheel (triggering
-      # maturin → netlib-src → cmake). The .venv artifact from setup already
+      # a maturin compile of the Rust extension). The .venv artifact from setup already
       # has ruff + ty + every dep; lint:python just runs the binaries.
       #
       # `ruff format --check` was added after a formatting drift in tests/
@@ -33,12 +33,16 @@ lint:python:
       UV_CACHE_DIR=.uv-cache uv run --no-sync ruff format --check .
       UV_CACHE_DIR=.uv-cache uv run --no-sync ruff check .
       UV_CACHE_DIR=.uv-cache uv run --no-sync ty check python/oracles python/spectrafit_core
+      # `poe stubtest`, the other type check of `poe lint_ci`, needs the compiled
+      # extension and runs in test:python:pytest.
       # Pure-Python, no build needed -- catches unbalanced $ delimiters, bare
       # | inside table-cell math, and plain-text formula notation drifted out
       # of sync with reference/models/index.md's real LaTeX.
       # Offline integrity check of the vendored web assets (mermaid, KaTeX,
       # GLightbox) against scripts/vendored_assets.toml. Hash-only: no network.
       UV_CACHE_DIR=.uv-cache uv run --no-sync python scripts/check_vendored_assets.py
+      # Every numerical method has an entry in scripts/method_register.toml.
+      UV_CACHE_DIR=.uv-cache uv run --no-sync python scripts/check_method_register.py
       UV_CACHE_DIR=.uv-cache uv run --no-sync poe audit_latex
       # FAIR gates over reproducibility/ (16 MB of published measurement
       # artifacts that the docs and LIMITATIONS.md cite as evidence).
@@ -62,14 +66,106 @@ lint:python:
       git diff --exit-code docs/contributor-guide/architecture.md \
         || (echo "architecture.md's directory tree is stale -- run 'rrt tree --root . --max-depth 2 --snapshot && uv run python scripts/render_architecture_tree.py'" && exit 1)
 
+# The type stub of the extension against the built module, with no exception
+# (scripts/stubtest_allowlist.txt stays empty). This is the release build of the
+# extension, as in a wheel; test:python:pytest runs the same check on the build
+# for the tests. PYTHONPATH is needed: `setup` does not install the project, and
+# stubtest reports success for a private module that it cannot find.
+lint:stubtest:
+  rules: !reference [.rules_full_only, rules]
+  stage: lint
+  needs:
+    - job: setup
+      artifacts: true
+    - job: build:ext:release
+      artifacts: true
+  cache:
+    - key: "static-$CI_COMMIT_REF_SLUG"
+      paths:
+        - .uv-cache/
+        - .venv/
+      policy: pull
+  script:
+    - |
+      PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync --with mypy==2.5.0 python -m mypy.stubtest spectrafit_core._core \
+        --allowlist scripts/stubtest_allowlist.txt
+
+# Every requirement in Cargo.toml names a lowest version; this build takes exactly
+# those for the direct dependencies, so that the numbers stay true. Cargo can only
+# resolve that with a nightly; the build itself uses the usual compiler. The
+# changed Cargo.lock stays in the job.
+lint:rust-lowest:
+  rules: !reference [.rules_full_only, rules]
+  stage: lint
+  needs: []
+  # ci-job-timeout-declaration: one cold build of the workspace; 2h as for test:rust.
+  timeout: 2h
+  cache:
+    - key: "rust-$CI_COMMIT_REF_SLUG"
+      paths:
+        - .cargo/
+      policy: pull
+  script:
+    - |
+      set -e
+      rustup toolchain install nightly --profile minimal
+      cargo +nightly update -Z direct-minimal-versions
+      cargo build --workspace --exclude spectrafit-ode --locked
+      # The optional ODE crate, for the lowest version of its solver library.
+      cargo build -p spectrafit-ode --locked
+
+# The oldest compiler the workspace claims (rust-version in Cargo.toml) builds it.
+lint:rust-msrv:
+  rules: !reference [.rules_full_only, rules]
+  stage: lint
+  needs: []
+  # ci-job-timeout-declaration: one cold check of the workspace; 1h.
+  timeout: 1h
+  cache:
+    - key: "rust-$CI_COMMIT_REF_SLUG"
+      paths:
+        - .cargo/
+      policy: pull
+  script:
+    - |
+      set -e
+      rustup toolchain install 1.87 --profile minimal
+      cargo +1.87 check --workspace --locked
+
+# Advisories, licences, banned crates and crate sources, as deny.toml states them.
+# The release binary is checked against its published sha256; building cargo-deny
+# here would need a newer compiler than the image has.
+lint:rust-deny:
+  rules: !reference [.rules_full_only, rules]
+  stage: lint
+  needs: []
+  # ci-job-timeout-declaration: one download, the index and the advisory database.
+  timeout: 30m
+  variables:
+    CARGO_DENY: "cargo-deny-0.22.3-x86_64-unknown-linux-musl"
+  cache:
+    - key: "rust-$CI_COMMIT_REF_SLUG"
+      paths:
+        - .cargo/
+      policy: pull
+  script:
+    - |
+      set -e
+      work="$(mktemp -d)"
+      curl -sSfL --retry 3 -o "$work/$CARGO_DENY.tar.gz" \
+        "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$CARGO_DENY.tar.gz"
+      (cd "$work" && echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  $CARGO_DENY.tar.gz" | sha256sum -c -)
+      tar -xzf "$work/$CARGO_DENY.tar.gz" -C "$work"
+      "$work/$CARGO_DENY/cargo-deny" check
+
 lint:rust:
   rules: !reference [.rules_default, rules]
   stage: lint
   needs: [setup]
   # ci-job-timeout-declaration: every cold-compiling job declares an explicit
   # timeout, matching test:python:rust-cov / test:python:pytest / build:report_html*
-  # / benchmark:deep. clippy compiles the workspace (~5 min warm, measured
-  # pipeline 363865) -- 2h is the same headroom those siblings carry, not sized
+  # / benchmark:deep. clippy compiles the workspace (~5 min warm,
+  # measured) -- 2h is the same headroom those siblings carry, not sized
   # tighter just because this job is normally fast.
   timeout: 2h
   cache:
@@ -94,13 +190,19 @@ lint:rust:
       # fast (no image rebuild needed) when the component is already present.
       rustup component add rustfmt
       cargo fmt --all -- --check
-      cargo clippy --workspace --all-targets -- -D warnings
+      # spectrafit-ode and the crates it brings are checked in test:rust:ode.
+      cargo clippy --workspace --exclude spectrafit-ode --all-targets -- -D warnings
       # House rule 14: this job must stay a superset of .pre-commit-config.yaml.
       # `crate-conventions` gates house rules 22 and 26 — a new crate missing
       # `[lints] workspace = true` is silently exempt from the workspace
       # unsafe_code deny, and a new `pub mod` defeats the curated re-export
       # boundary. Pure-Python, no cargo build needed, so it costs ~0s here.
       python3 scripts/check_crate_conventions.py
+
+      # A panic in a crate reaches Python as an InternalError without a cause the
+      # caller can act on, so new unwrap() and expect() calls outside of tests
+      # need a stated reason. Pure Python, about a second.
+      python3 scripts/check_no_new_unwrap.py
 
 lint:ci:
   # House rule 14: this job must stay a superset of .pre-commit-config.yaml.
@@ -138,7 +240,7 @@ lint:ci:
       UV_CACHE_DIR=.uv-cache uv run --no-sync python scripts/shellcheck_ci.py
 
 lint:web:
-  # GOV-08: `npm run typecheck` alone is a type check, not a lint -- `web/`
+  # `npm run typecheck` alone is a type check, not a lint -- `web/`
   # had no linter at all (no biome.json, no eslint config anywhere in the
   # repo) until `web/biome.jsonc` landed. `npm run lint` runs
   # `biome check .`, gated at a baseline (see biome.jsonc's per-rule

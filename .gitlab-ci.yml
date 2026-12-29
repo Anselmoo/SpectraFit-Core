@@ -20,11 +20,11 @@
 #   pattern is live in .github/workflows/ci.yml (build-and-test job).
 #
 #   On GitLab MPCDF: combined instrumented build + pytest exceeded GWDG's
-#   3600 s runner maximum_timeout (pipelines 807234/807266/807290). Split into
+#   3600 s runner maximum_timeout. Split into
 #   test:python:rust-cov (instrumented, cargo test) + test:python:pytest
 #   (uninstrumented, pytest). Trade-off: Python-driven Rust coverage lost.
-#   Recoverable when GWDG raises runner maximum_timeout to ≥ 7200 s
-#   (runners 80579/80750); see .gitlab/30-test.yml lines 8–26 for details.
+#   Recoverable when GWDG raises runner maximum_timeout to ≥ 7200 s;
+#   see .gitlab/30-test.yml lines 8–26 for details.
 #
 # File layout — `.gitlab/` carries one yaml per stage-group so every job sits in
 # a small focused file with `|` block scalars (no `: ` ambiguity in shell strings).
@@ -32,9 +32,10 @@
 # Required CI/CD variables (set in GitLab MPCDF project settings):
 #   None for the core pipeline. If you add release-artifact upload later,
 #   use $CI_JOB_TOKEN (built-in) — do NOT commit any PAT or API key here.
-#   GITHUB_TOKEN — a GitHub fine-grained PAT (repo: Anselmoo/SpectraFit-Core,
-#   permission: Contents read/write), masked + protected + hidden, used only
-#   by the manual publish:github job in .gitlab/70-publish.yml.
+#   GITHUB_APP_CLIENT_ID + GITHUB_APP_PRIVATE_KEY (File) — the GitHub App the
+#   publish:github* and backport:github jobs mint one-hour tokens from
+#   (scripts/github_app_token.py); see .gitlab/70-publish.yml's header. No
+#   GitHub personal access token is used.
 
 stages:
   # `fingerprint` sits before `setup` on purpose: its two jobs declare
@@ -60,13 +61,16 @@ stages:
   - preview
   - publish
 
-# Pipeline-creation rules (F13 follow-up, 2026-06-27): run the full pipeline for
+# Pipeline-creation rules: run the full pipeline for
 # merge requests AND branch pushes/tags. The middle `when: never` clause prevents
 # a duplicate *branch* pipeline while an MR is open for that branch — the MR
 # pipeline covers it — so the full CI gates every MR without double-running.
 workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    # The backport schedule runs one job of its own (.gitlab/75-backport.yml), so it doubles nothing.
+    # It is needed most while the merge request of develop into the default branch is open.
+    - if: '$CI_COMMIT_BRANCH && $BACKPORT_GITHUB == "true"'
     - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
       when: never
     - if: '$CI_COMMIT_BRANCH'
@@ -79,6 +83,7 @@ include:
   - local: .gitlab/15-fingerprint.yml
   - local: .gitlab/20-lint.yml
   - local: .gitlab/30-test.yml
+  - local: .gitlab/35-mutants.yml
   - local: .gitlab/40-coverage.yml
   - local: .gitlab/50-build.yml
   - local: .gitlab/55-deep-bench.yml

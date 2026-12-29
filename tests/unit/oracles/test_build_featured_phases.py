@@ -1,7 +1,7 @@
-"""Regression guards for the Plan C2 phase split of ``oracles.synth.build_featured``.
+"""Regression guards for the phase split of ``oracles.synth.build_featured``.
 
-The pre-split function was a single 216-LOC body with CC=44. Plan C2 (refactor
-3/4) split it into four phase helpers — truth/grid, per-solver timings,
+The pre-split function was a single 216-LOC body with CC=44. A refactor
+split it into four phase helpers — truth/grid, per-solver timings,
 per-solver profiles, and extras — orchestrated by a thin ``build_featured``.
 
 The refactor is **purely structural**: identical RNG seed → byte-identical
@@ -30,7 +30,7 @@ from oracles.synth import (
 
 # Post-call RNG state probes — drawn AFTER `build_featured(rng)` consumes its
 # share. If the orchestrator skips a draw or adds one, these shift first.
-# Re-pinned for SP-2: `_multidim`/synth's MultiDim is now an N-D fit (no 2-D
+# Re-pinned when `_multidim`/synth's MultiDim became an N-D fit (no 2-D
 # obs/model/resid grids), so build_featured consumes fewer RNG draws.
 _EXPECTED_POST_RANDOM = 0.34602308234187307
 _EXPECTED_POST_GAUSS = 1.9781145116400793

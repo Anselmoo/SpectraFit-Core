@@ -26,6 +26,7 @@ import functools
 import importlib.metadata as md
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -124,6 +125,25 @@ def test_golden_comes_from_the_base_code() -> None:
     for pkg, version in golden["versions"].items():
         assert md.version(pkg) == version, f"{pkg}: golden made with {version}"
     assert set(golden["host"]) == set(_generator().host_fingerprint())
+
+
+def test_golden_names_the_oracles_file_relative_to_its_repository() -> None:
+    assert _golden()["oracles_file"] == "python/oracles/__init__.py"
+
+
+def test_the_recorder_writes_a_repository_relative_path(tmp_path: Path) -> None:
+    """The path is relative to the checkout, and a file outside it is refused."""
+    checkout, outside = tmp_path / "base", tmp_path / "elsewhere.py"
+    module = checkout / "python" / "oracles" / "__init__.py"
+    module.parent.mkdir(parents=True)
+    module.touch()
+    outside.touch()
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    relative = _generator().repository_relative
+
+    assert relative(module, checkout / "python") == "python/oracles/__init__.py"
+    with pytest.raises(ValueError, match=r"elsewhere\.py"):
+        relative(outside, checkout / "python")
 
 
 def test_every_golden_backend_is_in_exactly_one_host_bound_group() -> None:

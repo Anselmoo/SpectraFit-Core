@@ -1,4 +1,7 @@
-use crate::Model;
+use crate::numdiff::{largest_size, size_or};
+use crate::partials::{for_rows, Partials, Tangent};
+use crate::reach::change;
+use crate::{DerivativeRule, Model};
 
 /// Rational function, cubic over cubic, with the denominator constant pinned at 1.
 ///
@@ -39,23 +42,23 @@ fn nd(xi: f64, p: &[f64]) -> (f64, f64) {
 }
 
 #[inline]
-fn jac_at(xi: f64, p: &[f64], out: &mut [f64]) {
+fn jac_at(xi: f64, p: &[f64], out: &mut Partials<'_>) {
     let x2 = xi * xi;
     let x3 = x2 * xi;
     let (n, d) = nd(xi, p);
     if d == 0.0 {
-        out[..7].fill(f64::NAN);
+        out.fill(f64::NAN);
         return;
     }
     let inv_d = 1.0 / d;
     let scale = -n * inv_d * inv_d;
-    out[0] = inv_d;
-    out[1] = xi * inv_d;
-    out[2] = x2 * inv_d;
-    out[3] = x3 * inv_d;
-    out[4] = scale * xi;
-    out[5] = scale * x2;
-    out[6] = scale * x3;
+    out.set(0, || inv_d);
+    out.set(1, || xi * inv_d);
+    out.set(2, || x2 * inv_d);
+    out.set(3, || x3 * inv_d);
+    out.set(4, || scale * xi);
+    out.set(5, || scale * x2);
+    out.set(6, || scale * x3);
 }
 
 impl Model for RationalCubic {
@@ -67,14 +70,31 @@ impl Model for RationalCubic {
         n / d
     }
 
-    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut Partials<'_>) {
         jac_at(x[0], p, out);
     }
 
-    fn jacobian(&self, x: &[f64], p: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0_f64; 7];
-        jac_at(x[0], p, &mut out);
-        out
+    /// The denominator changes over `x ~ 1/r`, so that the length of `b_k` is `r^k`.
+    fn feature_scales(&self, p: &[f64]) -> Vec<f64> {
+        let a = largest_size(&p[..4]);
+        let inverse_x = size_or(
+            p[4].abs().max(p[5].abs().sqrt()).max(p[6].abs().cbrt()),
+            1.0,
+        );
+        vec![a, a, a, a, inverse_x, inverse_x.powi(2), inverse_x.powi(3)]
+    }
+
+    /// `a0` is an offset divided by the denominator. The higher coefficients reach as far as `x^k`
+    /// over the denominator changes on the axis.
+    fn linear_reach(&self, params: &[f64], axis: &[f64]) -> Vec<Option<f64>> {
+        let column = |k: i32| axis.iter().map(move |x| x.powi(k) / nd(*x, params).1);
+        let reach = |k: i32| Some(change(column(k)));
+        let offset = column(0).fold(0.0, |m: f64, v| m.max(v.abs()));
+        vec![Some(offset), reach(1), reach(2), reach(3), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -97,17 +117,18 @@ impl Model for RationalCubic {
         }
     }
 
-    fn jac_slice_into(&self, xs: &[f64], params: &[f64], out: &mut [f64]) {
-        debug_assert_eq!(out.len(), xs.len() * 7);
-        for (i, &xi) in xs.iter().enumerate() {
-            jac_at(xi, params, &mut out[i * 7..i * 7 + 7]);
-        }
+    fn jac_slice_into(&self, xs: &[f64], params: &[f64], tangents: &[Tangent], out: &mut [f64]) {
+        debug_assert_eq!(out.len(), xs.len() * tangents.len());
+        for_rows::<7, _>(xs.iter(), tangents, out, |&xi, out| {
+            jac_at(xi, params, out);
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     fn model() -> RationalCubic {
@@ -171,50 +192,13 @@ mod tests {
 
     #[test]
     fn jacobian_matches_finite_difference() {
-        // Already a central difference; widened from one regime/x-point to
-        // three regimes and an x-range spanning all three NIST StRD datasets
-        // this kernel backs (docs/reference/models/index.md): Thurber
-        // (x: −3.07…2.20), Kirby2 (x: 9.65…371.30), Hahn1 (x: 14.13…851.61).
-        //
-        // CORRECTION to an earlier version of this comment: it attributed the
-        // original failure at x=100 to a generic "fixed-h step too large"
-        // effect. That was wrong on the facts — the step below was already
-        // relative, `h = 1e-6 * |p[k]|.max(1.0)`, identical in form to every
-        // other file in this pass. The real mechanism is a *degenerate*
-        // relative step: Kirby2 is quadratic/quadratic, so b3 = 0 exactly,
-        // and `|0|.max(1.0)` collapses the "relative" step to the absolute
-        // floor of 1.0 — an effective h of 1e-6 regardless of scale. That
-        // fixed 1e-6 is then amplified by ∂y/∂b3 = −N·x³/D², which grows as
-        // x³: at x=50 (reproduced independently), h·x³ ≈ 0.125 against a D
-        // of only a few, no longer an infinitesimal probe:
-        //
-        //   step rule                              rel_err at x=50, k=b3
-        //   h = 1e-6 · |p|.max(1.0)  (old, degenerate on b3=0)   1.7e-2
-        //   h = 1e-6 / x³                                        3.7e-11
-        //   h = 1e-9 fixed                                       1.7e-8
-        //
-        // Fix: for the denominator coefficients (b1, b2, b3 — indices 4..7,
-        // multiplying x¹, x², x³ respectively) the step is no longer
-        // parameter-relative but **D-relative**: h = (1e-4·|D|).max(1e-9) /
-        // |x|.max(1.0)^power. This targets a fixed ~0.01% perturbation of
-        // the denominator itself, so it stays large enough to clear
-        // floating-point rounding noise even when a coefficient is exactly
-        // 0 (unlike `1e-6/x³`, which underflows toward the f64 rounding
-        // floor at large x once combined with a *nonzero* small b2/b3 in the
-        // "offset/negative" regime below — confirmed by re-running this
-        // exact grid with a plain `1e-6/x^power` rule, which failed at
-        // x≥100 there) and small enough to stay a good local-slope probe
-        // even when D is enormous (up to ~3e7 at x=850). Numerator
-        // coefficients (a0..a3, indices 0..4) are exactly linear in y, so
-        // their original parameter-relative step is untouched and exact up
-        // to floating-point rounding.
+        // The x range spans the three NIST datasets of this kernel: Thurber (−3.07 to
+        // 2.20), Kirby2 (9.65 to 371.3) and Hahn1 (14.13 to 851.61).
         let param_sets = [
             KIRBY2,                                   // certified Kirby2 fit (nominal)
             [1e-3, 1e-3, 1e-3, 0.0, 1e-3, 1e-3, 0.0], // small coefficients
             [5.0, -2.0, 3.0, -0.5, 0.2, -0.1, 0.05],  // offset/negative, cubic terms active
         ];
-        // Spans Thurber's negative domain, Kirby2's up to ~371, and Hahn1's
-        // up to ~852.
         let xs = [
             -3.0_f64, 0.5, 1.0, 2.0, 3.25, 5.0, 10.0, 50.0, 100.0, 300.0, 850.0,
         ];
@@ -224,33 +208,12 @@ mod tests {
                 if d0 == 0.0 {
                     continue; // domain-guard boundary, covered by its own test
                 }
-                let j = model().jacobian(&[x], &p);
-                for k in 0..7 {
-                    let h = if k >= 4 {
-                        let power = (k - 3) as i32; // b1->x¹, b2->x², b3->x³
-                        (1e-4 * d0.abs()).max(1e-9) / x.abs().max(1.0).powi(power)
-                    } else {
-                        1e-6 * p[k].abs().max(1.0)
-                    };
-                    let mut pp = p;
-                    pp[k] += h;
-                    let mut pm = p;
-                    pm[k] -= h;
-                    let fd = (model().eval(&[x], &pp) - model().eval(&[x], &pm)) / (2.0 * h);
-                    assert_relative_eq!(j[k], fd, max_relative = 1e-6, epsilon = 1e-7);
-                }
+                let errors = difference_errors(&model(), &[x], &p);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{p:?} at {x:?}: {errors:?}"
+                );
             }
-        }
-    }
-
-    #[test]
-    fn jacobian_into_matches_jacobian() {
-        let x = &[1.5_f64];
-        let j_vec = model().jacobian(x, &KIRBY2);
-        let mut out = [0.0_f64; 7];
-        model().jacobian_into(x, &KIRBY2, &mut out);
-        for k in 0..7 {
-            assert_relative_eq!(out[k], j_vec[k], epsilon = 1e-12);
         }
     }
 
@@ -268,7 +231,7 @@ mod tests {
     fn jac_slice_matches_scalar() {
         let xs = [9.65_f64, 20.42, 100.5];
         let mut out = vec![0.0_f64; xs.len() * 7];
-        model().jac_slice_into(&xs, &KIRBY2, &mut out);
+        model().jac_slice_into(&xs, &KIRBY2, &[Tangent::Unit; 7], &mut out);
         for (i, &xi) in xs.iter().enumerate() {
             let j = model().jacobian(&[xi], &KIRBY2);
             for k in 0..7 {

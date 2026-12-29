@@ -1,6 +1,6 @@
 /**
  * Source-scan: assert the κ(J) narrative is honest after the W2c semantics
- * fix (EF-RUST-03/04).
+ * fix.
  *
  * Forbidden: any non-test source file that claims spectrafit does NOT expose
  * κ(J) — specifically the old "capability gap" framing that wrongly grouped

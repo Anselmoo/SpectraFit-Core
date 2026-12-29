@@ -14,16 +14,16 @@ the right answer?" oracle.
 
 The `protect-nist-fixtures.sh` hook is **BLOCKING (exit 2)**:
 
-- Path: `tests/fixtures/nist_strd/`
+- Path: `python/oracles/nist_strd/`, and the copy for the Rust tests,
+  `crates/spectrafit-solver/tests/fixtures/nist_strd_regression.json`
 - Reason: verbatim NIST certified data; any hand-edit corrupts the
   oracle.
-- Only update path: re-fetch from `itl.nist.gov` and replace the file
-  wholesale.
-- This protected against the Cycle 16 Eckerle4 incident.
+- Only update path: a person fetches the problem from `itl.nist.gov` again and
+  replaces the values. The hook refuses the edit tools of an agent in any case.
 
 ## What the harness does
 
-1. Loads the NIST `.dat` for a problem (e.g. Misra1a, Lanczos1,
+1. Loads the module of a problem (e.g. Misra1a, Lanczos1,
    Eckerle4).
 2. Reads the certified parameter estimates and standard deviations.
 3. Runs spectrafit (and the oracle backends) from the StRD starting
@@ -33,15 +33,15 @@ The `protect-nist-fixtures.sh` hook is **BLOCKING (exit 2)**:
 
 ## Reading certified files
 
-The `.dat` files have a fixed structure: header (problem name, model
-formula), certified values block, then the data rows. Use the existing
-loader in `tests/conftest.py` or `tests/fixtures/nist_strd/load.py`
-(check via `Grep "load_nist_strd"`).
+The `.dat` files of NIST have a fixed structure: header (problem name, model
+formula), certified values block, then the data rows. Each problem is a
+module in `python/oracles/nist_strd/` with the rows in `_RAW` and the
+certified values and start values as constants.
 
 ## Stuck-mode entry
 
 A NIST test that reopens after a "fix" is almost always a starting-
 value drift or a units mismatch. The certified data is the truth.
-Curiosity sub-cycle: `Grep "load_nist_strd"` for every call site of the
-loader, then check whether a recent edit changed the starting-value
+Curiosity sub-cycle: `Grep "nist_strd"` for every module that reads the
+data, then check whether a recent edit changed the starting-value
 convention.

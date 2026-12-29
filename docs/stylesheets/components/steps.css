@@ -1,0 +1,140 @@
+/*
+ * Worked examples: the steps of an analysis as figures, one visible at a time.
+ * Drawn by docs/_render_examples.py, switched by docs/javascripts/steps.js. The
+ * step buttons are the example buttons of pages/catalogue.css.
+ */
+.sf-steps {
+  container-type: inline-size;
+  margin-block: var(--space-5);
+}
+
+.sf-steps [hidden] {
+  display: none;
+}
+
+.md-typeset .sf-steps figure {
+  width: 100%;
+  max-width: 44rem;
+  margin: var(--space-3) 0 var(--space-5);
+  text-align: left;
+}
+
+.md-typeset .sf-steps figcaption {
+  max-width: none;
+  margin: var(--space-2) 0 0;
+  font-style: normal;
+}
+
+.sf-steps svg {
+  overflow: visible;
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.sf-steps svg line {
+  stroke: var(--md-default-fg-color--lightest);
+}
+
+.sf-steps svg text {
+  fill: var(--md-default-fg-color--light);
+  font-family: var(--md-text-font), sans-serif;
+  font-size: 13px;
+}
+
+@container (max-width: 480px) {
+  .sf-steps svg text {
+    font-size: 21px;
+  }
+}
+
+.sf-steps path {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-width: 2.5;
+}
+
+.sf-steps .sf-steps__points {
+  stroke: var(--md-default-fg-color--lighter);
+  stroke-linecap: round;
+  stroke-width: 5;
+}
+
+.sf-steps .sf-steps__fit {
+  stroke: var(--c-spectrafit);
+  animation: sf-cat-draw 0.7s ease-out;
+}
+
+.sf-steps .sf-steps__start {
+  stroke: var(--status-warning);
+  stroke-dasharray: 0.012 0.01;
+}
+
+/* Hue and line style both change, so the parts stay apart without colour. */
+.sf-steps [class*="sf-steps__part"] {
+  stroke-width: 2;
+}
+
+.sf-steps .sf-steps__part-1 {
+  stroke: var(--sf-part-1);
+}
+
+.sf-steps .sf-steps__part-2 {
+  stroke: var(--sf-part-2);
+  stroke-dasharray: 0.014 0.01;
+}
+
+.sf-steps .sf-steps__part-3 {
+  stroke: var(--sf-part-3);
+  stroke-dasharray: 0.004 0.007;
+}
+
+/* Dots with a range on a scale of per cent. */
+.sf-steps .sf-steps__range {
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.sf-steps .sf-steps__range--fit {
+  stroke: var(--c-spectrafit);
+}
+
+.sf-steps .sf-steps__range--start {
+  stroke: var(--status-warning);
+}
+
+.sf-steps__dot {
+  stroke: var(--md-default-bg-color);
+  stroke-width: 2;
+}
+
+.sf-steps__dot--fit {
+  fill: var(--c-spectrafit);
+}
+
+.sf-steps__dot--start {
+  fill: var(--status-warning);
+}
+
+.sf-steps svg .sf-steps__truth {
+  stroke: var(--md-default-fg-color--light);
+  stroke-width: 1.5;
+}
+
+[data-md-color-scheme="default"] {
+  --sf-part-1: #00875f;
+  --sf-part-2: #b03a8f;
+  --sf-part-3: #9c5f00;
+}
+
+[data-md-color-scheme="slate"] {
+  --sf-part-1: #30d158;
+  --sf-part-2: #ff7ad1;
+  --sf-part-3: #ffb340;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-steps .sf-steps__fit {
+    animation: none;
+  }
+}

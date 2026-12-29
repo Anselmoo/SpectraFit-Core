@@ -3,9 +3,33 @@ name: Build wheels
 # The one wheel + sdist build, shared by release.yml (tags, publish path) and
 # wheel-smoke.yml (PRs and main: the same artifacts, installed and tested
 # before any tag). Produces the artifact `python-package-distributions`.
+# Provenance inputs, each optional and applied by scripts/stamp_dev_version.py:
+# `version` replaces [project].version, `source_commit` becomes the
+# Source-Commit project URL, `core_sha` is compiled into the binary. Left empty,
+# the build is the checkout as it is.
+# Outputs: `artifact_id`, the number of the artifact with all files, and `sums`, their SHA-256 values
+# as sha256sum writes them. Jobs that upload take the files by this number and compare them with
+# these values: a name can be used again later in a run, a number and the output of a job cannot.
 
 on:
   workflow_call:
+    inputs:
+      version:
+        type: string
+        default: ""
+      core_sha:
+        type: string
+        default: ""
+      source_commit:
+        type: string
+        default: ""
+    outputs:
+      artifact_id:
+        description: Number of the artifact with the wheels and the sdist
+        value: ${{ jobs.build.outputs.artifact_id }}
+      sums:
+        description: SHA-256 of each file, one `<sha256>  <file name>` line per file
+        value: ${{ jobs.build.outputs.sums }}
 
 permissions:
   contents: read
@@ -17,49 +41,92 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One wheel per supported CPython (requires-python >=3.13): 3.13 and
-        # 3.14. Linux/macOS name the interpreters explicitly; on Windows
-        # setup-python installs exactly these two and --find-interpreter picks
-        # them up through the py launcher.
+        # One wheel per platform, built for the stable ABI of CPython 3.13
+        # (pyo3 feature abi3-py313), so it serves 3.13 and later. The one
+        # interpreter is named so that no other one of the runner is built for;
+        # on Windows maturin finds the name through the py launcher. The Intel
+        # macOS wheel is cross-compiled on the arm64 runner.
         include:
           - os: ubuntu-latest
             target: x86_64
-            interpreters: -i python3.13 python3.14
+            interpreters: -i python3.13
+          - os: ubuntu-24.04-arm
+            target: aarch64
+            interpreters: -i python3.13
           - os: macos-latest
-            target: universal2-apple-darwin
-            interpreters: -i python3.13 python3.14
+            target: aarch64-apple-darwin
+            interpreters: -i python3.13
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            interpreters: -i python3.13
           - os: windows-latest
             target: x86_64
-            interpreters: --find-interpreter
+            interpreters: -i python3.13
     steps:
+      # Before the checkout: git on the Windows runner writes CRLF otherwise, and the files of that
+      # wheel would differ from the commit.
+      - name: Keep the line endings of the commit
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
         with:
-          python-version: |
-            3.13
-            3.14
+          python-version: "3.13"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+
+      - name: Stamp provenance
+        if: inputs.version != '' || inputs.core_sha != '' || inputs.source_commit != ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          CORE_SHA: ${{ inputs.core_sha }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+        run: |
+          set -euo pipefail
+          python scripts/stamp_dev_version.py stamp --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+          if [ -n "$CORE_SHA" ]; then echo "SPECTRAFIT_CORE_SHA=$CORE_SHA" >> "$GITHUB_ENV"; fi
 
       - name: Build wheels
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b  # v1
         with:
+          # The version of uv.lock. scripts/dist_compare.py knows the files that it generates.
+          maturin-version: v1.17.0
           target: ${{ matrix.target }}
+          # RUST_VERSION in scripts/dev_wheel_build.sh; THIRD_PARTY_NOTICES names it too.
+          rust-toolchain: "1.100.1"
           args: --release --out dist ${{ matrix.interpreters }}
-          sccache: true
-          # manylinux_2_28 (AlmaLinux 8): `auto` resolved to manylinux2014
-          # (CentOS 7), whose cmake 2.8 / gfortran 4.8 cannot build netlib
-          # LAPACK. Only the ubuntu leg runs inside this container;
-          # maturin-action ignores before-script-linux for macOS/Windows.
-          # crates/spectrafit-varpro uses `lapack-netlib` on Linux (needs
-          # Fortran + cmake), Accelerate on macOS and pure-Rust nalgebra on
-          # Windows, so only Linux needs a toolchain here.
+          # A release is compiled from its source alone, not from a shared cache.
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          # The action hands the manylinux container only some env prefixes.
+          docker-options: -e SPECTRAFIT_CORE_SHA
+          # manylinux_2_28 (AlmaLinux 8) rather than `auto` (manylinux2014,
+          # CentOS 7). The build needs no Fortran compiler, CMake or LAPACK:
+          # every crate, varpro included, builds on pure-Rust linear algebra
+          # (faer, nalgebra), so no before-script installs a toolchain.
           manylinux: "2_28"
-          before-script-linux: |
-            dnf install -y gcc-gfortran cmake
+
+      - name: Check what the wheels require
+        shell: bash
+        run: python scripts/check_wheel_requirements.py dist
+
+      # Before anything can be uploaded from this build: a wheel can import and
+      # still crash in every fit. The Intel macOS wheel is cross-compiled and cannot
+      # run on the arm64 runner; wheel-smoke.yml reads the architecture of its binary.
+      - name: Run the finished wheels
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for python in 3.13 3.14; do
+            python scripts/stamp_dev_version.py smoke dist --python "$python"
+          done
 
       - name: Upload wheels
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
@@ -73,9 +140,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
 
+      - name: Stamp provenance
+        if: inputs.version != '' || inputs.core_sha != '' || inputs.source_commit != ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          CORE_SHA: ${{ inputs.core_sha }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+        run: |
+          set -euo pipefail
+          python3 scripts/stamp_dev_version.py stamp --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
       - name: Build sdist
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b  # v1
         with:
+          maturin-version: v1.17.0
           command: sdist
           args: --out dist
 
@@ -89,7 +168,12 @@ jobs:
     name: Merge distributions
     needs: [build-wheels, build-sdist]
     runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
       - name: Download all distribution artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
         with:
@@ -97,14 +181,33 @@ jobs:
           merge-multiple: true
           path: dist/
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
-
-      - name: Check distributions
-        run: uvx twine check dist/*
+      - name: Write the SHA-256 of each file
+        id: sums
+        working-directory: dist
+        run: |
+          {
+            echo "sums<<END_OF_SUMS"
+            sha256sum -- *
+            echo "END_OF_SUMS"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload merged distributions
+        id: upload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
         with:
           name: python-package-distributions
           path: dist/*
+
+      # After the upload, so that no program fetched here can change what is released. A failure still
+      # fails this job, and every later job needs it.
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+
+      # The versions inside the pinned pypa/gh-action-pypi-publish of release.yml and
+      # testpypi-dev.yml. A newer twine could accept metadata that the upload then refuses.
+      - name: Check distributions
+        run: uvx --with packaging==26.2 --from twine==7.0.0 twine check --strict dist/*
+
+      - name: One abi3 wheel per platform, five in all
+        run: |
+          WHEEL_DIR=dist uvx --with pyyaml pytest --noconftest -p no:cacheprovider tests/meta/test_wheel_tags.py -rs

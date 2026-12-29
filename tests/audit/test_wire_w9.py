@@ -1,4 +1,4 @@
-"""Task 4.5 — wire W9: nested-model adequacy + gate axis.
+"""Wire W9: nested-model adequacy + gate axis.
 
 W9 passes iff ``nested_adequacy.recovered_true_order_bic is True`` (BIC governs
 the wire; AIC is reported for transparency but does not control the verdict).

@@ -1,5 +1,5 @@
 ---
-icon: lucide/shield-alert
+icon: core/robust-fitting
 description: A handful of corrupted spike points down-weighted automatically by irls:bisquare, instead of dragging a plain least-squares fit off the true peak.
 tags:
   - Uncertainty
@@ -56,12 +56,8 @@ robust" into a checked number.
 
 ## Why this works
 
-**Distinct from everything else in the gallery**: this is the only
-outlier-robustness example. It is real and tested —
-`tests/unit/spectrafit_core/test_irls_weights.py` exercises every IRLS
-weight variant end-to-end against a spiked fit, pinning that each
-`FitOptions.solver` string actually reaches its underlying weight function
-rather than silently falling through to plain LM. [Choosing a
+An `irls` solver fits several times and gives a point less weight the farther it
+lies from the curve, so single spikes hardly pull the result. [Choosing a
 Solver](../../how-to/choosing-a-solver.md) recommends `"irls:bisquare"`
 (Tukey bisquare weights) once "more than roughly 5-10% of points are
 corrupted" — heavier contamination than plain `"irls"`'s Huber weights are
@@ -91,7 +87,6 @@ tuned for.
   different solver-choice axis: active bounds, not outliers),
   [`global_optimizer.md`](global_optimizer.md) (poor initial guesses /
   multi-modality, a third distinct solver-choice axis).
-- **Tests**: `tests/unit/spectrafit_core/test_irls_weights.py::test_irls_weight_string_reaches_each_variant`.
 - **API docs**: [`FitOptions`][spectrafit_core.FitOptions].
 - **Glossary**: [Glossary](../../glossary.md) — definitions for this page's
   project-specific terms (`IRLS`, `residual`, `LM`).

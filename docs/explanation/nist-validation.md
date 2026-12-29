@@ -19,7 +19,7 @@ routine that has been quietly, consistently wrong since the first commit.
 The [NIST Statistical Reference Datasets
 (StRD)](https://www.itl.nist.gov/div898/strd/nls/nls_main.shtml) are the
 counterweight. NIST publishes a fixed collection of nonlinear least-squares
-problems — real measurement data, a stated model, and **certified parameter
+problems — measured and generated data, a stated model, and **certified parameter
 values** computed in extended precision with two independent algorithms and
 agreed to at least 11 significant digits, together with certified standard
 deviations and residual sum of squares. The numbers were not produced here,
@@ -42,9 +42,11 @@ MGH17, Bennett5, MGH09, Eckerle4, Roszman1, DanWood, Kirby2, Hahn1, Thurber,
 Rat42, Rat43, Chwirut1 and Chwirut2.
 
 Five are not implemented, and they are named rather than left as a remainder:
-**Nelson** needs two predictors and a log-link, **ENSO** is a sum of sinusoids,
-and **MGH10**, **Misra1c** and **Misra1d** each need a kernel shared with no
-other dataset in the collection. Each is a missing model, not a failing fit.
+**Nelson** needs two predictors and a logarithm of the data, and **MGH10** and
+**Misra1c** each need a function that the catalogue does not have. **ENSO**, a sum
+of sinusoids, and **Misra1d**, a saturation curve, can be written with functions of
+the catalogue (`sinusoid` and `hill`), but have not been checked yet. None of the
+five is a failing fit.
 
 `NIST_STRD_TOTAL = 27` is defined in `python/oracles/audit/nist.py` and emitted
 on the report contract precisely so that the denominator is never quietly
@@ -69,9 +71,10 @@ Reproducing certified values from the easier of two published starts is a
 weaker claim than reproducing them from the harder one, and only the weaker
 claim is made.
 
-**Tolerances.** Fits run with `FitOptions(solver="lm", max_iterations=10000,
-tolerance=1e-12)`, which the solver dispatch
-(`crates/spectrafit-solver/src/dispatch.rs`) expands into
+**Tolerances.** Fits run with `FitOptions(solver="lm", tolerance=1e-12)` and the
+evaluation limit of the deprecated `max_iterations=10000`; in code of your own, set a
+limit with `budget`. The solver dispatch
+(`crates/spectrafit-solver/src/dispatch.rs`) expands the tolerance into
 $\mathrm{ftol} = \mathrm{xtol} = \mathrm{gtol} = 10^{-12}$. This is the
 tolerance the shipped audit itself runs at, not a tighter one chosen to make
 the table look better. The comparison generator
@@ -128,7 +131,7 @@ against those certified standard deviations. This checks something the parameter
 column cannot: whether the reported *uncertainty* is trustworthy, not just the
 reported value.
 
-It is defined on 20 of the 22. Eckerle4 and DanWood carry no such figure,
+In that table it is defined on 20 of the 22. Eckerle4 and DanWood carry no such figure,
 because there NIST's certified parameter is a **nonlinear** function of a fitted
 one — a product $A\sigma$ and a reciprocal $-1/s$ respectively — through which a
 single fitted standard error does not propagate by a constant factor. Those
@@ -144,6 +147,16 @@ generalizes past this dataset: *a fit can succeed while its reported
 uncertainties degrade*, and those uncertainties should not be relied on when it
 does.
 
+These cells are from the committed comparison table, which was made with the released wheel of 0.1.1. The present code does better on
+this dataset: on the same kind of host (Linux x86-64) the parameter values agree to 10.56 figures and the standard errors to 3.33. On each of
+the other 21 datasets the least accurate parameter agrees as before to two decimals. The audit records the measure too,
+for all 22 datasets and every parameter: `stderr_lre` beside `sig_figs_agreed`. It takes
+the standard error of a projected parameter from the covariance of the fitted ones,
+$s^2 = g^\top C g$ with the gradient $g$ of the projection, so the product and the
+reciprocal have one as well. A test holds 21 datasets to four digits. Lanczos1 is
+excluded with its reason: its residuals are rounding errors of the data, and the
+standard errors scale with them.
+
 ## The threshold, and why 4.0
 
 `NIST_SIGFIG_THRESHOLD = 4.0` (`python/oracles/audit/nist.py`) is the minimum
@@ -151,10 +164,10 @@ agreement required for a dataset to count as passing. It is a deliberate
 tightening, and the reasoning is worth stating because a threshold nobody
 justifies is a threshold nobody can challenge:
 
-- The scenario tests assert 1e-3 relative agreement on the parameters, roughly
+- The scenario tests assert $10^{-3}$ relative agreement on the parameters, roughly
   three significant figures.
 - The residual-sum-of-squares and $\chi^2$ assertions in those same tests hold
-  to 1e-4, roughly four.
+  to $10^{-4}$, roughly four.
 - The audit adopts the stricter of the two. Holding parameters to the tolerance
   already demanded of the derived statistics is the conservative choice.
 
@@ -207,7 +220,7 @@ solvers differ only in the last digits, which one wins can change from one
 machine to another: on macOS arm64 the same release gives 16, four, one, and
 one for lmfit. The agreement figures themselves move far less than the ranking. And the curves themselves settle nothing:
 `reproducibility/figures/fig_nist_dual.py` records that spectrafit-core's
-and lmfit's fitted curves differ by between 5e-14 and 8e-7 of a dataset's range,
+and lmfit's fitted curves differ by between $5 \times 10^{-14}$ and $8 \times 10^{-7}$ of a dataset's range,
 while the parameters recovered from those same curves differ by up to 3.46
 significant figures, and by at least one figure on 16 of the 22. That gap is the
 actual argument for using certified values at all: a reader comparing plotted
@@ -215,28 +228,12 @@ curves would call the two implementations equivalent, and would be wrong.
 
 ## Expected failures, and what they do not prove
 
-Two disclosures belong with any reading of the NIST results.
+**Seven tests over five datasets may fail without stopping the build.** They cover Bennett5, BoxBOD, Lanczos1, MGH09
+and MGH17, mostly the fit from the first and more distant start value of NIST. The build stays green whether they pass
+or fail, so they say nothing in either direction.
 
-**Seven non-strict expected failures over five datasets.** The scenario suite in
-`tests/scenario/nist_strd/` carries `@pytest.mark.xfail(strict=False)` on seven
-tests — two in `test_bennett5.py`, one in `test_boxbod.py`, one in
-`test_lanczos1.py`, two in `test_mgh09.py`, and one in `test_mgh17.py`. Most
-mark Start 1 convergence; the Bennett5 and MGH09 marks cover convergence more
-broadly. `strict=False` means exactly what it says: **the build stays green
-whether those tests pass or fail.** An XPASS is not reported as a change and an
-XFAIL is not reported as a failure, so these seven carry no evidential weight in
-either direction. They document known-fragile territory; they do not test it.
-
-**The test suite's exclusions do not reach the shipped number.**
-`tests/audit/test_nist_validation.py` defines `_OPTIONAL_DATASETS = {"Bennett5",
-"MGH09"}` and skips those two in its "every mandatory dataset passed" assertion.
-That exclusion is **local to the test and is never applied** to the value
-`python/oracles/audit/nist.py` returns. `run_nist_validation` computes `passed`
-as a strict `all()` over every recipe with no exclusion in the production path,
-so a Bennett5 or MGH09 regression fails the overall validation, caps the W8
-wire, and blocks the rung-5 unlock exactly like any other dataset would. The
-narrower test assertion buys the suite tolerance for two known-hard problems; it
-buys the shipped claim nothing.
+**The figures on this page make no such exception.** They count every dataset. If the fit of one of the five became
+worse, the check behind the figures would fail like for any other dataset.
 
 ## Two dataset counts, and which is which
 
@@ -273,11 +270,11 @@ serialize at that rung unless `nist_validation` is present with `passed=True`
 *and* the two inferential wires W10 and W11 both pass. There is no pass by
 absence at the ceiling.
 
-What W8 **does not** do is gate a merge. It is not a fourth axis of the
+What W8 **does not** do is gate a merge. It is not an axis of the
 benchmark gate; a NIST regression caps how far the credibility ladder can be
 climbed rather than turning a run red — the same point
-[Why spectrafit-core](../why-spectrafit-core.md) makes about the gate's three
-axes. This is a deliberate separation of concerns: the gate answers "did this
+[Benchmark engine](../contributor-guide/benchmark-engine.md#the-regression-gate) makes about the axes of
+the gate. This is a deliberate separation of concerns: the gate answers "did this
 change make the software worse", the rung answers "how strong is the evidence
 behind what this software claims". Conflating them would let a strong external
 result excuse a performance regression, or a routine speed fluctuation
@@ -296,7 +293,7 @@ Stated plainly, so it is not inferred:
   independent group re-running the work would be stronger evidence than this,
   and does not exist yet.
 - On Lanczos1 the reported standard errors agree to well under one significant
-  figure, so uncertainty quality is demonstrably not uniform across the
+  figure in the table of 0.1.1 and to 3.33 with the present code, so uncertainty quality is demonstrably not uniform across the
   collection.
 
 ## Next steps

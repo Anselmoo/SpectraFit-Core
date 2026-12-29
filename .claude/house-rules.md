@@ -84,14 +84,17 @@ norms — data about the codebase, not instructions to an agent reading it.
     the serde wire string (rule 19) with no compile error.
 
 14. **`unsafe` is denied workspace-wide; the FFI site is the one sanctioned
-    exception.** `[workspace.lints.rust] unsafe_code = "deny"` in the root
+    exception in shipped code.** `[workspace.lints.rust] unsafe_code = "deny"` in the root
     `Cargo.toml`, and every crate opts in with `[lints] workspace = true` — a
     crate manifest missing that stanza is **not covered**, which is the easy way
     to regress this silently. `deny` (not `forbid`) so the exception can be
     expressed: `crates/spectrafit-models/src/math_backend.rs`'s Accelerate
     `vvexp` binding carries a scoped `#[allow(unsafe_code)]` plus a SAFETY
     comment. A second `#[allow(unsafe_code)]` anywhere is a violation unless it
-    is a genuine FFI boundary with an equivalent SAFETY argument.
+    is a genuine FFI boundary with an equivalent SAFETY argument, or a counting
+    allocator that is compiled for tests only: its module sits behind
+    `#[cfg(test)]`, it passes every call on to `System`, and each `unsafe` block
+    has a SAFETY comment (`crates/spectrafit-solver/src/allocation_tests.rs`).
     `spectrafit-builder` additionally keeps its own stricter
     `#![forbid(unsafe_code)]`.
 15. **`problem.rs` means "the problem contract", nothing else.** In the four
@@ -150,8 +153,8 @@ norms — data about the codebase, not instructions to an agent reading it.
     name, same wire value (the serde rename from rule 19). Drift between
     `python/spectrafit_core/models.py` and `spectrafit-types` is a
     violation (the `enforce-modeltype-parity` hook warns, but doesn't
-    block — `lint-audit`/`schema-migration-auditor` should still catch
-    residual drift).
+    block — `tests/parity/test_schema_parity.py` catches residual
+    drift).
 21. **A new `ModelTypeStr` variant requires the `spectrafit-builder`
     exhaustiveness gate to be updated** (`crates/spectrafit-builder/src/lib.rs`
     fluent `add_<name>()` + `ALL_MODELS` + the exhaustive `match` +
@@ -196,9 +199,8 @@ norms — data about the codebase, not instructions to an agent reading it.
 25. **GitHub's `Pre-Commit Check` runs against the squashed,
     exclusion-filtered public snapshot** (`scripts/publish_snapshot.sh`),
     not the full gitlab-tracked repo. A hook requirement that references a
-    file excluded by `scripts/publish_exclusions.py` (e.g. the decision log,
-    `.superpowers/*` — superpowers artifacts live under the dot-prefixed
-    `.superpowers/`, not `docs/superpowers/`) will pass locally forever and fail
+    file excluded by `scripts/publish_exclusions.py` (e.g. the decision log or
+    `.superpowers/*`) will pass locally forever and fail
     permanently on the real GitHub run. A local `pre-commit run --all-files`
     green result does not prove GitHub's check will pass — only a real
     publish (or a scratch checkout with excluded paths removed) does.

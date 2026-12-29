@@ -20,19 +20,33 @@ use faer::{Mat, MatRef};
 
 /// The trust-region subproblem at one outer iteration, in scaled coordinates.
 ///
-/// Holds the column-scaled Jacobian `J̃` and scaled gradient `g̃`; a solver
-/// returns a scaled step `δ̃` with `‖δ̃‖ ≤ Δ`.
+/// Holds the column-scaled Jacobian `J̃`, the scaled gradient `g̃` and the
+/// residual norm `‖r‖₂`; a solver returns a scaled step `δ̃` with `‖δ̃‖ ≤ Δ`.
 pub struct Subproblem<'a> {
     /// Column-scaled Jacobian `J̃ = J·diag(1/D)` (`m×p`).
     jacobian: MatRef<'a, f64>,
     /// Scaled gradient `g̃ = diag(1/D)·Jᵀr` (`p×1`).
     gradient: MatRef<'a, f64>,
+    /// Euclidean norm `‖r‖₂` of the residual vector at the current point.
+    residual_norm: f64,
 }
 
 impl<'a> Subproblem<'a> {
-    /// Build a subproblem view over the scaled Jacobian and scaled gradient.
-    pub fn new(jacobian: MatRef<'a, f64>, gradient: MatRef<'a, f64>) -> Self {
-        Self { jacobian, gradient }
+    /// Build a subproblem view over the scaled Jacobian, the scaled gradient
+    /// and the residual norm `‖r‖₂` at the current point.
+    pub fn new(jacobian: MatRef<'a, f64>, gradient: MatRef<'a, f64>, residual_norm: f64) -> Self {
+        Self {
+            jacobian,
+            gradient,
+            residual_norm,
+        }
+    }
+
+    /// The residual norm `‖r‖₂` at the current point. `g̃` scales like `‖r‖`
+    /// when the data are scaled, so `‖g̃‖ / ‖r‖` is free of the data's units
+    /// (the Newton-CG forcing term uses it).
+    pub fn residual_norm(&self) -> f64 {
+        self.residual_norm
     }
 
     /// Number of free parameters `p`.

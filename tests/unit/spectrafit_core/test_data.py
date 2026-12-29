@@ -179,6 +179,8 @@ def test_dump_sequence_coerces_raw_dict_items() -> None:
             "y": [3.0, 4.0],
             "sigma": None,
             "label": None,
+            "mask": None,
+            "nonfinite": "error",
         },
     ]
 

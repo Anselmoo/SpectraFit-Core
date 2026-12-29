@@ -40,11 +40,13 @@ parameter `b__c`) raises and names both keys.
 | `scale` | not mapped | a conditioning factor for the SpectraFit-Core solver's working variable; it does not change the model. Recorded in the translation notes when set. |
 | `min` / `max` of a tied parameter | `min=-inf`, `max=inf` | SpectraFit-Core evaluates a tied parameter from its expression and does not clip it to its own bounds; lmfit would clip. The bounds are therefore not passed to lmfit and the translation notes say so. |
 
-Graph-level fields: `schema_version` must be `0.1`. A node with `dataset_index` set
+Graph-level fields: `schema_version` must be `0.1` or `0.2`. A node with `dataset_index` set
 (multi-dataset scoping) raises with the node id: an lmfit `Model` has no per-dataset
 scope. A parameter the kernel does not have, a kernel parameter missing from the node,
 an unknown key anywhere in the file, an edge whose target is already tied (by another
-edge or its own `expr`) and an empty graph each raise with the offending name.
+edge or its own `expr`) and an empty graph each raise with the offending name. Shared
+parameters (`parameters` of the graph, `shared` of a node) are not translated and raise as
+unknown keys; write them as ties to the first node to export the graph.
 
 ## Expression grammar and its lmfit `expr` equivalent
 
@@ -66,13 +68,16 @@ REF     := IDENT "." IDENT
 | unary `-x` | binds tighter than `*` / `/` | Python unary minus, same binding |
 
 Every construct of the grammar has an lmfit `expr` equivalent; there is no unmappable
-construct. The translator parses each expression with its own recursive-descent parser
+construct. The limits are those of the engine too: 2000 tokens, and 100 parentheses and signs
+open at once. An expression with some hundred terms can be too long for lmfit, although the engine takes it; it
+raises a `TranslationError`, as do a graph of more than about a thousand nodes and an integer too large for a float. The translator parses each expression with its own recursive-descent parser
 that follows `expr.rs` token for token and re-emits it from the parse tree, so anything
 outside the grammar (a function call such as `exp(g.sigma)`, `**`, `^`, a bare name, a
 dangling operator) raises with the edge's target and expression
 instead of being passed to asteval. Two behaviours differ at run time and are not
-constructs: a division by zero inside an expression is an engine error (the tied value
-keeps its previous value) and an asteval error in lmfit; a reference to a parameter the
+constructs: a division by zero inside an expression, or a value of the tie that is
+infinite or not a number, is a `SpecError` of the engine at the start of a fit and a
+rejected step during it, while lmfit raises an asteval error for the division; a reference to a parameter the
 node does not have fails at fit time in the engine and at translation time here.
 
 ## Kernels
@@ -86,13 +91,14 @@ a piecewise branch selection, a shift or normalisation lmfit has no parameter fo
 n-D coordinate has no counterpart. A kernel without a counterpart raises with its name and
 node id; it is never dropped.
 
-Kernels with an lmfit counterpart (20):
+Kernels with an lmfit counterpart (23):
 
 | Kernel | lmfit | Map |
 |---|---|---|
 | `constant` | `ConstantModel` function | `c` |
 | `linear` | `linear` | `slope`, `intercept` |
 | `quadratic` | `parabolic(a, b, c)` | `a = A`, `b = -2 A c0`, `c = A c0^2 + offset` (expanded form; loses digits when `x` and `c0` are large and close) |
+| `polynomial2` | `parabolic(a, b, c)` of `x - x0` | `a = c2`, `b = c1`, `c = c0` |
 | `gaussian` | `gaussian` | `amplitude = A sqrt(2 pi) sigma` |
 | `lorentzian` | `lorentzian` | `amplitude = A pi sigma` |
 | `voigt` | `lorentzian` + `gaussian` | `f A pi sigma` and `(1 - f) A sqrt(2 pi) sigma`, same `sigma` |
@@ -106,21 +112,27 @@ Kernels with an lmfit counterpart (20):
 | `saturating_exponential` | constant - `exponential` | `amplitude - exponential(amplitude, 1 / rate)` |
 | `skewed_gaussian` | `skewed_gaussian` | `amplitude = A sqrt(2 pi) sigma` |
 | `exp_gaussian` | `expgaussian` | identical (lmfit uses the direct form, the engine an `erfcx` split; equal where neither overflows) |
+| `exp_gaussian_left` | `expgaussian` | of `-x` at `-center` |
+| `sinusoid` | `sine` | identical (`frequency` is the angular one) |
 | `doniach_sunjic` | `doniach` | `amplitude = A sigma^(1 - gamma)` |
 | `pearson7` | `pearson7` | `sigma_lmfit = sigma / sqrt(2^(1/m) - 1)`, `amplitude = A sigma_lmfit Gamma(1/2) Gamma(m - 1/2) / Gamma(m)` (`m > 0`, `m != 1/2`) |
 | `moffat` | `moffat` | identical |
 | `cauchy_dispersion` | constant + `powerlaw` + `powerlaw` | `a + powerlaw(b, -2) + powerlaw(c, -4)` on the domain `x > 0` |
 
-Kernels without an lmfit counterpart (17):
+Kernels without an lmfit counterpart (31):
 
 | Kernel | Reason |
 |---|---|
-| `gaussian2d`, `gaussian_nd` | n-D coordinates; the translator and `evaluate` are 1-D |
+| `gaussian2d`, `gaussian2d_corr`, `gaussian_nd`, `poly2d` | n-D coordinates; the translator and `evaluate` are 1-D |
 | `true_voigt` | the engine normalises to peak height (divides by `Re w(z0)`, a function of `sigma` and `gamma`); lmfit `voigt` is area-normalised (`amplitude / (sigma sqrt(2 pi))`). Both evaluate the Faddeeva function at full double precision. |
 | `log_normal` | lmfit `lognormal` carries a `1/x` normalisation and a log-space centre |
 | `split_gaussian`, `split_pearson7` | piecewise branch on `x < center` |
+| `reference` | a tabulated curve; lmfit has no lineshape of a table |
+| `chebyshev` | its number of terms varies; lmfit has no lineshape of a series |
+| `bspline` | its number of knots varies; lmfit has a `SplineModel` in another basis |
+| `kinetic_species`, `kinetic_ode` | the reactions are stated by the parameters of a node; lmfit has no lineshape of a scheme |
 | `students_t` | lmfit `students_t` has no width parameter |
-| `asym_ir`, `harmonic_ir`, `tauc`, `kww`, `power_saturation`, `power_law_offset`, `mgh09_rational`, `rational_cubic`, `generalised_logistic`, `exp_over_linear` | no lmfit lineshape of this form |
+| `asym_ir`, `harmonic_ir`, `tauc`, `kww`, `power_saturation`, `power_law_offset`, `mgh09_rational`, `rational_cubic`, `generalised_logistic`, `exp_over_linear`, `pci_approx`, `exp_conv_exp`, `exp_conv_exp_step`, `exp_gaussian_step`, `hill`, `logarithmic`, `irf_exp` | no lmfit lineshape of this form |
 
 ## Acceptance measures (fixed before implementation)
 

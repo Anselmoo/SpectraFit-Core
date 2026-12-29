@@ -20,6 +20,12 @@ tags:
   duplicated: the "What is this?" explanation, and the Limitations link.
 -->
 
+!!! note "This documentation describes an alpha"
+    `pip install spectrafit-core` gives the stable version 0.1.3; its documentation is at tag
+    [v0.1.3](https://github.com/Anselmoo/SpectraFit-Core/tree/v0.1.3). This page describes 0.2.0a1, an alpha for
+    testing. It is installed by its exact version: `pip install spectrafit-core==0.2.0a1`. With `--pre`, `pip` takes the
+    newest version, pre-releases included, and does the same for the dependencies.
+
 ## What is this?
 
 spectrafit-core fits spectroscopic and general nonlinear models with a Rust
@@ -77,7 +83,7 @@ To cite the exact version of the software you used, cite its Zenodo archive:
 - **Author:** Anselm W. Hahn
   ([ORCID: 0000-0003-4543-4833](https://orcid.org/0000-0003-4543-4833))
 - **Type:** software
-- **Version:** 0.1.3, released 2026-11-16 (first release 0.1.0, 2026-09-29)
+- **Version:** stable 0.1.3, released 2026-11-16 (first release 0.1.0, 2026-09-29); 0.2.0a1 is an alpha for testing
 - **DOI:** [10.5281/zenodo.23043544](https://doi.org/10.5281/zenodo.23043544)
   (concept DOI: always resolves to the latest archived version)
 - **License:** MIT
@@ -95,12 +101,26 @@ described in Ewels et al. (2016),
 [doi:10.1017/S1431927616000179](https://doi.org/10.1017/S1431927616000179).
 Provenance, licence notice and checksum: `reproducibility/spectra/eelsdb-fe2o3-l23/`.
 
+## Pictures
+
+The glass picture on the home page and the pictures for empty views were rendered
+with OpenAI Codex. The shape on the home page was computed first; the pictures in
+the README and on the social card show it too. The project's own icons, the cards and the
+line drawings of the documentation are drawn by scripts. None of these pictures
+shows measured data; the cards of the worked examples show the invented spectra
+of their page.
+
 ## License
 
 MIT © Anselm Hahn — for the **code**. Third-party measured data vendored under
 `reproducibility/spectra/` carries its own licence, recorded per asset in
 `reproducibility/assets.toml` and in each directory's `README.md`; the MIT
 notice does not extend to it.
+
+The wheels also contain third-party code under other permissive licences and the
+MPL 2.0; its notices are in `THIRD_PARTY_NOTICES`. This product includes software
+developed by the University of Chicago, as Operator of Argonne National Laboratory
+(MINPACK, on which `lm-legacy` and `varpro` rest).
 
 See also the [Contributor Guide](contributor-guide/setup.md),
 [Code of Conduct](contributor-guide/code-of-conduct.md), and [Security](security.md).

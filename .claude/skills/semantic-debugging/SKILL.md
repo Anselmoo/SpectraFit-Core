@@ -1,6 +1,6 @@
 ---
 name: semantic-debugging
-description: Use FIRST when starting any goal or hitting any bug/failure — holds the trunk (the goal), classifies every find, dispatches instance bugs to systematic-debugging and class bugs to big-picture-driven-development, and forces convergence via a committed trunk ledger. Use before systematic-debugging or BPDD.
+description: Use FIRST when starting any goal or hitting any bug/failure — holds the trunk (the goal), classifies every find, dispatches instance bugs to loom:debug and class bugs to big-picture-driven-development, and forces convergence via a written trunk ledger. Use before loom:debug or BPDD.
 ---
 
 # Semantic Debugging
@@ -14,7 +14,8 @@ up deep in the canopy having never closed the trunk.
 
 This skill is the **work conductor**. It runs FIRST. It does not replace the two
 debugging techniques — it dispatches them:
-- one wrong value/line (an **instance**) → `superpowers:systematic-debugging`
+- one wrong value/line (an **instance**) → `loom:debug`
+  (numerics: agent `mechanism-first`)
 - a symptom of a missing invariant (a **class**) → `big-picture-driven-development`
 
 ## The Iron Law
@@ -31,10 +32,11 @@ until the trunk DoD is checked AND verified (run it, show evidence).
 
 ## The Ledger
 
-A committed markdown ledger at `.superpowers/ledgers/<YYYY-MM-DD>-<trunk-slug>.md`
-(template: this skill's `templates/ledger.md`). It is ALWAYS written; its size
+A markdown ledger named `<YYYY-MM-DD>-<trunk-slug>.md` (template: this skill's
+`templates/ledger.md`). Working artifacts are kept outside this repository, never in git;
+`CLAUDE.md` says where to look up the place. It is ALWAYS written; its size
 scales to the work — three lines for a one-DoD trunk, the full table for a
-cross-stream trunk. There is no "lite vs full mode". Lifecycle and the reaper hook
+cross-stream trunk. There is no "lite vs full mode". Lifecycle and the stale-ledger check
 are in `references/ledger-lifecycle.md`.
 
 ## The Loop
@@ -42,8 +44,8 @@ are in `references/ledger-lifecycle.md`.
 You MUST complete each phase before the next.
 
 ### Phase 0 — Plant the trunk
-1. Run the stale-ledger sweep (`.claude/hooks/guard-ledger-freshness.sh`); reap any
-   it flags before starting.
+1. Check the open ledgers for stale ones (`references/ledger-lifecycle.md`); reap any
+   before starting.
 2. Write (or resume) the ledger from `templates/ledger.md`. Every DoD item must be
    **verifiable** — a command or observable, never "looks good". On resume, send a
    pre-flight subagent to reconcile the ledger against git + CI before any work.
@@ -64,7 +66,7 @@ Before acting on any branch, record ONE verdict in the ledger
 - `drop` — with a reason.
 
 ### Phase 3 — Dispatch the technique
-- `instance` → `superpowers:systematic-debugging` (root cause before fix).
+- `instance` → `loom:debug` (root cause before fix) (numerics: agent `mechanism-first`).
 - `class` → `big-picture-driven-development` (fix the class, enforce, sweep).
 - `infra-flake`/`env-limit`/`stale-contract`/`external` → the matching mechanical fix.
 Honor the repo's Grep-first convention and hooks.
@@ -100,16 +102,16 @@ Otherwise say so plainly; open branches become logged chips. Then reap the ledge
 | 0 Plant | sweep + write verifiable DoD | ledger open, DoD verifiable |
 | 1 Triage | name invariant, classify kind, locate vs trunk | every find labeled |
 | 2 Verdict | fix-now / defer / re-baseline / drop | no branch acted without a verdict |
-| 3 Dispatch | instance→systematic-debugging, class→BPDD | right technique applied |
+| 3 Dispatch | instance→loom:debug, class→BPDD | right technique applied |
 | 4 Converge | verify every DoD item, reap ledger | DoD checked+verified, ledger reaped |
 
 ## References
 - `references/failure-taxonomy.md` — the six failure kinds + diagnostic signatures.
 - `references/branch-verdict.md` — the verdict decision procedure + examples.
-- `references/ledger-lifecycle.md` — ledger format, scaling, and the reaper hook.
+- `references/ledger-lifecycle.md` — ledger format, scaling, and the stale-ledger check.
 
 ## Related skills
-- `superpowers:systematic-debugging` — instance technique (Phase 3).
+- `loom:debug` — instance technique (Phase 3) (numerics: agent `mechanism-first`).
 - `big-picture-driven-development` — class technique (Phase 3).
 - `andon-loop` — halt-on-red; this skill supplies the trunk it walks.
-- `superpowers:verification-before-completion` — Phase 4 verification.
+- Agent `verifier` — Phase 4 verification.

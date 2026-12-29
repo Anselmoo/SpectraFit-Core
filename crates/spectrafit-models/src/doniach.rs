@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Doniach–Šunjić asymmetric lineshape (XPS core-level peaks).
 ///
@@ -6,8 +8,10 @@ use crate::Model;
 ///
 /// Parameters (in order): `[amplitude, center, sigma, gamma]`
 ///
-/// - `gamma` is the asymmetry index (`0` ⇒ symmetric Lorentzian-like; larger ⇒
-///   stronger high-binding-energy tail). `amplitude` scales the curve.
+/// - `gamma` is the asymmetry index (`0` ⇒ the symmetric Lorentzian; larger ⇒
+///   a heavier tail at low `x`, below `center`). That is the side of the losses
+///   on a kinetic-energy axis; on a binding-energy axis give the kernel the
+///   mirrored axis. `amplitude` scales the curve.
 ///
 /// The area-normalising `1/σ^(1−γ)` prefactor of the textbook form is folded into
 /// `amplitude` so the parameter set matches the other height-amplitude kernels;
@@ -38,7 +42,7 @@ impl Model for DoniachSunjic {
     ///
     /// For gamma: `∂φ/∂γ = π/2 − atan(u)`, `∂D/∂γ = −½·ln(1+u²)·D`
     ///   ∂f/∂γ = A·[−sin(φ)·(π/2−atan(u)) + ½·cos(φ)·ln(1+u²)] / D
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let (a, c, sigma, gamma) = (params[0], params[1], params[2], params[3]);
         let u = (x[0] - c) / sigma;
         let u2_1 = 1.0 + u * u;
@@ -57,17 +61,27 @@ impl Model for DoniachSunjic {
         let dc = df_du_coeff * du_core * (-1.0 / sigma);
         let ds = df_du_coeff * du_core * (-u / sigma);
 
+        out.set(0, || da);
+        out.set(1, || dc);
+        out.set(2, || ds);
         // ∂f/∂γ
-        let dg =
-            a / d * (-sin_phi * (std::f64::consts::FRAC_PI_2 - atan_u) + 0.5 * cos_phi * u2_1.ln());
-
-        vec![da, dc, ds, dg]
+        out.set(3, || {
+            a / d * (-sin_phi * (std::f64::consts::FRAC_PI_2 - atan_u) + 0.5 * cos_phi * u2_1.ln())
+        });
     }
 
-    #[inline]
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
-        let jac = self.jacobian(x, params);
-        out[..4].copy_from_slice(&jac);
+    /// `gamma` is an angle in units of π/2 and an exponent: its length is 1 also at 0.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma) = (params[0], params[2].abs());
+        vec![size_or(a, 1.0), sigma, sigma, 1.0]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -83,6 +97,7 @@ impl Model for DoniachSunjic {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     #[test]
@@ -113,6 +128,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn doniach_low_x_tail_heavier() {
+        // Far out the phase is πγ/2 + (1−γ)·atan(u): it tends to π/2 for u → +∞,
+        // where the cosine vanishes, and to π(2γ−1)/2 for u → −∞.
+        let m = DoniachSunjic;
+        let (c, sigma) = (0.3, 0.7);
+        let params = [1.0, c, sigma, 0.2];
+        let below = m.eval(&[c - 50.0 * sigma], &params);
+        let above = m.eval(&[c + 50.0 * sigma], &params);
+        assert!(below > above, "{below} below, {above} above");
+    }
+
     // ----- Limiting-case asymptotic (ground-truth verification) -----
     //
     // At γ = 0 the Doniach-Šunjić lineshape reduces *exactly* to a Lorentzian.
@@ -127,10 +154,6 @@ mod tests {
 
     #[test]
     fn jacobian_matches_central_difference_across_regimes() {
-        // Central difference is O(h^2); the old forward-difference pattern
-        // (see fano.rs::jacobian_finite_diff_check) was O(h), i.e. its own
-        // truncation error was the size of the 1e-4 tolerance it asserted
-        // against.
         let m = DoniachSunjic;
         let param_sets = [
             [2.0, 0.0, 1.0, 0.3],   // nominal, moderate asymmetry
@@ -139,15 +162,11 @@ mod tests {
         ];
         for p in param_sets {
             for &x in &[-3.0_f64, -0.5, 0.0, p[1], 0.5, 1.0, 7.0] {
-                let j = m.jacobian(&[x], &p);
-                for i in 0..p.len() {
-                    let h = 1e-6 * p[i].abs().max(1.0);
-                    let (mut a, mut b) = (p, p);
-                    a[i] += h;
-                    b[i] -= h;
-                    let fd = (m.eval(&[x], &a) - m.eval(&[x], &b)) / (2.0 * h);
-                    assert_relative_eq!(j[i], fd, epsilon = 1e-7, max_relative = 1e-6);
-                }
+                let errors = difference_errors(&m, &[x], &p);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{p:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }

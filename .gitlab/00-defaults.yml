@@ -19,15 +19,23 @@
 # RUSTFLAGS: mold linker is declared as a top-level pipeline variable so
 # every cargo invocation (clippy, test, build) benefits without each job
 # having to remember to export it.
+#
+# Artifact retention: `expire_in: 1 week` for job artifacts, shorter where a job sets
+# it (1 day for setup, test and dev-build outputs). Kept longer on purpose:
+# rc-wheel:* (90 days, release candidates in review), test:python:pytest and test:rust
+# (30 days, JUnit and coverage read back per commit), benchmark:deep (30 days) and
+# benchmark:deep:centennial / :merge (90 days, reproducibility ladder), and pages.
 
 default:
   image: "$CI_REGISTRY_IMAGE/ci:latest"
+  # Select the shared CPU runners; `cpu` keeps these jobs off the GPU runners.
+  tags: [cpu, mpcdf-shared]
   before_script:
     - |
       set -e
       # Tool-check only — everything is pre-installed in the baked image.
       # Fail fast with a clear message if the image is stale or mis-tagged.
-      for tool in rustc cargo cargo-llvm-cov cmake gfortran cc mold node npm uv python3; do
+      for tool in rustc cargo cargo-llvm-cov cc mold node npm uv python3; do
         command -v "$tool" >/dev/null 2>&1 || {
           echo "ERROR before_script: '$tool' missing from $CI_REGISTRY_IMAGE/ci:latest"
           echo "ERROR Rebuild the image: trigger build:ci-image manually or push a Dockerfile.ci change."
@@ -66,7 +74,16 @@ variables:
   rules:
     # Weekly CI-image rebuild schedule (CI_IMAGE_REBUILD=true): only
     # build:ci-image runs; everything else stays out of that pipeline.
+    # Credential-check schedule (CREDENTIAL_CHECK=true): only credentials:expiry.
+    # Mutation-test schedule (MUTATION_TESTS=true): only the mutants:* jobs.
+    # Backport schedule (BACKPORT_GITHUB=true): only backport:github.
     - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
       when: never
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH'
@@ -94,7 +111,16 @@ variables:
   rules:
     # Weekly CI-image rebuild schedule (CI_IMAGE_REBUILD=true): only
     # build:ci-image runs; everything else stays out of that pipeline.
+    # Credential-check schedule (CREDENTIAL_CHECK=true): only credentials:expiry.
+    # Mutation-test schedule (MUTATION_TESTS=true): only the mutants:* jobs.
+    # Backport schedule (BACKPORT_GITHUB=true): only backport:github.
     - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
       when: never
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_TAG'

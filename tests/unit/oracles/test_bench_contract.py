@@ -22,7 +22,7 @@ Deliberately NOT duplicated here (owned elsewhere):
 * the repo-wide ``extra="forbid"`` audit — ``tests/parity/test_extra_forbid_audit.py``
   (this file additionally pins _Base *inheritance*, which that audit does not);
 * ``SuiteMetric`` non-finite validator behaviour —
-  ``tests/unit/benchmark/test_wave_a_non_finite.py`` (the one visibly-enforced
+  ``tests/unit/benchmark/test_non_finite_outcomes.py`` (the one visibly-enforced
   finiteness invariant NOT covered there — ManifestSignals HM ≤ GM — is here);
 * the GATE_STATES / KNOWN_SOLVER_IDS rosters —
   ``tests/parity/test_canonical_wire_strings.py``.
@@ -349,7 +349,7 @@ def test_no_contract_field_is_typed_any() -> None:
 
 # ---------------------------------------------------------------------------
 # Visibly-enforced finiteness invariant not owned elsewhere: HM ≤ GM.
-# (SuiteMetric's non-finite validators are owned by test_wave_a_non_finite.py.)
+# (SuiteMetric's non-finite validators are owned by test_non_finite_outcomes.py.)
 # ---------------------------------------------------------------------------
 
 

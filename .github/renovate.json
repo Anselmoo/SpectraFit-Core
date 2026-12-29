@@ -11,7 +11,7 @@
   "schedule": ["before 6am on monday"],
   "prConcurrentLimit": 5,
   "labels": ["dependencies"],
-  "dependencyDashboard": true,
+  "dependencyDashboard": { "enabled": true },
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
     "enabled": true,
@@ -34,6 +34,41 @@
       "matchManagers": ["cargo"],
       "matchPackageNames": ["pyo3", "numpy"],
       "groupName": "pyo3 and rust-numpy"
+    },
+    {
+      "description": "nalgebra stays at the version that levenberg-marquardt and varpro accept, and diffsol at the last line on it: another one would be a second copy in the build. Raise both limits together once those two crates accept 0.35.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["nalgebra"],
+      "allowedVersions": "<0.35"
+    },
+    {
+      "description": "See nalgebra.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["diffsol"],
+      "allowedVersions": "<0.15"
+    },
+    {
+      "description": "openapi-typescript needs the compiler API of TypeScript 5, which TypeScript 7 does not have. The type check runs on @typescript/native, an alias of the same package, so the rule goes by the name of the dependency.",
+      "matchFileNames": ["web/package.json"],
+      "matchDepNames": ["typescript"],
+      "allowedVersions": "<6"
+    },
+    {
+      "description": "Development and the checks run on the oldest supported Python, so that newer syntax or library calls show at once. Raise the limit together with requires-python.",
+      "matchDepNames": ["python"],
+      "allowedVersions": "<3.14"
+    },
+    {
+      "description": "The workflows take the latest stable Rust on purpose.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["dtolnay/rust-toolchain"],
+      "enabled": false
+    },
+    {
+      "description": "Renovate also reads the `tool:` input of taiki-e/install-action by itself, as a crate. The custom manager below moves it together with the GitLab image.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["cargo-llvm-cov"],
+      "enabled": false
     },
     {
       "description": "The GitLab CI image bakes Playwright browsers for the same version the web tests use.",

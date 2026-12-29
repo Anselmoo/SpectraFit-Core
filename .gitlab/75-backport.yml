@@ -1,26 +1,35 @@
 # GitHub -> GitLab auto-backport. Finds commits made directly on the GitHub
 # mirror since the last GitLab->GitHub sync snapshot (Dependabot merges,
 # outside PRs — "GitHub-native work"; see scripts/backport_from_github.py's
-# module docstring for the boundary/candidate logic) and lands them on GitLab
-# as a real merge request, via `scripts/backport_from_github.py --open-mr`.
+# module docstring for the boundary/candidate logic) and opens a DRAFT merge
+# request into `develop` for them, via `scripts/backport_from_github.py
+# --open-mr`. It never merges: a person reviews the draft and ends that state.
+# The second job, `guard:backport`, is red in the merge request of `develop` into the
+# default branch while such a commit is missing on `develop`.
 #
-# Required CI/CD variables (set in GitLab MPCDF project settings):
+# Required CI/CD variables (project settings of the primary GitLab). `develop` has
+# to be a protected branch, or the protected ones do not reach the job:
 #   BACKPORT_TOKEN — a GitLab project access token (this project) scoped to
 #     `api` + `write_repository`, masked + protected. $CI_JOB_TOKEN cannot
 #     push to this project's own repository from a job, which is why a
 #     separate token is required here (see scripts/backport_from_github.py's
 #     `run_open_mr`, which refuses outright without it).
-#   GITHUB_TOKEN — the fine-grained GitHub PAT shared with the publish:github*
-#     jobs (.gitlab/70-publish.yml), masked + protected. Needed here only to
-#     FETCH the mirror, which fails anonymously once the repository is private.
+#   GITHUB_APP_CLIENT_ID + GITHUB_APP_PRIVATE_KEY — the GitHub App shared with
+#     the publish:github* jobs (.gitlab/70-publish.yml). The job mints a
+#     one-hour installation token with Contents: read only
+#     (scripts/github_app_token.py), exported as GITHUB_TOKEN; needed here only
+#     to FETCH the mirror, which fails anonymously once the repository is
+#     private.
 #   BACKPORT_GITHUB — a CI/CD variable (not protected; only gates the
 #     scheduled run) set to the literal string "true" on the schedule that
 #     triggers this job. Absent (or any other value) on ordinary pipelines,
-#     so a normal push to `main` never auto-fires an unattended cherry-pick +
+#     so a normal push never auto-fires an unattended cherry-pick +
 #     MR-open sequence — only a deliberately configured GitLab schedule
-#     (Settings > CI/CD > Schedules) with this variable set does. The
-#     `when: manual` clause below is the alternative: a human can still run it
-#     on demand from any pipeline on `main` without touching the schedule.
+#     on `develop` (Settings > CI/CD > Schedules) with this variable set does. No
+#     other job runs in such a pipeline (tests/meta/test_gitlab_backport_schedule.py).
+#     The `when: manual` clause below is the alternative: a human can still run it
+#     on demand from any branch pipeline of `develop`. While a merge request of
+#     `develop` is open there is none: start one by hand with this variable set.
 #
 # needs: [] / dependencies: [] — this job only needs a git checkout (like
 # publish:github / publish:github:fast in .gitlab/70-publish.yml); it never
@@ -43,8 +52,7 @@
 # --remote-name/--remote-url defaults. The mirror may be PRIVATE (the test
 # phase before the public restart runs against a private repo), so that fetch
 # is authenticated too: a second extraheader, scoped to `https://github.com/`
-# only, carries `GITHUB_TOKEN` (the same fine-grained PAT the publish:github*
-# jobs use; read access to Contents is all this job needs). Two headers, two
+# only, carries `GITHUB_TOKEN` (the one-hour App token of above). Two headers, two
 # hosts, one GIT_CONFIG_COUNT=2 — index 0 is GitLab, index 1 is GitHub, and
 # neither token is ever visible to the other host.
 #
@@ -67,13 +75,20 @@ backport:github:
   resource_group: backport_github
   needs: []
   dependencies: []
+  variables:
+    # Full history: the notes of earlier backports are read from all commits of develop.
+    GIT_DEPTH: "0"
   rules:
     # Weekly CI-image rebuild schedule (CI_IMAGE_REBUILD=true): only
     # build:ci-image runs; everything else stays out of that pipeline.
     - if: '$CI_IMAGE_REBUILD == "true"'
       when: never
-    - if: '$CI_PIPELINE_SOURCE == "schedule" && $BACKPORT_GITHUB == "true"'
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $BACKPORT_GITHUB == "true" && $CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
       when: manual
   script:
     - |
@@ -91,10 +106,79 @@ backport:github:
     - |
       export GIT_CONFIG_VALUE_0
     - |
+      GITHUB_TOKEN="$(python3 scripts/github_app_token.py --repo Anselmoo/SpectraFit-Core --permissions contents=read)"
+    - |
+      export GITHUB_TOKEN
+    - |
       export GIT_CONFIG_KEY_1="http.https://github.com/.extraheader"
     - |
       GIT_CONFIG_VALUE_1="Authorization: Basic $(printf '%s' "x-access-token:${GITHUB_TOKEN}" | base64 | tr -d '\n')"
     - |
       export GIT_CONFIG_VALUE_1
     - |
-      python3 scripts/backport_from_github.py --github-branch main --open-mr --gitlab-remote-name gitlab
+      python3 scripts/backport_from_github.py --github-branch main --open-mr --gitlab-remote-name gitlab --target-branch develop
+
+# Before develop is merged into the default branch: no commit made on GitHub may be
+# missing on develop. The sync after the merge sends the tree of the default branch;
+# its own guard (scripts/publish_sync.py, sync_guard) refuses then too, but only when
+# the merge is already done. This job writes nothing. The mirror is fetched with the
+# read-only App token when the App key is there, which GitLab gives to merge request
+# pipelines between two protected branches only; without it the fetch is anonymous,
+# which is enough while the mirror is public. With merged-results pipelines the commit
+# of the job also holds the default branch, so the head of develop is looked at.
+guard:backport:
+  stage: lint
+  needs: []
+  dependencies: []
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "develop" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH'
+  script:
+    - |
+      set -eu
+      if [ -n "${GITHUB_APP_PRIVATE_KEY:-}" ]; then
+        GITHUB_TOKEN="$(python3 scripts/github_app_token.py --repo Anselmoo/SpectraFit-Core --permissions contents=read)"
+        GIT_CONFIG_VALUE_0="Authorization: Basic $(printf '%s' "x-access-token:${GITHUB_TOKEN}" | base64 | tr -d '\n')"
+        export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0
+      fi
+      head="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+      python3 scripts/backport_from_github.py --check "$head"
+
+# Credential expiry watch (scripts/credential_expiry.py). BACKPORT_TOKEN is the
+# one CI credential left that expires (a GitLab project access token, at most
+# one year; the GitHub App key does not expire). A GitLab schedule with
+# CREDENTIAL_CHECK=true runs this job and nothing else: every job that such a
+# schedule would otherwise start has a `when: never` rule for that variable. Do
+# not set CI_IMAGE_REBUILD on the same schedule, the image rebuild wins. While
+# the schedule's branch is the source of an open merge request, the workflow
+# rules create no pipeline and the check is skipped. The job opens one issue 30
+# days before the token expires (never a duplicate) and fails red when the token
+# no longer authenticates, so a dead credential is never a green pipeline. Manual
+# on `main` for an on-demand check.
+credentials:expiry:
+  stage: publish
+  needs: []
+  dependencies: []
+  rules:
+    - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CREDENTIAL_CHECK == "true"'
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+      allow_failure: true
+  script:
+    - |
+      python3 scripts/credential_expiry.py --days 30

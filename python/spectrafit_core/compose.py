@@ -45,15 +45,29 @@ This is asserted in ``tests/test_compose_dsl.py`` for every
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+import math
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from itertools import pairwise
 from typing import Final, override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from .exceptions import SpecificationError
 from .graph import ExprEdge, FitGraph
-from .models import ModelNodeSpec, ModelType
+from .models import (
+    CANONICAL_PARAMS,
+    MOST_SPECIES,
+    ModelNodeSpec,
+    ModelType,
+    ReferenceTable,
+    bspline_names,
+    chebyshev_names,
+    kinetic_names,
+    kinetic_ode_names,
+)
 from .parameters import Parameter
+from .wire import INPUT_SCHEMA_VERSION, check_schema_version
 
 # Every factory kwarg value feeds exactly one ``Parameter`` field: ``value`` /
 # ``min`` / ``max`` / ``scale`` take ``float`` (``min``/``max`` also accept
@@ -69,32 +83,49 @@ __all__ = [
     "arctan_step",
     "asym_ir",
     "breit_wigner",
+    "bspline",
     "cauchy_dispersion",
+    "chebyshev",
     "compose",
     "constant",
     "doniach_sunjic",
     "double_exponential",
     "erfc_step",
+    "exp_conv_exp",
+    "exp_conv_exp_step",
     "exp_gaussian",
+    "exp_gaussian_left",
+    "exp_gaussian_step",
     "exp_over_linear",
     "fano",
     "gaussian",
     "gaussian2d",
+    "gaussian2d_corr",
     "generalised_logistic",
     "harmonic_ir",
+    "hill",
+    "irf_exp",
+    "kinetic_ode",
+    "kinetic_species",
     "kww",
     "linear",
     "log_normal",
+    "logarithmic",
     "lorentzian",
     "mgh09_rational",
     "moffat",
+    "pci_approx",
     "pearson7",
+    "poly2d",
+    "polynomial2",
     "power_law_offset",
     "power_saturation",
     "pseudo_voigt",
     "quadratic",
     "rational_cubic",
+    "reference",
     "saturating_exponential",
+    "sinusoid",
     "skewed_gaussian",
     "split_gaussian",
     "split_pearson7",
@@ -104,70 +135,6 @@ __all__ = [
     "true_voigt",
     "voigt",
 ]
-
-
-CANONICAL_PARAMS: Final[dict[ModelType, tuple[str, ...]]] = {
-    ModelType.GAUSSIAN: ("amplitude", "center", "sigma"),
-    ModelType.GAUSSIAN2D: (
-        "amplitude",
-        "center_x",
-        "center_y",
-        "sigma_x",
-        "sigma_y",
-    ),
-    ModelType.LORENTZIAN: ("amplitude", "center", "sigma"),
-    ModelType.VOIGT: ("amplitude", "center", "sigma", "fraction"),
-    ModelType.CONSTANT: ("c",),
-    ModelType.LINEAR: ("slope", "intercept"),
-    ModelType.QUADRATIC: ("amplitude", "center", "offset"),
-    ModelType.ARCTAN_STEP: ("amplitude", "center", "sigma"),
-    ModelType.TANH_STEP: ("amplitude", "center", "sigma"),
-    ModelType.ERFC_STEP: ("amplitude", "center", "sigma"),
-    ModelType.PSEUDO_VOIGT: ("amplitude", "center", "sigma", "fraction"),
-    ModelType.FANO: ("amplitude", "center", "gamma", "q"),
-    ModelType.DOUBLE_EXPONENTIAL: ("A1", "lam1", "A2", "lam2"),
-    ModelType.TRUE_VOIGT: ("amplitude", "center", "sigma", "gamma"),
-    ModelType.SKEWED_GAUSSIAN: ("amplitude", "center", "sigma", "gamma"),
-    ModelType.EXP_GAUSSIAN: ("amplitude", "center", "sigma", "gamma"),
-    ModelType.DONIACH: ("amplitude", "center", "sigma", "gamma"),
-    ModelType.LOG_NORMAL: ("amplitude", "center", "sigma"),
-    ModelType.PEARSON7: ("amplitude", "center", "sigma", "m"),
-    ModelType.SPLIT_GAUSSIAN: ("amplitude", "center", "sigma_l", "sigma_r"),
-    ModelType.MOFFAT: ("amplitude", "center", "sigma", "beta"),
-    ModelType.STUDENTS_T: ("amplitude", "center", "sigma", "nu"),
-    ModelType.SPLIT_PEARSON7: (
-        "amplitude",
-        "center",
-        "sigma_l",
-        "sigma_r",
-        "m_l",
-        "m_r",
-    ),
-    ModelType.BREIT_WIGNER: ("amplitude", "center", "sigma", "q"),
-    ModelType.ASYM_IR: ("amplitude", "center", "sigma", "k"),
-    ModelType.HARMONIC_IR: ("amplitude", "center", "sigma"),
-    ModelType.TAUC: ("amplitude", "e_gap", "exponent"),
-    ModelType.CAUCHY_DISPERSION: ("a", "b", "c"),
-    ModelType.KWW: ("amplitude", "tau", "beta"),
-    ModelType.SATURATING_EXPONENTIAL: ("amplitude", "rate"),
-    ModelType.POWER_SATURATION: ("amplitude", "rate"),
-    ModelType.POWER_LAW_OFFSET: ("amplitude", "offset", "shape"),
-    ModelType.MGH09_RATIONAL: ("amplitude", "num_lin", "den_lin", "den_const"),
-    ModelType.RATIONAL_CUBIC: ("a0", "a1", "a2", "a3", "b1", "b2", "b3"),
-    ModelType.GENERALISED_LOGISTIC: ("amplitude", "shift", "rate", "shape"),
-    ModelType.EXP_OVER_LINEAR: ("rate", "lin_const", "lin_slope"),
-}
-"""Info:
-    Canonical parameter table: single source of truth for the canonical
-    parameter names of every ModelType.
-
-Warning:
-    Keep in lock-step with:
-
-    - `crates/spectrafit-models/src/*.rs`
-    - `python/oracles/models.py` (the parity oracle)
-    - the `test_compose_param_names_match_bench_registry` test, which pins this
-"""
 
 
 _SHORTHAND: Final[dict[str, str]] = {
@@ -188,12 +155,31 @@ _PARAM_FIELD_SUFFIXES: Final[tuple[str, ...]] = ("min", "max", "vary", "expr", "
 # --------------------------------------------------------------------------- #
 # Core builder used by every factory
 # --------------------------------------------------------------------------- #
+_MODEL_CONSTANTS: Final[dict[ModelType, tuple[str, ...]]] = {
+    ModelType.POLYNOMIAL2: ("x0",),
+    ModelType.POLY2D: ("x_min", "x_max", "y_min", "y_max"),
+    ModelType.KINETIC_ODE: ("rtol", "atol"),
+}
+"""Parameters no fit may vary. A factory sets them fixed, and the engine refuses a free one."""
+
+
+_DOMAINS: Final[dict[tuple[ModelType, str], tuple[float, float]]] = {
+    (ModelType.GAUSSIAN2D_CORR, "rho"): (-1.0 + 1e-6, 1.0 - 1e-6),
+}
+"""Bounds a factory sets on each side the caller leaves open: beyond them the model does not exist.
+The global search of the engine stays inside the same ones.
+"""
+
+
 def _build_node(
     *,
     model_type: ModelType,
     node_id: str,
     user_kwargs: dict[str, ParamKwarg],
     dataset_index: int | None = None,
+    table: ReferenceTable | None = None,
+    names: tuple[str, ...] | None = None,
+    constants: Mapping[str, float] | None = None,
 ) -> ModelNodeSpec:
     """Translate user kwargs into a [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec].
 
@@ -210,6 +196,12 @@ def _build_node(
             counterparts.
         dataset_index (int | None): Forwarded to
             [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec].
+        table (ReferenceTable | None): Forwarded to
+            [`ModelNodeSpec.table`][spectrafit_core.ModelNodeSpec].
+        names (tuple[str, ...] | None): The parameters of a model whose number of them
+            is not fixed. One without a value starts at 0.
+        constants (Mapping[str, float] | None): The values of those that are constants
+            of the model.
 
     Returns:
         A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec].
@@ -217,15 +209,18 @@ def _build_node(
     Raises:
         TypeError: If a required parameter has no value, or if any kwarg does
             not map to a canonical parameter / accepted suffix.
+        ValueError: If a start value lies beyond a bound of the model that the caller left open.
     """
-    canonical = CANONICAL_PARAMS[model_type]
-    shorthand = {sh: full for sh, full in _SHORTHAND.items() if full in canonical}
+    constants = constants or {}
+    canonical = CANONICAL_PARAMS[model_type] if names is None else names
+    settable = tuple(name for name in canonical if name not in constants)
+    shorthand = {sh: full for sh, full in _SHORTHAND.items() if full in settable}
 
     # Buckets per canonical param: {name -> {"value"|"min"|"max"|...: kwarg}}
     buckets: dict[str, dict[str, ParamKwarg]] = {name: {} for name in canonical}
 
     for key, value in user_kwargs.items():
-        target_name, field = _resolve_kwarg(key, canonical, shorthand)
+        target_name, field = _resolve_kwarg(key, settable, shorthand)
         # ``_resolve_kwarg`` only returns names already in ``canonical``, so
         # ``target_name`` is always a valid bucket key here.
         if field in buckets[target_name]:
@@ -238,10 +233,20 @@ def _build_node(
 
     parameters: dict[str, Parameter] = {}
     for name in canonical:
+        if name in constants:
+            parameters[name] = Parameter(value=constants[name], vary=False)
+            continue
         fields = buckets[name]
+        if names is not None:
+            fields.setdefault("value", 0.0)
         if "value" not in fields:
-            msg = f"{model_type.value}: missing required parameter {name!r}"
-            raise TypeError(msg)
+            raise TypeError(_missing(model_type, name, tied="expr" in fields))
+        if name in _MODEL_CONSTANTS.get(model_type, ()):
+            fields.setdefault("vary", False)
+        bounds = _DOMAINS.get((model_type, name))
+        if bounds is not None and "expr" not in fields:
+            _check_start(model_type, name, fields, bounds)
+            fields = {"min": bounds[0], "max": bounds[1], **fields}
         # ``model_validate`` (not ``Parameter(**fields)``): which Parameter
         # field each ParamKwarg lands in is only known at runtime, so the
         # mapping is validated as a whole — same pydantic validation pipeline,
@@ -253,7 +258,28 @@ def _build_node(
         model_type=model_type,
         parameters=parameters,
         dataset_index=dataset_index,
+        table=table,
     )
+
+
+def _check_start(
+    model_type: ModelType,
+    name: str,
+    fields: dict[str, ParamKwarg],
+    bounds: tuple[float, float],
+) -> None:
+    """Refuse a start value beyond a bound of ``_DOMAINS`` that the caller left open.
+
+    Raises:
+        ValueError: If the value lies beyond it, with parameter, value and bounds in the message.
+    """
+    value = fields["value"]
+    if not isinstance(value, int | float):
+        return  # left to the validation of `Parameter`
+    low, high = bounds
+    if ("min" not in fields and value < low) or ("max" not in fields and value > high):
+        msg = f"{model_type.value}: {name!r} = {value} is outside its domain, {low} to {high}"
+        raise ValueError(msg)
 
 
 def _resolve_kwarg(
@@ -430,7 +456,7 @@ def voigt(
     dataset_index: int | None = None,
     **params: ParamKwarg,
 ) -> ModelNodeSpec:
-    """Build a Voigt (pseudo-Voigt alias) node.
+    """Build a Voigt node: the pseudo-Voigt formula, with ``fraction`` not cut to 0 to 1.
 
     Required params: ``amplitude``, ``center``, ``sigma``, ``fraction``.
 
@@ -580,6 +606,243 @@ def quadratic(
     )
 
 
+def polynomial2(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a quadratic background node in coefficient form.
+
+    $$
+    c_0 + c_1 (x - x_0) + c_2 (x - x_0)^2
+    $$
+
+    The model is linear in $c_0$, $c_1$ and $c_2$, so all three stay determined when
+    the curvature is 0. In [`quadratic`][spectrafit_core.compose.quadratic] the vertex
+    has no effect there.
+
+    $x_0$ is a constant: the node fixes it, it has no default, and a fit refuses a
+    free or tied one, because a shift of $x_0$ is the same as a change of $c_0$ and
+    $c_1$. Choose the middle of the axis. Far from the data the coefficients are
+    almost completely correlated.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``c0``, ``c1``, ``c2``, ``x0``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``c0_min=0.0``).
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted suffix).
+    """
+    return _build_node(
+        model_type=ModelType.POLYNOMIAL2,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
+def chebyshev(
+    id: str,
+    *,
+    order: int,
+    x_min: float,
+    x_max: float,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a background node that is a Chebyshev series.
+
+    $$
+    \sum_{k=0}^{n} c_k T_k(u), \qquad u = \frac{2x - x_{\min} - x_{\max}}{x_{\max} - x_{\min}}
+    $$
+
+    The model is linear in every coefficient. Unlike the powers of $x$ its terms are
+    almost independent of each other when the domain is that of the data, so that an order of 10 is no
+    problem. The domain is fixed: take the ends of the axis. Outside it the polynomial
+    goes on and grows fast.
+
+    $c_0$ is a constant offset. A ``constant`` node beside this one cannot be told from it.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        order (int): The order $n$ of the last term; the series has ``order + 1`` coefficients,
+            ``c0`` to ``c<order>``.
+        x_min (float): Start of the domain.
+        x_max (float): End of the domain.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Values of the coefficients ``c0``, ``c1``, …; one that is left
+            out starts at 0. Each name also accepts a ``<param>_min`` / ``_max`` /
+            ``_vary`` / ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``c0_min=0.0``).
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a kwarg is no coefficient of this order.
+        ValueError: If the order is negative or the domain has no length.
+
+    Examples:
+        >>> node = chebyshev("bg", order=2, x_min=0.0, x_max=10.0, c0=1.5)
+        >>> [f"{name}={p.value}" for name, p in node.parameters.items()]
+        ['c0=1.5', 'c1=0.0', 'c2=0.0', 'x_min=0.0', 'x_max=10.0']
+    """
+    if order < 0:
+        msg = f"chebyshev: the order must not be negative, got {order}"
+        raise ValueError(msg)
+    _check_increasing("chebyshev: x_min and x_max", (x_min, x_max))
+    return _build_node(
+        model_type=ModelType.CHEBYSHEV,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+        names=chebyshev_names(order + 1),
+        constants={"x_min": x_min, "x_max": x_max},
+    )
+
+
+def bspline(
+    id: str,
+    *,
+    knots: Sequence[float],
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a background node that is a cubic spline with fixed knots.
+
+    $$
+    \sum_i c_i B_i(x)
+    $$
+
+    The $B_i$ are the cubic B-splines on the knots, of which the first and the last count
+    four times. They add up to 1 everywhere, and each is 0 outside of four
+    neighbouring intervals. The model is linear in every coefficient. Outside
+    the knots the cubic of the first or last interval goes on, as in
+    ``scipy.interpolate.BSpline``.
+
+    Every interval between two knots needs data. A ``constant`` or ``linear`` node beside this
+    one cannot be told from it, and knots closer to each other than the width of a peak
+    let the spline take the peak over.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        knots (Sequence[float]): The positions of the knots, increasing, at least two: the
+            ends of the axis and those between. ``m`` knots give the ``m + 2`` coefficients ``c0``,
+            ``c1``, ….
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Values of the coefficients; one that is left out starts at 0. Each
+            name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` / ``_expr`` /
+            ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``c0_min=0.0``).
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a kwarg is no coefficient of this spline.
+        ValueError: If there are fewer than two knots or they do not increase.
+
+    Examples:
+        >>> node = bspline("bg", knots=[0.0, 5.0, 10.0], c0=1.5)
+        >>> " ".join(node.parameters)
+        'c0 c1 c2 c3 c4 t0 t1 t2'
+    """
+    positions = [float(knot) for knot in knots]
+    if len(positions) < 2:
+        msg = f"bspline: needs two knots or more, got {len(positions)}"
+        raise ValueError(msg)
+    _check_increasing("bspline: the knots", positions)
+    return _build_node(
+        model_type=ModelType.BSPLINE,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+        names=bspline_names(len(positions)),
+        constants={f"t{j}": knot for j, knot in enumerate(positions)},
+    )
+
+
+def poly2d(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a background node that is a cubic polynomial surface in two coordinates.
+
+    $$
+    \sum_{i+j \le 3} c_{ij} T_i(u) T_j(v), \qquad
+    u = \frac{2x - x_{\min} - x_{\max}}{x_{\max} - x_{\min}}, \quad
+    v = \frac{2y - y_{\min} - y_{\max}}{y_{\max} - y_{\min}}
+    $$
+
+    The $T_i$ are Chebyshev polynomials. Every polynomial of total order 3 has this form,
+    and its terms are almost independent of each other when the rectangle is that of the data. For a
+    lower order fix the coefficients above it at 0. The page of the models has
+    the change of the coefficients from a surface in powers.
+
+    The rectangle is constant: the node fixes its sides, they have no default, and a fit refuses
+    a free or tied one.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``c_0_0``, ``c_1_0``, ``c_0_1``,
+            ``c_2_0``, ``c_1_1``, ``c_0_2``, ``c_3_0``, ``c_2_1``, ``c_1_2``, ``c_0_3``, the
+            coefficient ``c_i_j`` belonging to $T_i(u) T_j(v)$, and for ``x_min``,
+            ``x_max``, ``y_min``, ``y_max``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``c_0_0_min=0.0``).
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted suffix).
+    """
+    return _build_node(
+        model_type=ModelType.POLY2D,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
+def _check_increasing(what: str, values: Sequence[float]) -> None:
+    """Refuse ``values`` that do not increase, or with a step that is not finite.
+
+    Raises:
+        ValueError: With ``what`` and the first two values out of order.
+    """
+    for before, after in pairwise(values):
+        if not 0.0 < after - before < math.inf:
+            msg = f"{what} must increase, got {before} before {after}"
+            raise ValueError(msg)
+
+
 def arctan_step(
     id: str,
     *,
@@ -715,6 +978,9 @@ def pseudo_voigt(
     \eta \cdot L + (1-\eta) \cdot G, \quad \eta = \text{fraction}
     $$
 
+    The curve takes a ``fraction`` below 0 as 0 and one above 1 as 1, while a fit without bounds can report a
+    value outside. Give ``fraction_min=0.0, fraction_max=1.0`` to keep it inside.
+
     Args:
         id (str): Unique node identifier within the graph.
         dataset_index (int | None): Forwarded to
@@ -833,7 +1099,9 @@ def true_voigt(
 ) -> ModelNodeSpec:
     r"""Build a true Voigt (Faddeeva) node.
 
-    Combines a Gaussian $\sigma$ with a Lorentzian $\gamma$.
+    Combines a Gaussian $\sigma$ with a Lorentzian $\gamma$. The curve depends on the absolute value of
+    $\gamma$. Give ``gamma_min=0.0``: without it a fit of a nearly Gaussian line can stop at the kink at 0 with
+    ``success=False`` and no standard errors.
 
     Args:
         id (str): Unique node identifier within the graph.
@@ -948,6 +1216,9 @@ def doniach_sunjic(
     **params: ParamKwarg,
 ) -> ModelNodeSpec:
     r"""Build a Doniach–Šunjić node ($\gamma$ = asymmetry).
+
+    With $\gamma > 0$ the heavier tail lies at low $x$, below the centre: the side of the losses on a
+    kinetic-energy axis. On a binding-energy axis, mirror the axis.
 
     Args:
         id (str): Unique node identifier within the graph.
@@ -1731,6 +2002,723 @@ def exp_over_linear(
     )
 
 
+def pci_approx(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a node for a line after post-collision interaction.
+
+    $$
+    \frac{A}{\sigma}\,\frac{S}{\sinh(\pi S)}\,\frac{e^{2 S \arctan u}}{1 + u^2},
+    \qquad u = \frac{x - c}{\sigma}
+    $$
+
+    ``amplitude`` is the area for every asymmetry $S$ (``asymmetry``) and ``center`` the
+    position of the undisturbed level; the maximum is at $c + S\sigma$. A positive $S$ moves the
+    line to high $x$, and at $S = 0$ it is a Lorentzian of half width $\sigma$. The form holds
+    for lines well above their threshold.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``amplitude``, ``center``, ``sigma``,
+            ``asymmetry``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``amplitude_min=0.0``);
+            the ``a``/``c``/``s`` shorthand described in the module
+            docstring applies wherever ``amplitude``/``center``/``sigma``
+            appear above.
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted shorthand/suffix).
+    """
+    return _build_node(
+        model_type=ModelType.PCI_APPROX,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
+def exp_conv_exp(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a node for two convolved exponential decays.
+
+    $$
+    A\,\frac{\lambda_1 \lambda_2}{\lambda_2 - \lambda_1}
+    \left(e^{-\lambda_1 u} - e^{-\lambda_2 u}\right), \qquad u = x - c \ge 0
+    $$
+
+    The curve is 0 before ``center``, which is the onset and not the maximum. ``amplitude`` is the
+    area. Exchanging ``lam1`` and ``lam2`` gives the same curve, so start them apart; equal rates
+    are allowed.
+
+    The rates of a decay are positive, but no bound is set: with a negative rate the same formula is
+    a curve that grows without limit. Set ``lam1_min=0.0`` and ``lam2_min=0.0`` to rule that out.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``amplitude``, ``center``, ``lam1``,
+            ``lam2``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``amplitude_min=0.0``);
+            the ``a``/``c``/``s`` shorthand described in the module
+            docstring applies wherever ``amplitude``/``center``/``sigma``
+            appear above.
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted shorthand/suffix).
+    """
+    return _build_node(
+        model_type=ModelType.EXP_CONV_EXP,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
+def exp_gaussian_left(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build an exponentially-modified Gaussian node with its tail to low $x$.
+
+    The mirror image of [`exp_gaussian`][spectrafit_core.compose.exp_gaussian] at ``center``:
+
+    $$
+    A\,\frac{\gamma}{2}\,\exp\!\left(\gamma (x - c) + \frac{\gamma^2\sigma^2}{2}\right)
+    \mathrm{erfc}\!\left(\frac{x - c + \gamma\sigma^2}{\sigma\sqrt{2}}\right)
+    $$
+
+    ``amplitude`` is the area and ``gamma`` the rate of the exponential.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``amplitude``, ``center``, ``sigma``,
+            ``gamma``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``amplitude_min=0.0``);
+            the ``a``/``c``/``s`` shorthand described in the module
+            docstring applies wherever ``amplitude``/``center``/``sigma``
+            appear above.
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted shorthand/suffix).
+    """
+    return _build_node(
+        model_type=ModelType.EXP_GAUSSIAN_LEFT,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
+def irf_exp(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build an exponential decay behind a Gaussian instrument response.
+
+    $$
+    \frac{A}{2}\,\exp\!\left(\frac{\sigma^2}{2\tau^2} - \frac{t - t_0}{\tau}\right)
+    \mathrm{erfc}\!\left(\frac{\sigma/\tau - (t - t_0)/\sigma}{\sqrt{2}}\right)
+    $$
+
+    ``amplitude`` is the height of the decay at its start before the convolution, ``center`` the
+    time zero $t_0$, ``sigma`` the standard deviation of the response and ``tau`` the
+    lifetime. With ``sigma`` 0 it is the bare decay from $t_0$ on.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``amplitude``, ``center``, ``sigma``,
+            ``tau``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``amplitude_min=0.0``);
+            the ``a``/``c``/``s`` shorthand described in the module
+            docstring applies wherever ``amplitude``/``center``/``sigma``
+            appear above.
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted shorthand/suffix).
+    """
+    return _build_node(
+        model_type=ModelType.IRF_EXP,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
+def _stated_names(params: Mapping[str, ParamKwarg]) -> set[str]:
+    """The parameters that ``params`` names, and an amplitude of every species that one of them names.
+
+    A species that only a rate or a population names then lacks a value for its amplitude.
+    """
+    fields = "|".join(_PARAM_FIELD_SUFFIXES)
+    stated = {re.sub(rf"_({fields})$", "", key) for key in params}
+    numbers = [int(i) for key in stated for i in re.findall(r"(?<=_)[0-9]+(?=_|$)", key)]
+    named = [f"amplitude_{i}" for i in range(1 + max(numbers, default=0))]
+    return {*stated, *named[:MOST_SPECIES]}
+
+
+def _with_populations(
+    params: Mapping[str, ParamKwarg],
+    names: tuple[str, ...],
+) -> dict[str, ParamKwarg]:
+    """``params`` with the populations it leaves out: 1 for the first species, 0 for the others, all held."""
+    given = dict(params)
+    for i, name in enumerate(n for n in names if n.startswith("population_")):
+        given.setdefault(name, 1.0 if i == 0 else 0.0)
+        given.setdefault(f"{name}_vary", False)  # noqa: FBT003
+    return given
+
+
+def _check_all_given(
+    model_type: ModelType,
+    given: Mapping[str, ParamKwarg],
+    names: tuple[str, ...],
+) -> None:
+    """Raise a ``TypeError`` for the first of ``names`` without a value in ``given``."""
+    shorthand = {full: short for short, full in _SHORTHAND.items()}
+    for name in names:
+        if name not in given and shorthand.get(name) not in given:
+            raise TypeError(_missing(model_type, name, tied=f"{name}_expr" in given))
+
+
+def _missing(model_type: ModelType, name: str, *, tied: bool) -> str:
+    """The message for a parameter without a value; one with a tie needs a value too."""
+    message = f"{model_type.value}: missing required parameter {name!r}"
+    if not tied:
+        return message
+    return f"{message}: a tie needs a start value too, for example {name}=1.0 next to {name}_expr"
+
+
+def kinetic_species(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a node of species that turn into each other, behind a Gaussian instrument response.
+
+    $$
+    \sum_i A_i\,(n_i \otimes N_\sigma)(t - t_0), \qquad \frac{\mathrm{d}n}{\mathrm{d}t} = K n
+    $$
+
+    The names of the rates state the scheme. The species are counted from 0: ``k_0_1`` is the step from
+    species 0 to species 1 and ``k_1`` the one from species 1 out of the scheme. ``amplitude_<i>`` is the signal
+    of a species per unit of its population, ``population_<i>`` its population at time zero,
+    ``center`` the time zero $t_0$ and ``sigma`` the standard deviation of the response, 0 for none.
+    Without a response the signal is 0 before $t_0$ and $\sum_i A_i n_i(0)$ at it, so data may start at time zero.
+
+    Without a value ``population_0`` is 1 and the others are 0. All are fixed unless you free
+    them with ``population_<i>_vary=True``: free amplitudes and free populations cannot be
+    told apart.
+
+    Rates for which the populations are no sum of real decays are refused with the kind
+    ``kinetic_not_diagonalisable`` of `SpecError`: the same rate twice
+    in a row, or a loop that oscillates.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Keyword values for ``amplitude_<i>`` of every species, for the rates and for
+            ``center`` and ``sigma``, all required, and for ``population_<i>``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``k_0_1_min=0.0``).
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg is no parameter of the scheme.
+
+    Examples:
+        >>> node = kinetic_species(
+        ...     "s", amplitude_0=1.0, amplitude_1=0.4, k_0_1=2.0, k_1=0.1, center=0.0, sigma=0.05
+        ... )
+        >>> [name for name, p in node.parameters.items() if p.vary]
+        ['amplitude_0', 'amplitude_1', 'k_0_1', 'k_1', 'center', 'sigma']
+    """
+    names = kinetic_names(_stated_names(params))
+    given = _with_populations(params, names)
+    _check_all_given(ModelType.KINETIC_SPECIES, given, names)
+    return _build_node(
+        model_type=ModelType.KINETIC_SPECIES,
+        node_id=id,
+        user_kwargs=given,
+        dataset_index=dataset_index,
+        names=names,
+    )
+
+
+def kinetic_ode(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a node of species that react with each other, from the numerical solution of their rate equations.
+
+    $$
+    \sum_i A_i\,n_i(t - t_0), \qquad
+    \frac{\mathrm{d}n}{\mathrm{d}t} = \sum_r (\nu^\mathrm{out}_r - \nu^\mathrm{in}_r)\,k_r \prod_{i \in r} n_i
+    $$
+
+    Use it where [`kinetic_species`][spectrafit_core.compose.kinetic_species] does not reach: for a reaction of
+    second or third order, and for steps of one species whose rates that model refuses. The
+    fit takes its derivatives from the variational equations, which are integrated with the populations.
+
+    The solver of the equations is in no wheel. A fit or an evaluation without it raises a
+    `SpecError` of the kind ``feature_not_built``. Build the package from source with
+    the cargo feature ``ode``.
+
+    The names of the rate constants state the reactions. The species are counted from 0. ``k_0_1`` is the step from
+    species 0 to species 1 and ``k_1`` the one from species 1 out of the scheme. A reaction of
+    several species has a ``to`` between what it takes and what it gives, each side in ascending order:
+    ``k_0_0_to_1`` for two of species 0 that give one of species 1, ``k_0_1_to`` for two that vanish
+    together, ``k_1_1_to_1_2`` for a step that one species makes when it meets its like. Three on a side is the most.
+    The speed of a reaction is $k$ times the product of what it takes, so ``k_0_0_to_1`` removes $2 k n_0^2$ of species 0.
+
+    ``amplitude_<i>`` is the signal of a species per unit of its population, ``population_<i>`` its
+    population at time zero, and ``center`` the time zero $t_0$. The signal is 0 before $t_0$ and
+    $\sum_i A_i n_i(0)$ at it, so data may start at time zero. For an instrument response put a
+    ``broaden`` operator on the node and hold ``center`` on a point of the data.
+
+    Without a value ``population_0`` is 1 and the others are 0. All are fixed unless you free them with
+    ``population_<i>_vary=True``.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Keyword values for ``amplitude_<i>`` of every species, for the rate constants and for
+            ``center``, all required, for ``population_<i>``, and for the tolerances of the solver
+            ``rtol`` ($10^{-10}$ without a value) and ``atol``, in the unit of a population (without
+            a value ``rtol`` times $10^{-3}$ times the largest starting population). No fit varies the tolerances.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``k_0_1_min=0.0``).
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg is no parameter of the reactions.
+
+    Examples:
+        >>> node = kinetic_ode(
+        ...     "s", amplitude_0=1.0, amplitude_1=0.4, k_0_0_to_1=2.0, k_1=0.1, center=0.0
+        ... )
+        >>> [name for name, p in node.parameters.items() if p.vary]
+        ['amplitude_0', 'amplitude_1', 'k_0_0_to_1', 'k_1', 'center']
+        >>> node.parameters["rtol"].value
+        1e-10
+    """
+    names = kinetic_ode_names(_stated_names(params))
+    given = _with_populations(params, names)
+    given.setdefault("rtol", 1e-10)
+    starts = [given[name] for name in names if name.startswith("population_")]
+    largest = max((abs(p) for p in starts if isinstance(p, int | float)), default=0.0) or 1.0
+    if "atol" not in given and isinstance(given["rtol"], int | float):
+        given["atol"] = 1e-3 * given["rtol"] * largest
+    _check_all_given(ModelType.KINETIC_ODE, given, names)
+    return _build_node(
+        model_type=ModelType.KINETIC_ODE,
+        node_id=id,
+        user_kwargs=given,
+        dataset_index=dataset_index,
+        names=names,
+    )
+
+
+def exp_conv_exp_step(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a node for the integral of two convolved exponential decays.
+
+    $$
+    A \left[1 - \frac{\lambda_2 e^{-\lambda_1 u} - \lambda_1 e^{-\lambda_2 u}}
+    {\lambda_2 - \lambda_1}\right], \qquad u = x - c \ge 0
+    $$
+
+    A step from 0 to ``amplitude`` with its onset at ``center``, the integral of
+    [`exp_conv_exp`][spectrafit_core.compose.exp_conv_exp]. The rates of a decay are positive, but no
+    bound is set: with a negative rate the same formula is a curve that grows without limit. Set
+    ``lam1_min=0.0`` and ``lam2_min=0.0`` to rule that out.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``amplitude``, ``center``, ``lam1``,
+            ``lam2``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``amplitude_min=0.0``);
+            the ``a``/``c``/``s`` shorthand described in the module
+            docstring applies wherever ``amplitude``/``center``/``sigma``
+            appear above.
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted shorthand/suffix).
+    """
+    return _build_node(
+        model_type=ModelType.EXP_CONV_EXP_STEP,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
+def exp_gaussian_step(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a node for the integral of an exponentially-modified Gaussian.
+
+    $$
+    A \left[\Phi(v) - e^{a^2/2 - a v}\,\Phi(v - a)\right],
+    \qquad v = \frac{x - c}{\sigma}, \quad a = \gamma\sigma
+    $$
+
+    with the normal distribution function $\Phi$. A step from 0 to ``amplitude``, the integral of
+    [`exp_gaussian`][spectrafit_core.compose.exp_gaussian].
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``amplitude``, ``center``, ``sigma``,
+            ``gamma``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``amplitude_min=0.0``);
+            the ``a``/``c``/``s`` shorthand described in the module
+            docstring applies wherever ``amplitude``/``center``/``sigma``
+            appear above.
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted shorthand/suffix).
+    """
+    return _build_node(
+        model_type=ModelType.EXP_GAUSSIAN_STEP,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
+def hill(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a Hill curve node.
+
+    $$
+    \frac{A}{1 + (x_{1/2} / x)^n}
+    $$
+
+    With a constant for the base this is the Hill equation with four parameters. For $x \le 0$
+    the value is the limit for $x \to 0$: 0 for $n > 0$, ``amplitude`` for $n < 0$ and half of it
+    for $n = 0$. ``x_half`` has to be positive.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``amplitude``, ``x_half``, ``n``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``amplitude_min=0.0``);
+            the ``a``/``c``/``s`` shorthand described in the module
+            docstring applies wherever ``amplitude``/``center``/``sigma``
+            appear above.
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted shorthand/suffix).
+    """
+    return _build_node(
+        model_type=ModelType.HILL,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
+def logarithmic(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a node for a shifted natural logarithm.
+
+    $$
+    A \ln(x + x_{\mathrm{off}})
+    $$
+
+    The domain is $x + x_{\mathrm{off}} > 0$, in code ``x + x_off > 0``. Outside it the value and
+    every derivative are NaN. Bound ``x_off`` from below by minus the smallest $x$ of the data.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``amplitude``, ``x_off``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``amplitude_min=0.0``);
+            the ``a``/``c``/``s`` shorthand described in the module
+            docstring applies wherever ``amplitude``/``center``/``sigma``
+            appear above.
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted shorthand/suffix).
+    """
+    return _build_node(
+        model_type=ModelType.LOGARITHMIC,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
+def reference(
+    id: str,
+    *,
+    table: ReferenceTable,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a node for a measured reference curve, scaled and moved.
+
+    $$
+    A \, R(x - \delta)
+    $$
+
+    $R$ is the curve of ``table``, a [`ReferenceTable`][spectrafit_core.ReferenceTable], and
+    $\delta$ the ``shift``: a positive one moves the curve to high $x$. A point with $x - \delta$
+    outside the table is an [`OutOfTableError`][spectrafit_core.OutOfTableError] unless the table
+    says that it goes on there. During a fit a step that leads there is rejected, so a shift can only
+    be found when the table reaches further than the data on both sides.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        table (ReferenceTable): The measured curve.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``amplitude``, ``shift``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``amplitude_min=0.0``);
+            the ``a``/``c``/``s`` shorthand described in the module
+            docstring applies wherever ``amplitude``/``center``/``sigma``
+            appear above.
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted shorthand/suffix).
+    """
+    return _build_node(
+        model_type=ModelType.REFERENCE,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+        table=table,
+    )
+
+
+def sinusoid(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a sine wave node.
+
+    $$
+    A \sin(\omega x + \varphi)
+    $$
+
+    Not every parameter can be told from the data:
+
+    - $(A, \varphi)$ and $(-A, \varphi + \pi)$, in code ``(A, phi)`` and ``(-A, phi + pi)``, are the
+      same curve. So are $(A, \omega, \varphi)$ and $(-A, -\omega, -\varphi)$, in code
+      ``(A, omega, phi)`` and ``(-A, -omega, -phi)``. Bound ``amplitude`` and ``omega`` by 0 to
+      compare results.
+    - For $\omega \to 0$ (``omega`` to 0) the curve is the constant $A \sin\varphi$, so amplitude and
+      phase are degenerate.
+    - The further the data lie from 0, the stronger ``omega`` and ``phase`` are correlated: centre
+      $x$ first, by subtracting its mean.
+
+    The misfit has many minima over ``omega``, about $2\pi$ over the length of the data apart. Start
+    closer to the true value than that, for example from the largest peak of a periodogram.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``amplitude``, ``omega``, ``phase``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``amplitude_min=0.0``);
+            the ``a``/``c``/``s`` shorthand described in the module
+            docstring applies wherever ``amplitude``/``center``/``sigma``
+            appear above.
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted shorthand/suffix).
+    """
+    return _build_node(
+        model_type=ModelType.SINUSOID,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
+def gaussian2d_corr(
+    id: str,
+    *,
+    dataset_index: int | None = None,
+    **params: ParamKwarg,
+) -> ModelNodeSpec:
+    r"""Build a node for a 2-D Gaussian with correlated axes.
+
+    $$
+    A \exp\!\left(-\frac{a^2 - 2\rho a b + b^2}{2 (1 - \rho^2)}\right),
+    \qquad a = \frac{x - c_x}{\sigma_x}, \quad b = \frac{y - c_y}{\sigma_y}
+    $$
+
+    ``amplitude`` is the value at the centre. ``rho`` is bounded to $\pm(1 - 10^{-6})$ on each
+    side without a bound of your own, unless it has an expression; for a size of 1 or more the curve
+    is NaN.
+
+    Args:
+        id (str): Unique node identifier within the graph.
+        dataset_index (int | None): Forwarded to
+            [`ModelNodeSpec.dataset_index`][spectrafit_core.ModelNodeSpec]; ``None`` (default)
+            marks a global node contributing to every dataset, or an
+            integer scopes the node to that dataset.
+        **params (ParamKwarg): Required keyword values for ``amplitude``, ``center_x``,
+            ``center_y``, ``sigma_x``, ``sigma_y``, ``rho``.
+            Each name also accepts a ``<param>_min`` / ``_max`` / ``_vary`` /
+            ``_expr`` / ``_scale`` suffix to populate that
+            [`Parameter`][spectrafit_core.Parameter] field (e.g. ``amplitude_min=0.0``);
+            the ``a``/``c``/``s`` shorthand described in the module
+            docstring applies wherever ``amplitude``/``center``/``sigma``
+            appear above.
+
+    Returns:
+        A validated [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec] for this node.
+
+    Raises:
+        TypeError: If a required parameter has no value, or a kwarg does not
+            map to a canonical parameter name (or accepted shorthand/suffix).
+        ValueError: If ``rho`` starts beyond a bound set here.
+    """
+    return _build_node(
+        model_type=ModelType.GAUSSIAN2D_CORR,
+        node_id=id,
+        user_kwargs=params,
+        dataset_index=dataset_index,
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Compose builder
 # --------------------------------------------------------------------------- #
@@ -1755,9 +2743,14 @@ class ComposeBuilder(BaseModel):
 
     nodes: list[ModelNodeSpec]
     expr_edges: list[ExprEdge] = []
-    schema_version: str = "0.1"
+    schema_version: str = INPUT_SCHEMA_VERSION
 
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("schema_version")
+    @classmethod
+    def _schema_version_supported(cls, value: str) -> str:
+        return check_schema_version(value, "graph")
 
     def bind(self, expression: str, to: str) -> ComposeBuilder:
         """Add an [`ExprEdge`][spectrafit_core.ExprEdge] tying ``to`` to ``expression``.
@@ -1803,7 +2796,7 @@ class ComposeBuilder(BaseModel):
         )
 
     @override
-    def __iter__(self) -> Iterator[ModelNodeSpec]:  # ty: ignore[invalid-method-override]
+    def __iter__(self) -> Iterator[ModelNodeSpec]:  # ty: ignore[incompatible-method-override]
         """Yield the collected nodes so ``FitGraph(nodes=compose([…]))`` works.
 
         Overriding the Pydantic-default ``__iter__`` (which yields field

@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::partials::{for_rows, Partials, Tangent};
+use crate::{DerivativeRule, Model};
 
 /// Generalised logistic (Richards) curve.
 ///
@@ -35,17 +37,17 @@ fn parts(xi: f64, p: &[f64]) -> (f64, f64, f64) {
 }
 
 #[inline]
-fn jac_at(xi: f64, p: &[f64], out: &mut [f64]) {
+fn jac_at(xi: f64, p: &[f64], out: &mut Partials<'_>) {
     if p[3] == 0.0 {
-        out[..4].fill(f64::NAN);
+        out.fill(f64::NAN);
         return;
     }
     let (u, s, q) = parts(xi, p);
     let common = p[0] * q * u / (p[3] * s);
-    out[0] = q;
-    out[1] = -common;
-    out[2] = common * xi;
-    out[3] = p[0] * q * s.ln() / (p[3] * p[3]);
+    out.set(0, || q);
+    out.set(1, || -common);
+    out.set(2, || common * xi);
+    out.set(3, || p[0] * q * s.ln() / (p[3] * p[3]));
 }
 
 impl Model for GeneralisedLogistic {
@@ -56,14 +58,22 @@ impl Model for GeneralisedLogistic {
         parts(x[0], p).2 * p[0]
     }
 
-    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut Partials<'_>) {
         jac_at(x[0], p, out);
     }
 
-    fn jacobian(&self, x: &[f64], p: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0_f64; 4];
-        jac_at(x[0], p, &mut out);
-        out
+    /// `shift` is the argument of an exponential: its length is 1 also at 0.
+    fn feature_scales(&self, p: &[f64]) -> Vec<f64> {
+        vec![size_or(p[0], 1.0), 1.0, size_or(p[2], 1.0), p[3].abs()]
+    }
+
+    /// `amplitude` is the plateau.
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -86,17 +96,18 @@ impl Model for GeneralisedLogistic {
         }
     }
 
-    fn jac_slice_into(&self, xs: &[f64], params: &[f64], out: &mut [f64]) {
-        debug_assert_eq!(out.len(), xs.len() * 4);
-        for (i, &xi) in xs.iter().enumerate() {
-            jac_at(xi, params, &mut out[i * 4..i * 4 + 4]);
-        }
+    fn jac_slice_into(&self, xs: &[f64], params: &[f64], tangents: &[Tangent], out: &mut [f64]) {
+        debug_assert_eq!(out.len(), xs.len() * tangents.len());
+        for_rows::<4, _>(xs.iter(), tangents, out, |&xi, out| {
+            jac_at(xi, params, out);
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     fn model() -> GeneralisedLogistic {
@@ -149,9 +160,7 @@ mod tests {
 
     #[test]
     fn jacobian_matches_finite_difference() {
-        // Already a central difference; widened from one regime/x-point to
-        // three regimes and several x-points (shape kept away from 0, the
-        // domain-guard boundary).
+        // `shape` stays away from 0, where eval returns NaN.
         let param_sets = [
             RAT43,                      // certified Rat43 fit (nominal)
             [1e-3_f64, 0.0, 1e-2, 0.5], // small amplitude/rate, sub-unit shape
@@ -159,16 +168,11 @@ mod tests {
         ];
         for p in param_sets {
             for &x in &[0.1_f64, 1.0, 5.0, 7.5, 15.0] {
-                let j = model().jacobian(&[x], &p);
-                for k in 0..4 {
-                    let h = 1e-6 * p[k].abs().max(1.0);
-                    let mut pp = p;
-                    pp[k] += h;
-                    let mut pm = p;
-                    pm[k] -= h;
-                    let fd = (model().eval(&[x], &pp) - model().eval(&[x], &pm)) / (2.0 * h);
-                    assert_relative_eq!(j[k], fd, max_relative = 1e-6, epsilon = 1e-7);
-                }
+                let errors = difference_errors(&model(), &[x], &p);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{p:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }
@@ -179,7 +183,7 @@ mod tests {
         let mut ys = vec![0.0_f64; xs.len()];
         model().eval_slice_into(&xs, &RAT43, &mut ys);
         let mut js = vec![0.0_f64; xs.len() * 4];
-        model().jac_slice_into(&xs, &RAT43, &mut js);
+        model().jac_slice_into(&xs, &RAT43, &[Tangent::Unit; 4], &mut js);
         for (i, &xi) in xs.iter().enumerate() {
             assert_relative_eq!(ys[i], model().eval(&[xi], &RAT43), epsilon = 1e-12);
             let j = model().jacobian(&[xi], &RAT43);

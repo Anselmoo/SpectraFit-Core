@@ -1,4 +1,7 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::pearson7::side;
+use crate::Partials;
+use crate::{Break, DerivativeRule, Model};
 
 /// Split Pearson VII: a Pearson VII with a different width AND exponent on each side.
 ///
@@ -26,19 +29,50 @@ impl Model for SplitPearson7 {
         }
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let mut p = params.to_vec();
-        (0..params.len())
-            .map(|i| {
-                let h = 1e-7_f64 * params[i].abs().max(1e-7);
-                p[i] = params[i] + h;
-                let f_plus = self.eval(x, &p);
-                p[i] = params[i] - h;
-                let f_minus = self.eval(x, &p);
-                p[i] = params[i];
-                (f_plus - f_minus) / (2.0 * h)
-            })
-            .collect()
+    /// The derivatives of [`Pearson7`](crate::pearson7::Pearson7) with the width and
+    /// exponent of the side `x` lies on, the right one at `x = c` as in `eval`. The
+    /// columns of the other side are 0.
+    #[inline]
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
+        let (a, c) = (params[0], params[1]);
+        let left = x[0] < c;
+        let (used, other) = if left { (0, 1) } else { (1, 0) };
+        let sigma = params[2 + used];
+        let z = (x[0] - c) / sigma;
+        let (g, slope, dm) = side(a, z, params[4 + used]);
+        out.set(0, || g);
+        out.set(1, || slope / sigma);
+        out.set(2 + used, || slope * z / sigma);
+        out.set(2 + other, || 0.0);
+        out.set(4 + used, || dm);
+        out.set(4 + other, || 0.0);
+    }
+
+    /// The narrower side sets the length of `center`.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (left, right) = (params[2].abs(), params[3].abs());
+        vec![
+            size_or(params[0], 1.0),
+            left.min(right),
+            left,
+            right,
+            size_or(params[4], 1.0),
+            size_or(params[5], 1.0),
+        ]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None, None, None]
+    }
+
+    /// The two sides have the same slope at `center`, but not the same curvature.
+    fn breaks(&self, params: &[f64], moves: &[bool]) -> Vec<Break> {
+        let center = moves[1].then(|| Break::plain(params[1]));
+        center.into_iter().collect()
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -105,5 +139,18 @@ mod tests {
                 epsilon = 1e-12
             );
         }
+    }
+
+    #[test]
+    fn each_side_has_its_own_columns_and_the_centre_is_right() {
+        let p = [3.0, 1.5, 0.6, 1.2, 2.0, 3.0];
+        let left = SplitPearson7.jacobian(&[1.1], &p);
+        assert!(left[2] > 0.0 && left[4] != 0.0, "{left:?}");
+        assert_eq!((left[3], left[5]), (0.0, 0.0));
+        let right = SplitPearson7.jacobian(&[1.9], &p);
+        assert!(right[3] > 0.0 && right[5] != 0.0, "{right:?}");
+        assert_eq!((right[2], right[4]), (0.0, 0.0));
+        let centre = SplitPearson7.jacobian(&[1.5], &p);
+        assert_eq!(centre, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     }
 }

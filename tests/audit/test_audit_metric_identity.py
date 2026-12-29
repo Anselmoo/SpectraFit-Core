@@ -7,7 +7,7 @@ per backend, ``profiles[b].fit.curve`` (the model curve) + ``fit.resid`` (the
 residual ``y − curve``), so the observed data is ``y = curve + resid``. The
 reported scalar is ``profiles[b].summary.r2`` (and ``.rmse``).
 
-Faithfulness caveat (the kernel of G26): for large-N ``scaling`` cases the
+Faithfulness caveat: for large-N ``scaling`` cases the
 stored ``x``/``curve``/``resid`` are **decimated** to a plotting cap (e.g.
 600 → 200 points) while ``summary.r2`` is computed on the FULL data, so
 recomputation from the stored subsample is only approximate there. The exact
@@ -18,7 +18,7 @@ cases). Storing the full arrays for every case would just balloon the ~50 MB
 wire is closed against the faithful records rather than by widening the
 contract.
 
-Note (G26): the wire is closed against ``analyzed[]``, not ``suite[]`` — the
+Note: the wire is closed against ``analyzed[]``, not ``suite[]`` — the
 compact suite table has never carried raw ``(x, y, fit)`` arrays, so probing
 it there always yields ``probed == 0`` and a skip. The curves needed for the
 identity check live on ``analyzed[]`` instead.

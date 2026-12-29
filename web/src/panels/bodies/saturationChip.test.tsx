@@ -1,5 +1,5 @@
 /**
- * Saturation-panel chip row — EF-BIND-11.
+ * Saturation-panel chip row.
  *
  * The saturation body must render a chip for each id in
  * manifest.saturatedCategories, using the category's human label.
@@ -56,7 +56,7 @@ const CTX = { view: "overview", solverIds: ["spectrafit", "lmfit"], colors: {}, 
 // Tests
 // ---------------------------------------------------------------------------
 
-describe("saturationBody — saturated-category chips (EF-BIND-11)", () => {
+describe("saturationBody — saturated-category chips", () => {
   it("renders chips for each id in manifest.saturatedCategories", () => {
     const report = makeReport({
       manifest: {

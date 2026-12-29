@@ -10,8 +10,8 @@ description: |
   the Pydantic models, the benchmark engine, the contract, or pytest.
   Also when the user pastes Python and asks "is this Pythonic?",
   "review this Python", or "how can I improve this code?".
-  Composes with superpowers:test-driven-development and
-  superpowers:verification-before-completion. Grep-first.
+  Composes with the rule "write the failing test first" and
+  agent verifier. Grep-first.
 license: MIT
 ---
 
@@ -84,13 +84,13 @@ cross-check before pushing model changes.
 
 ## Composes with (call these in order)
 
-1. **Before** touching code: `superpowers:test-driven-development` —
+1. **Before** touching code: write
    the failing test first. For Python-stream, the contract test (a
    `BenchReport.model_validate(...)` round-trip) is often the right one.
 2. **While** fixing: this skill's reference for the domain matter,
    Grep-driven.
 3. **After**: `mcp__analyzer__ruff-check-ci` + `mcp__analyzer__ty-check`
-   + `superpowers:verification-before-completion`. Evidence before
+   + agent `verifier`. Evidence before
    assertions — never claim "done" without the analyzer output.
 4. **If stuck**: `andon-loop/references/stuck-mode.md`.
 

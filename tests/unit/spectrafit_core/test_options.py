@@ -2,14 +2,15 @@
 
 Covers default construction, explicit valid construction, per-field boundary
 validation (ge/gt/lt constraints), extra-field rejection, and model_dump /
-model_validate round-trip.  All tests are fast (<1 ms each); no solver calls
-or numpy required.
+model_validate round-trip.  All tests are fast; one of them calls a solver.
 """
 
 from __future__ import annotations
 
 import pytest
 from pydantic import ValidationError
+from spectrafit_core import FitGraph, MeasurementData, fit
+from spectrafit_core.compose import linear
 from spectrafit_core.options import FitOptions
 
 
@@ -18,7 +19,7 @@ def test_defaults_construct_cleanly() -> None:
     assert opts.schema_version == "0.1"
     assert opts.solver == "lm"
     assert opts.max_iterations == 200
-    assert opts.tolerance == pytest.approx(1e-8)
+    assert opts.tolerance == 1e-12
     assert opts.delta0 is None
     assert opts.max_delta is None
     assert opts.eta is None
@@ -109,7 +110,7 @@ def test_model_dump_round_trip() -> None:
 
 
 def test_jacobian_accepts_both_modes() -> None:
-    """`jacobian` is the Rust `JacobianMode` wire string (#93)."""
+    """`jacobian` is the Rust `JacobianMode` wire string."""
     assert FitOptions(jacobian="analytic").jacobian == "analytic"
     assert FitOptions(jacobian="finite_difference").jacobian == "finite_difference"
 
@@ -130,3 +131,20 @@ def test_payload_without_jacobian_validates_as_analytic() -> None:
     """A payload written before the field existed still validates (default)."""
     restored = FitOptions.model_validate({"solver": "lm", "max_iterations": 50})
     assert restored.jacobian == "analytic"
+
+
+def test_ridge_defaults_to_none_and_is_reported_in_the_result() -> None:
+    assert FitOptions().ridge is None
+    x = [float(i) for i in range(12)]
+    data = MeasurementData(x=x, y=[2.0 + 0.5 * v + 0.01 * (-1) ** i for i, v in enumerate(x)])
+    graph = FitGraph(nodes=[linear("k", slope=1.0, intercept=0.0)])
+    plain, penalised = (
+        fit(graph, data, FitOptions(solver="varpro", ridge=ridge)) for ridge in (None, 0.5)
+    )
+    assert plain.regularisation is None
+    assert all(p.stderr for p in plain.parameters.values())
+    assert penalised.regularisation is not None
+    assert penalised.regularisation.model_dump() == {"ridge": 0.5}
+    # The estimates are biased by an unknown amount, so no error is given for them.
+    assert penalised.covariance is None
+    assert [p.stderr for p in penalised.parameters.values()] == [None, None]

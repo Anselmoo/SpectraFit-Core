@@ -1,6 +1,6 @@
 ---
 icon: lucide/download
-description: Installing spectrafit-core from source with uv and maturin — the only path that works today, since no wheel is published yet — plus the registry commands that will work once the first release is cut.
+description: Installing spectrafit-core from PyPI, or from source with uv and maturin for the unreleased state of the repository.
 tags:
   - Python
   - Rust
@@ -10,35 +10,34 @@ tags:
 
 ## Install spectrafit-core (as a user)
 
-!!! warning "No wheel is published yet — install from source"
-    **`spectrafit-core` is not on PyPI.** No version tag has been cut in this
-    repository either, so `uv add spectrafit-core` and `pip install
-    spectrafit-core` will both fail with "no matching distribution". This is
-    the same fact `CITATION.cff` records by deliberately omitting its
-    `date-released` field. Until the first release is published, the
-    source build below is the only path that works.
+```bash
+pip install spectrafit-core   # or: uv add spectrafit-core
+```
+
+The wheels hold the compiled Rust core, so no Rust toolchain is needed. They serve CPython 3.13 and later
+on Linux (x86_64 and aarch64), macOS (arm64 and x86_64) and Windows (x86_64).
+
+!!! note "This documentation describes an alpha"
+    `pip install spectrafit-core` gives the stable version 0.1.3; its documentation is at tag
+    [v0.1.3](https://github.com/Anselmoo/SpectraFit-Core/tree/v0.1.3). This page describes 0.2.0a1, an alpha for
+    testing. It is installed by its exact version: `pip install spectrafit-core==0.2.0a1`. With `--pre`, `pip` takes the
+    newest version, pre-releases included, and does the same for the dependencies.
+
+## Build from source
 
 Requires **Python $\geq$ 3.13**, plus a Rust toolchain — building from source means
-compiling the PyO3 extension yourself. Building also compiles a LAPACK
-dependency: `spectrafit-varpro`'s VarPro solver selects `lapack-accelerate`
-on macOS and `lapack-netlib` (which needs a Fortran compiler and CMake) on
-every other platform (`crates/spectrafit-varpro/Cargo.toml`). What that
-means per platform:
+compiling the PyO3 extension yourself. No Fortran compiler, CMake or
+LAPACK/BLAS library is needed: every solver, the VarPro solver included,
+uses pure-Rust linear algebra (faer, nalgebra). What that means per
+platform:
 
-- **macOS**: nothing extra to install — `lapack-accelerate` links against
-  the OS-provided Accelerate framework.
-- **Linux**: a Fortran compiler, CMake, and LAPACK/OpenBLAS headers. This
-  project's own CI image installs `build-essential cmake gfortran
-  liblapack-dev libopenblas-dev` (`.gitlab/docker/Dockerfile.ci`); the
-  GitHub release workflow's manylinux wheel build installs
-  `liblapack-dev libopenblas-dev` on top of the manylinux image's own
-  toolchain (`.github/workflows/release.yml`).
-- **Windows**: unverified by this project's own CI. `.github/workflows/ci.yml`
-  (the test suite) has no Windows job, so nothing here has actually been
-  tested on Windows. `.github/workflows/release.yml` does build Windows
-  wheels, but — unlike its Linux step — installs no Fortran/LAPACK toolchain
-  first. Windows wheels are built, not tested; treat Windows support as
-  unverified rather than assumed.
+- **macOS**: nothing extra to install. The vectorised `exp` of the model
+  kernels links the OS-provided Accelerate framework.
+- **Linux**: a C toolchain for the Rust build (`build-essential` on
+  Debian/Ubuntu); nothing else.
+- **Windows**: tested in part. The CI builds the extension there and runs the
+  tests of the Python binding and the README example, but not the full suite,
+  and a failure there does not block a change.
 
 ```bash
 git clone https://github.com/Anselmoo/SpectraFit-Core.git
@@ -52,31 +51,8 @@ Then run your first fit from inside that checkout — `uv run python -c "import
 spectrafit_core"` should import cleanly.
 
 !!! note
-    **Status: beta (`0.1.3`).** APIs and the benchmark contract may still
-    change before the stable 1.0 release — see the project's `LIMITATIONS.md`
-    for currently disclosed gaps.
-
-### Once the first release is published
-
-These are the commands to use as soon as a wheel exists on PyPI; they are
-recorded here so this page needs no rewrite at release time, **not** because
-they work today — both currently 404 against PyPI, per the warning above.
-
-??? note "Install commands for once a release exists (not live yet)"
-    Using `uv` (recommended):
-
-    ```bash
-    uv add spectrafit-core
-    ```
-
-    Or plain `pip`:
-
-    ```bash
-    pip install spectrafit-core
-    ```
-
-    At that point no local Rust toolchain will be needed to *use* the
-    library — the wheel bundles the compiled Rust core.
+    **Status: alpha (0.2.0a1).** **Stable: 0.1.3.** Interfaces and the benchmark contract may still
+    change; see the project's `LIMITATIONS.md` for known gaps.
 
 Either way, continue to [Quickstart](quickstart.md) to run your first fit.
 
@@ -114,10 +90,14 @@ into your `uv`-managed virtualenv as an editable package. Expect a cold
 build to take a minute or two; a successful run ends with:
 
 ```text
-📦 Built wheel for CPython 3.13 to /tmp/.../spectrafit_core-0.1.0-cp313-cp313-macosx_11_0_arm64.whl
+📦 Built wheel for CPython 3.13 to /tmp/.../spectrafit_core-<version>-cp313-abi3-macosx_11_0_arm64.whl
 ✏️ Setting installed package as editable
-🛠 Installed spectrafit-core-0.1.0
+🛠 Installed spectrafit-core-<version>
 ```
+
+In a checkout that was built before the wheel moved to the stable ABI, remove
+`python/spectrafit_core/_core.cpython-*`: Python imports that file before the new
+`_core.abi3.so`.
 
 ### 3. Run the test suite
 
@@ -125,12 +105,10 @@ build to take a minute or two; a successful run ends with:
 uv run pytest
 ```
 
-A healthy run ends with a summary line shaped like this (exact counts drift
-as the suite grows — the shape is what to expect, not these specific
-numbers):
+A healthy run ends with a summary line of this shape, without `failed` or `error`:
 
 ```text
-==== 1577 passed, 33 skipped, 4 xfailed, 5 xpassed in 6m11s ====
+==== … passed, … skipped, … xfailed, … xpassed in … ====
 ```
 
 For the full contributor setup — required tool versions, the fast local

@@ -93,7 +93,7 @@ def _wheel_eval(model_type: str, x: Array, params: dict[str, float]) -> Array:
         ``evaluate`` inside their *timed* fit loops, so those bodies must
         never pay wheel/JSON overhead — per-point array serialization must
         never pollute the timing comparison. The Rust kernels
-        registered in ``crates/spectrafit-models/src/lib.rs::model_from_str``
+        registered in ``crates/spectrafit-models/src/lib.rs::kernel``
         are mathematically identical; that parity is enforced by
         ``tests/unit/oracles/test_wheel_eval.py`` via :func:`_wheel_eval` and
         :func:`wheel_parity_pairs` — NOT by routing the hot path through the
@@ -193,6 +193,12 @@ def linear(x: Array, slope: float, intercept: float) -> Array:
 def quadratic(x: Array, amplitude: float, center: float, offset: float) -> Array:
     r"""Quadratic bowl $A\cdot(x-\mathrm{center})^2 + \mathrm{offset}$."""
     return amplitude * (x - center) ** 2 + offset
+
+
+def polynomial2(x: Array, c0: float, c1: float, c2: float, x0: float) -> Array:
+    r"""Quadratic background $c_0 + c_1 u + c_2 u^2$ with $u = x - x_0$."""
+    u = x - x0
+    return c0 + u * (c1 + c2 * u)
 
 
 def arctan_step(x: Array, amplitude: float, center: float, sigma: float) -> Array:
@@ -302,8 +308,8 @@ def exp_gaussian(
       is safe, and $\mathrm{erfc}(z) \in (1,2)$.
 
     The branches are continuous at ``z = 0``. ``scipy.special.erfcx`` is
-    machine-precision; the Rust kernel uses the identical split with a Cody
-    ``erfcx`` port, so numpy↔Rust parity holds to ~1e-9 even in the extreme tail.
+    machine-precision; the Rust kernel uses the identical split with a port of
+    the same ``erfcx``, so numpy↔Rust parity holds to ~1e-9 even in the extreme tail.
     """
     arg_exp = gamma * (center - x) + 0.5 * (gamma * sigma) ** 2
     z = (center + gamma * sigma * sigma - x) / (_SQRT2 * sigma)
@@ -623,6 +629,117 @@ def exp_over_linear(
     return np.exp(-rate * x) / (lin_const + lin_slope * x)
 
 
+def pci_approx(
+    x: Array,
+    amplitude: float,
+    center: float,
+    sigma: float,
+    asymmetry: float,
+) -> Array:
+    r"""Lorentzian of area ``amplitude`` made asymmetric by post-collision interaction.
+
+    $\frac{A}{\sigma}\frac{S}{\sinh \pi S}\frac{e^{2S\arctan u}}{1+u^2}$ with
+    $u = (x-c)/\sigma$. $S/\sinh(\pi S)$ overflows for large $|S|$, so it is taken together with the
+    exponential.
+    """
+    u = (x - center) / sigma
+    twice = 2.0 * abs(asymmetry)
+    # The angle to the side the line leans to.
+    angle = np.arctan2(1.0, math.copysign(1.0, asymmetry) * u)
+    norm = twice / -math.expm1(-math.pi * twice) if twice > 0.0 else 1.0 / math.pi
+    return amplitude / sigma * norm * np.exp(-twice * angle) / (1.0 + u * u)
+
+
+def exp_conv_exp(
+    x: Array,
+    amplitude: float,
+    center: float,
+    lam1: float,
+    lam2: float,
+) -> Array:
+    r"""Two convolved exponential decays of area ``amplitude``; 0 before the onset ``center``.
+
+    $\lambda_1\lambda_2 e^{-\lambda_< u}(1 - e^{-\Delta u})/\Delta$ with
+    $\Delta = |\lambda_2 - \lambda_1|$, which holds its digits for close rates.
+    """
+    u = np.where(x >= center, x - center, 0.0)
+    slow, gap = min(lam1, lam2), abs(lam2 - lam1)
+    rise = -np.expm1(-gap * u) / gap if gap > 0.0 else u
+    return amplitude * lam1 * lam2 * np.exp(-slow * u) * rise
+
+
+def exp_conv_exp_step(
+    x: Array,
+    amplitude: float,
+    center: float,
+    lam1: float,
+    lam2: float,
+) -> Array:
+    r"""Integral of :func:`exp_conv_exp` from the onset, a step from 0 to ``amplitude``.
+
+    $1 - e^{-\lambda_< u} - \lambda_< e^{-\lambda_< u}(1 - e^{-\Delta u})/\Delta$, since the peak
+    is the difference of its two stages times the faster rate.
+    """
+    u = np.where(x >= center, x - center, 0.0)
+    slow, gap = min(lam1, lam2), abs(lam2 - lam1)
+    rise = -np.expm1(-gap * u) / gap if gap > 0.0 else u
+    return amplitude * (-np.expm1(-slow * u) - slow * np.exp(-slow * u) * rise)
+
+
+def exp_gaussian_left(
+    x: Array,
+    amplitude: float,
+    center: float,
+    sigma: float,
+    gamma: float,
+) -> Array:
+    """Exponentially-modified Gaussian with its tail to low ``x``, :func:`exp_gaussian` mirrored."""
+    return exp_gaussian(center - x, amplitude, 0.0, sigma, gamma)
+
+
+def irf_exp(
+    x: Array,
+    amplitude: float,
+    center: float,
+    sigma: float,
+    tau: float,
+) -> Array:
+    r"""Decay of lifetime $\tau$ behind a Gaussian response: :func:`exp_gaussian` of area $A\tau$."""
+    return exp_gaussian(x, amplitude * tau, center, sigma, 1.0 / tau)
+
+
+def exp_gaussian_step(
+    x: Array,
+    amplitude: float,
+    center: float,
+    sigma: float,
+    gamma: float,
+) -> Array:
+    r"""Integral of :func:`exp_gaussian`, $A\,[\Phi(v) - h(x)/\gamma]$ with $h$ the peak of area 1."""
+    rise = 0.5 * _erfc((center - x) / (_SQRT2 * sigma))
+    return amplitude * (rise - exp_gaussian(x, 1.0, center, sigma, gamma) / gamma)
+
+
+def hill(x: Array, amplitude: float, x_half: float, n: float) -> Array:
+    r"""Hill curve $A/(1 + (x_{1/2}/x)^n)$; for $x \le 0$ its limit at 0."""
+    positive = x > 0.0
+    log = np.log(np.where(positive, x, x_half) / x_half)
+    limit = 0.5 * (1.0 - np.sign(n))
+    with np.errstate(over="ignore"):
+        return amplitude * np.where(positive, 1.0 / (1.0 + np.exp(-n * log)), limit)
+
+
+def logarithmic(x: Array, amplitude: float, x_off: float) -> Array:
+    r"""Shifted natural logarithm $A\ln(x + x_{\mathrm{off}})$, NaN outside its domain."""
+    u = x + x_off
+    return amplitude * np.log(np.where(u > 0.0, u, np.nan))
+
+
+def sinusoid(x: Array, amplitude: float, omega: float, phase: float) -> Array:
+    r"""Sine wave $A\sin(\omega x + \varphi)$."""
+    return amplitude * np.sin(omega * x + phase)
+
+
 # --------------------------------------------------------------------------- #
 # Registry record
 # --------------------------------------------------------------------------- #
@@ -705,6 +822,9 @@ SHAPE_BOUNDS: dict[str, tuple[float, float]] = {
     "nu": (0.5, 200.0),
     "q": (-100.0, 100.0),
     "k": (-50.0, 50.0),
+    "asymmetry": (-50.0, 50.0),
+    "x_half": (1e-6, 1e6),
+    "n": (-50.0, 50.0),
 }
 """Keyed by shape-parameter name. See the module docstring's Note for the rationale.
 
@@ -714,6 +834,8 @@ SHAPE_BOUNDS: dict[str, tuple[float, float]] = {
 - students_t: ``nu``
 - fano/breit_wigner: ``q``
 - asym_ir: ``k``
+- pci_approx: ``asymmetry``
+- hill: ``x_half`` (positive by definition) and ``n``
 """
 
 
@@ -798,6 +920,14 @@ _BUILTIN_MODELS: tuple[PeakModel, ...] = (
         evaluate=quadratic,
         jax_evaluate=jax_kernels.quadratic,
         formula_latex=r"A \cdot (x - c)^2 + \mathrm{offset}",
+    ),
+    PeakModel(
+        key="polynomial2",
+        spectrafit_type="POLYNOMIAL2",
+        param_names=("c0", "c1", "c2", "x0"),
+        evaluate=polynomial2,
+        jax_evaluate=jax_kernels.polynomial2,
+        formula_latex=r"c_0 + c_1 (x - x_0) + c_2 (x - x_0)^2",
     ),
     PeakModel(
         key="arctan_step",
@@ -1041,6 +1171,96 @@ _BUILTIN_MODELS: tuple[PeakModel, ...] = (
         evaluate=exp_over_linear,
         jax_evaluate=jax_kernels.exp_over_linear,
         formula_latex=r"\dfrac{e^{-k x}}{c + m\,x}",
+    ),
+    PeakModel(
+        key="pci_approx",
+        spectrafit_type="PCI_APPROX",
+        param_names=("amplitude", "center", "sigma", "asymmetry"),
+        evaluate=pci_approx,
+        jax_evaluate=jax_kernels.pci_approx,
+        formula_latex=(
+            r"\dfrac{A}{\sigma}\,\dfrac{S}{\sinh \pi S}\,\dfrac{e^{2S\arctan u}}{1+u^2},"
+            r"\quad u=\dfrac{x-c}{\sigma}"
+        ),
+    ),
+    PeakModel(
+        key="exp_conv_exp",
+        spectrafit_type="EXP_CONV_EXP",
+        param_names=("amplitude", "center", "lam1", "lam2"),
+        evaluate=exp_conv_exp,
+        jax_evaluate=jax_kernels.exp_conv_exp,
+        formula_latex=(
+            r"A\,\dfrac{\lambda_1\lambda_2}{\lambda_2-\lambda_1}"
+            r"\left(e^{-\lambda_1 (x-c)}-e^{-\lambda_2 (x-c)}\right),\quad x \ge c"
+        ),
+    ),
+    PeakModel(
+        key="exp_gaussian_left",
+        spectrafit_type="EXP_GAUSSIAN_LEFT",
+        param_names=("amplitude", "center", "sigma", "gamma"),
+        evaluate=exp_gaussian_left,
+        jax_evaluate=jax_kernels.exp_gaussian_left,
+        formula_latex=(
+            r"A\,\dfrac{\gamma}{2}\,e^{\gamma(x-c)+\frac{(\gamma\sigma)^2}{2}}"
+            r"\,\mathrm{erfc}\!\left(\dfrac{x-c+\gamma\sigma^2}{\sigma\sqrt{2}}\right)"
+        ),
+    ),
+    PeakModel(
+        key="irf_exp",
+        spectrafit_type="IRF_EXP",
+        param_names=("amplitude", "center", "sigma", "tau"),
+        evaluate=irf_exp,
+        jax_evaluate=jax_kernels.irf_exp,
+        formula_latex=(
+            r"\dfrac{A}{2}\,e^{\frac{\sigma^2}{2\tau^2}-\frac{x-c}{\tau}}"
+            r"\,\mathrm{erfc}\!\left(\dfrac{\sigma/\tau-(x-c)/\sigma}{\sqrt{2}}\right)"
+        ),
+    ),
+    PeakModel(
+        key="exp_conv_exp_step",
+        spectrafit_type="EXP_CONV_EXP_STEP",
+        param_names=("amplitude", "center", "lam1", "lam2"),
+        evaluate=exp_conv_exp_step,
+        jax_evaluate=jax_kernels.exp_conv_exp_step,
+        formula_latex=(
+            r"A\left[1-\dfrac{\lambda_2 e^{-\lambda_1 (x-c)}-\lambda_1 e^{-\lambda_2 (x-c)}}"
+            r"{\lambda_2-\lambda_1}\right],\quad x \ge c"
+        ),
+    ),
+    PeakModel(
+        key="exp_gaussian_step",
+        spectrafit_type="EXP_GAUSSIAN_STEP",
+        param_names=("amplitude", "center", "sigma", "gamma"),
+        evaluate=exp_gaussian_step,
+        jax_evaluate=jax_kernels.exp_gaussian_step,
+        formula_latex=(
+            r"A\left[\Phi(v)-e^{\frac{a^2}{2}-a v}\,\Phi(v-a)\right],"
+            r"\quad v=\dfrac{x-c}{\sigma},\ a=\gamma\sigma"
+        ),
+    ),
+    PeakModel(
+        key="hill",
+        spectrafit_type="HILL",
+        param_names=("amplitude", "x_half", "n"),
+        evaluate=hill,
+        jax_evaluate=jax_kernels.hill,
+        formula_latex=r"\dfrac{A}{1+(x_{1/2}/x)^n}",
+    ),
+    PeakModel(
+        key="logarithmic",
+        spectrafit_type="LOGARITHMIC",
+        param_names=("amplitude", "x_off"),
+        evaluate=logarithmic,
+        jax_evaluate=jax_kernels.logarithmic,
+        formula_latex=r"A \ln(x + x_{\mathrm{off}})",
+    ),
+    PeakModel(
+        key="sinusoid",
+        spectrafit_type="SINUSOID",
+        param_names=("amplitude", "omega", "phase"),
+        evaluate=sinusoid,
+        jax_evaluate=jax_kernels.sinusoid,
+        formula_latex=r"A \sin(\omega x + \varphi)",
     ),
 )
 """The built-in model catalogue as pure data; `voigt` is a frozen copy of

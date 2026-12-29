@@ -9,6 +9,10 @@
 #
 # CI validator: .claude/skills/scripts/validate_index.py (json-schema + anchor existence).
 # Edit by hand. Every change is auditable.
+#
+# `loom:*` names an optional private plugin of the maintainers, and `verifier`, `mechanism-first`
+# and `agentic-engineer` are their own agents. Without them do the step yourself: brainstorm,
+# debug, plan the work or verify as the skill describes it.
 
 schema_version: 1
 
@@ -68,9 +72,9 @@ skills:
         - pre-merge-pyO3.sh
         - enforce-perf-accuracy.sh
     composes_with:
-      - superpowers:test-driven-development
-      - superpowers:verification-before-completion
-      - superpowers:systematic-debugging
+      - write the failing test first
+      - agent verifier
+      - 'loom:debug (numerics: agent mechanism-first)'
     absorbs:
       - spectrafit-solver
       - spectrafit-bindings
@@ -94,9 +98,9 @@ skills:
         - contract-sync-reminder.sh
         - pre-merge-schema-sync.sh
     composes_with:
-      - superpowers:test-driven-development
-      - superpowers:verification-before-completion
-      - superpowers:systematic-debugging
+      - write the failing test first
+      - agent verifier
+      - 'loom:debug (numerics: agent mechanism-first)'
     absorbs:
       - spectrafit-schemas
       - spectrafit-tests
@@ -117,8 +121,8 @@ skills:
         - enforce-render-boundary.sh
         - frontend-soft-freeze.sh
     composes_with:
-      - superpowers:test-driven-development
-      - superpowers:verification-before-completion
+      - write the failing test first
+      - agent verifier
       - cupertino-council
     absorbs:
       - spectrafit-devboard
@@ -138,7 +142,7 @@ skills:
         - pre-merge-perf-baseline.sh
         - enforce-perf-accuracy.sh
     composes_with:
-      - superpowers:verification-before-completion
+      - agent verifier
       - ground-truth
     absorbs:
       - ground-truth
@@ -156,7 +160,7 @@ skills:
         - "TypeScript / React (`web/`)"
       hooks: []
     composes_with:
-      - superpowers:brainstorming
+      - loom:brainstorm
     absorbs:
       - one-more-thing
       - boring-to-brilliant
@@ -173,8 +177,8 @@ skills:
         - "1. MCP & Tool Execution Matrix (WHICH-TOOL-WHEN)"
       hooks: []
     composes_with:
-      - superpowers:writing-skills
-      - superpowers:writing-plans
+      - agent agentic-engineer
+      - loom:work-packages
     absorbs:
       - skill-generator
       - agent-generator
@@ -191,33 +195,32 @@ skills:
     anchors:
       claude_md_sections:
         - "1. MCP & Tool Execution Matrix (WHICH-TOOL-WHEN)"
-      # Empty since 2026-09-22: this skill anchored to the two ADR hooks, which
+      # Empty: this skill anchored to the two ADR hooks, which
       # left with the decision logs they guarded. The key stays because the
       # schema requires it, and an honest empty list beats a stale reference.
       hooks: []
     composes_with:
-      - superpowers:dispatching-parallel-agents
-      - superpowers:executing-plans
+      - Workflow tool, only with the owner's yes
+      - loom:work-on-bead
     absorbs:
       - cycle-close
 
   - name: semantic-debugging
     stream: [meta, crosscut]
     description: |
-      Process-first work conductor. Holds the trunk (the goal) in a committed
+      Process-first work conductor. Holds the trunk (the goal) in a written
       ledger, classifies every find (failure-kind + branch-verdict), dispatches
-      instance bugs to systematic-debugging and class bugs to BPDD, and forces
+      instance bugs to loom:debug and class bugs to BPDD, and forces
       convergence. Introduces Invariant T (trunk convergence).
     anchors:
       claude_md_sections:
         - "1. MCP & Tool Execution Matrix (WHICH-TOOL-WHEN)"  # weak match: no CLAUDE.md heading covers a skill catalog since it moved to INDEX.yaml
-      hooks:
-        - guard-ledger-freshness.sh
+      hooks: []
     composes_with:
-      - superpowers:systematic-debugging
+      - 'loom:debug (numerics: agent mechanism-first)'
       - big-picture-driven-development
       - andon-loop
-      - superpowers:verification-before-completion
+      - agent verifier
     absorbs: []
 
   - name: big-picture-driven-development
@@ -235,9 +238,9 @@ skills:
       hooks:
         - suggest-discovery-enrichment.sh
     composes_with:
-      - superpowers:test-driven-development
-      - superpowers:verification-before-completion
-      - superpowers:brainstorming
+      - write the failing test first
+      - agent verifier
+      - loom:brainstorm
       - verification
       - andon-loop
     absorbs: []

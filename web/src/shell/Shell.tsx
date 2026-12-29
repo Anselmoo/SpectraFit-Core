@@ -24,14 +24,14 @@ import { LivenessBanner } from "./LivenessBanner";
 import { Tabs, TabPanel } from "../ui/Tabs";
 import faviconSvgRaw from "../../public/favicon.svg?raw";
 
-// The shared brand SVG has no intrinsic size (viewBox only) — inject an
-// explicit width/height so it renders at this header's 26x26 footprint
-// without needing wrapper CSS. See the brand-mark comment below for why
-// this is a `?raw` import rather than a plain <img src>.
-const BRAND_MARK_SVG = faviconSvgRaw.replace(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">',
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="26" height="26">',
-);
+// The shared brand SVG is 64x64; show it at this header's 26x26 footprint. It
+// becomes part of the page, so its ids (one or two letters, for the gradients)
+// get a prefix that no other element uses. See the brand-mark comment below for
+// why this is a `?raw` import rather than a plain <img src>.
+const BRAND_MARK_SVG = faviconSvgRaw
+  .replace('width="64" height="64"', 'width="26" height="26"')
+  .replace(/\bid="([a-z]+)"/g, 'id="brand-$1"')
+  .replace(/url\(#([a-z]+)\)/g, "url(#brand-$1)");
 
 export function Shell({ report }: { report: BenchReport }): ReactElement {
   const [dest, setDest] = useState<DestId>(() => destinationFromHash(window.location.hash));
@@ -72,27 +72,20 @@ export function Shell({ report }: { report: BenchReport }): ReactElement {
       {/* Honest disclosure when the served run is partial (no timing / no θ). */}
       <CompletenessBanner report={report} />
 
-      {/* Warn when the dev stack is unreachable or a newer run is available (G13). */}
+      {/* Warn when the dev stack is unreachable or a newer run is available. */}
       <LivenessBanner report={report} />
 
-      {/* Underline-only destination nav — ported from the design handbook's
-          navigation Tabs component (see web/src/ui/Tabs.tsx header for the
-          full provenance note). Replaces the former filled-pill segmented
-          control; nav.ts's DestId/hash-routing/destinationFromHash logic
-          below is unchanged, only the control rendering it is new.
+      {/* Underline-only destination nav, see web/src/ui/Tabs.tsx.
 
-          Brand mark: a single shared glyph (gear-ring + wave, blue-glass
-          rendering) used everywhere, rather than separate hand-drawn marks
-          per surface, imported raw from
+          Brand mark: a single shared glyph (the curve as a window in a gear,
+          on the core blue) used everywhere, rather than separate
+          hand-drawn marks per surface, imported raw from
           public/favicon.svg rather than hand-duplicated a third time, so
           there is exactly one file to ever edit. `?raw` (not a plain <img
           src="/favicon.svg">) because the standalone offline report.html
           bundle (vite-plugin-singlefile) does not copy sibling static
           assets — a raw string import gets inlined into the JS bundle
-          itself, so this resolves in every build mode. width/height are
-          injected into the imported markup below since the shared SVG has
-          no intrinsic size (only a viewBox), matching this mark's original
-          26x26 footprint in the header. */}
+          itself, so this resolves in every build mode. */}
       {/* S6: real <header> landmark (was a bare <nav>, so there was no header
           landmark at all — measured header=0). Width/max-width moved up from
           nav so the visual result is unchanged. */}
@@ -156,7 +149,7 @@ export function Shell({ report }: { report: BenchReport }): ReactElement {
             flex: 1,
             // Standing is now a data-table landing (the facts masthead + per-backend
             // table), so it needs the wide layout like Evidence — the narrow editorial
-            // width clipped the table and tripped the R4 horizontal-overflow guard.
+            // width clipped the table and tripped the horizontal-overflow guard.
             maxWidth:
               dest === "evidence" || dest === "standing"
                 ? "var(--layout-content)"

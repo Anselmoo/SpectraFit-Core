@@ -1,9 +1,8 @@
-"""EF-PY-13: W2d in UNKNOWN/no-cache state must CAP the rung.
+"""W2d in UNKNOWN/no-cache state must CAP the rung.
 
 The solver-output oracle (W2d) verifies that spectrafit's fitted params + σ
-match scipy.optimize.least_squares — a value-oracle wire. On a fresh checkout
-with no .pytest_cache, the lastfailed cache is absent, so _test_state returns
-UNKNOWN and _status_for maps that to "skipped".
+match scipy.optimize.least_squares — a value-oracle wire. Without a record of the audit
+tests it reports "skipped".
 
 Prior to the fix, "skipped" on W2d was soft-capping (prevented RUNG_4/5 but
 allowed RUNG_3). The fix promotes W2d UNKNOWN to CAPPING — treated the same
@@ -18,7 +17,6 @@ at RUNG_3 that "skipped" provides via the value_wire_skipped guard.
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import patch
 
 from oracles.audit.runner import _compute_rung
 from oracles.audit.wires import wire_w2d_solver_output_oracle
@@ -54,18 +52,16 @@ _RUNG4_BASE: dict[str, WireStatus] = {
 # ---------------------------------------------------------------------------
 
 
-def test_w2d_no_cache_returns_skipped_status(tmp_path: Path) -> None:
-    """Without a lastfailed cache, wire_w2d returns 'skipped' (no pass-by-absence)."""
-    absent = tmp_path / "nonexistent_cache"
-    with patch("oracles.audit.wires._LASTFAILED_CACHE", absent):
-        results = wire_w2d_solver_output_oracle()
+def test_w2d_no_cache_returns_skipped_status() -> None:
+    """Without a record of the tests, wire_w2d returns 'skipped' (no pass-by-absence)."""
+    results = wire_w2d_solver_output_oracle()
     assert len(results) == 1
     assert results[0].wire_id == "W2d"
     assert results[0].status == "skipped"
 
 
 # ---------------------------------------------------------------------------
-# EF-PY-13: W2d "skipped" (UNKNOWN cache) must cap the rung
+# W2d "skipped" (UNKNOWN cache) must cap the rung
 # ---------------------------------------------------------------------------
 
 
@@ -108,15 +104,13 @@ def test_w2d_fail_caps_rung_at_rung2() -> None:
     assert rung == CredibilityRung.RUNG_2
 
 
-def test_w2d_unknown_via_absent_cache_caps_rung(tmp_path: Path) -> None:
-    """Full integration: absent cache file → W2d UNKNOWN → rung caps at RUNG_2.
+def test_w2d_unknown_via_absent_cache_caps_rung() -> None:
+    """No record of the tests → W2d UNKNOWN → rung caps at RUNG_2.
 
     Exercises the full wire → _compute_rung pipeline so the fix is tested
     end-to-end, not just at the _compute_rung level.
     """
-    absent = tmp_path / "nonexistent_cache"
-    with patch("oracles.audit.wires._LASTFAILED_CACHE", absent):
-        w2d_wires = wire_w2d_solver_output_oracle()
+    w2d_wires = wire_w2d_solver_output_oracle()
 
     # Build a full rung-4-worthy wire list with the fresh-checkout W2d.
     full_wires = _wires(_RUNG4_BASE) + w2d_wires

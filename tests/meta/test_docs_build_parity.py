@@ -14,7 +14,7 @@ untracked, and listed in `zensical.toml`'s `nav` -- did not exist when
 The failure that produced is worth stating, because it is not the obvious one.
 A nav entry whose file is missing cannot be resolved to a built URL, so the raw
 `.md` path is emitted into the nav of *every* page. The link checker then
-reports a broken internal link on all of them -- 66 in GitLab pipeline 368757 --
+reports a broken internal link on all of them -- 66 in one pipeline --
 on pages that never mention NIST. The local `poe docs_build` cannot catch it:
 it renders the file, and it does not run the link checker.
 """
@@ -82,7 +82,7 @@ def test_ci_runs_generators_before_zensical_build(surface: Path) -> None:
     step would still satisfy that test while reproducing exactly the
     site-wide nav corruption described in this module's docstring (a nav
     entry whose file is not yet on disk when `zensical build` runs -- 66
-    broken links, pipeline 368757). This test checks order instead.
+    broken links). This test checks order instead.
     """
     path = ROOT / surface
     text = path.read_text()
@@ -112,3 +112,25 @@ def test_ci_runs_generators_before_zensical_build(surface: Path) -> None:
         "(see this module's docstring). Move it above the `zensical build` "
         "step."
     )
+
+
+def test_wire_compatibility_page_exists_and_is_linked_from_architecture() -> None:
+    """The page on the wire format is there, in the nav and linked, and names every error kind."""
+    page = ROOT / "docs/reference/wire-compatibility.md"
+    text = page.read_text(encoding="utf-8")
+    linked = re.findall(
+        r"\]\((docs/[^)#]+)",
+        (ROOT / "ARCHITECTURE.md").read_text(encoding="utf-8"),
+    )
+    assert page.relative_to(ROOT).as_posix() in linked
+    assert '"reference/wire-compatibility.md"' in (ROOT / "zensical.toml").read_text("utf-8")
+    for kind in ("invalid_envelope", "unsupported_wire_major", "unknown_schema_hash"):
+        assert f"`{kind}`" in text, kind
+    assert "`unmigratable_schema`" in text
+
+
+@pytest.mark.parametrize("surface", [".gitlab/30-test.yml", ".github/workflows/ci.yml"])
+def test_ci_checks_the_wire_schemas(surface: str) -> None:
+    """The feature is off by default, so the workspace-wide test run skips the schema check."""
+    command = r"^(?!\s*#).*\bcargo test -p spectrafit-types --features schema\b"
+    assert re.search(command, (ROOT / surface).read_text(encoding="utf-8"), re.MULTILINE)

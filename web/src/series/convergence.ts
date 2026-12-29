@@ -8,7 +8,7 @@ export function convSeries(f:Featured, solverIds:string[]):ConvLine[] {
 }
 
 // ---------------------------------------------------------------------------
-// Convergence to the KNOWN ground truth — the REAL metric (Invariant V, Phase 4).
+// Convergence to the KNOWN ground truth — the REAL metric (Invariant V).
 //
 // spectrafit's faer LM driver now records the free-parameter vector θ at every
 // accepted iteration (FitResult.params_history), so the benchmark engine computes

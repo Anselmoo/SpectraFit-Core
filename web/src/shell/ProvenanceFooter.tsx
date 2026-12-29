@@ -3,11 +3,11 @@
  * editorial columns (Standing / Audit). Reads real contract fields:
  *   - run id         ← manifest.pinned.runId  (the pinned-baseline run)
  *   - schema ver     ← report.schemaVersion
- *   - gitCommit      ← report.gitCommit        (short hash, Wave B1)
- *   - gitBranch      ← report.gitBranch         (branch name, Wave B1)
- *   - runTimestampUnix ← report.runTimestampUnix (human timestamp, Wave B1)
- * Not rendered on Evidence (it scrolls). Composition close (Ive) + warmth (Kare).
- * Git fields are gated-on-present (Tog): absent fields emit nothing, never "null".
+ *   - gitCommit      ← report.gitCommit        (short hash)
+ *   - gitBranch      ← report.gitBranch         (branch name)
+ *   - runTimestampUnix ← report.runTimestampUnix (human timestamp)
+ * Not rendered on Evidence (it scrolls). Composition close + warmth.
+ * Git fields are gated-on-present: absent fields emit nothing, never "null".
  */
 import type { ReactElement } from "react";
 import type { BenchReport } from "../contract";
@@ -26,7 +26,7 @@ export function ProvenanceFooter({ report }: { report: BenchReport }): ReactElem
   const gitCommit: string | null = report.gitCommit ?? null;
   const gitBranch: string | null = report.gitBranch ?? null;
   const runTimestampUnix: number | null = report.runTimestampUnix ?? null;
-  // G5 disclosure: paths the presentation sanitizer coerced to 0.0 when this
+  // Paths the presentation sanitizer coerced to 0.0 when this
   // report was written — non-empty means some rendered zeros are suppressions,
   // not measurements.
   const sanitizedPaths: string[] = report.manifest?.sanitizedValuePaths ?? [];
@@ -38,13 +38,13 @@ export function ProvenanceFooter({ report }: { report: BenchReport }): ReactElem
     <footer className="prov-footer">
       {/* manifest.pinned.runId is the PINNED-BASELINE run — a different run than
           the one rendered (the masthead dates THIS run). Label it so the two
-          cannot be confused (G20). */}
+          cannot be confused. */}
       <span title="The pinned perf-baseline run (speedup = 1.0 reference), not the rendered run">
         pinned baseline: {runId}
       </span>
       <span aria-hidden> · </span>
       <span>schema {schema}</span>
-      {/* G5: sanitize-suppression disclosure — gated-on-present (Tog) */}
+      {/* Sanitize-suppression disclosure — gated-on-present */}
       {sanitizedPaths.length > 0 && (
         <>
           <span aria-hidden> · </span>
@@ -56,7 +56,7 @@ export function ProvenanceFooter({ report }: { report: BenchReport }): ReactElem
           </span>
         </>
       )}
-      {/* Git commit short hash — gated-on-present (Tog) */}
+      {/* Git commit short hash — gated-on-present */}
       {gitCommit != null && (
         <>
           <span aria-hidden> · </span>
@@ -68,7 +68,7 @@ export function ProvenanceFooter({ report }: { report: BenchReport }): ReactElem
           </span>
         </>
       )}
-      {/* Git branch — gated-on-present (Tog) */}
+      {/* Git branch — gated-on-present */}
       {gitBranch != null && (
         <>
           <span aria-hidden> · </span>
@@ -80,7 +80,7 @@ export function ProvenanceFooter({ report }: { report: BenchReport }): ReactElem
           </span>
         </>
       )}
-      {/* Human-readable run timestamp — gated-on-present (Tog) */}
+      {/* Human-readable run timestamp — gated-on-present */}
       {runTimestampUnix != null && (
         <>
           <span aria-hidden> · </span>

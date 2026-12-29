@@ -90,6 +90,8 @@ export const CONTRACT_LEAVES: string[] = [
   "inference.config.alphaSpeed",
   "inference.config.coverageNominal",
   "inference.config.minPulls",
+  "inference.config.calibrationRepeats",
+  "inference.config.calibrationSeed",
   "inference.cases[].caseId",
   "inference.cases[].speedupCi",
   "inference.cases[].deltaR2Ci",
@@ -111,6 +113,11 @@ export const CONTRACT_LEAVES: string[] = [
   "inference.calibration.alpha",
   "inference.calibration.passed",
   "inference.calibration.skipped",
+  "inference.calibration.nFits",
+  "inference.calibration.cases",
+  "inference.calibration.casesWithoutNoise",
+  "inference.calibration.fitsWithoutErrors",
+  "inference.calibration.valuesWithoutError",
 
   // inference.speedInference — SpeedInferenceResult (W11)
   "inference.speedInference.geomeanSpeedup",
@@ -207,11 +214,11 @@ export const CONTRACT_LEAVES: string[] = [
   "suite[].winner",
   "suite[].regression",
 
-  // Wave B1 — code-provenance + winner-why fields
+  // Code-provenance + winner-why fields
   "analyzed[].modelSourceFile",
   "analyzed[].modelFormula",
 
-  // Track 3 — constraint structure for the FX/TI constrained-fit showcase
+  // Constraint structure for the FX/TI constrained-fit showcase
   "analyzed[].fixedParams",
   "analyzed[].exprEdges",
   "suite[].winnerReason",
@@ -220,10 +227,12 @@ export const CONTRACT_LEAVES: string[] = [
   "suite[].m.*.redChi2Weighted",
   "suite[].m.*.metricUndefinedReason",
 
-  // Wave B1 — run git-provenance fields (BenchReport root)
+  // Run git-provenance fields (BenchReport root)
   "gitCommit",
   "gitBranch",
   "runTimestampUnix",
+  "runFinishedUnix",
+  "gitChangedFiles",
 ];
 
 // ---------------------------------------------------------------------------
@@ -256,14 +265,14 @@ export const COVERAGE: Record<string, string> = {
   "manifest.gateState": "rendered:shell/Standing gate verdict badge",
   "manifest.saturatedCategories": "rendered:panels/bodies/evidenceOverview saturationBody (saturated-category chips)",
   "manifest.nonfiniteDr2CaseIds": "ignored: gate-input (fails the python accuracy gate; gateState carries the verdict to the UI — case ids available via /api/v1/report)",
-  "manifest.sanitizedValuePaths": "rendered:shell/ProvenanceFooter (G5 disclosure — count of non-finite values coerced to 0.0, paths in the title attribute)",
+  "manifest.sanitizedValuePaths": "rendered:shell/ProvenanceFooter (disclosure — count of non-finite values coerced to 0.0, paths in the title attribute)",
   "manifest.pinned.runId": "rendered:shell/ProvenanceFooter (Standing + Audit provenance line, labeled 'pinned baseline')",
   "manifest.pinned.recordedAt": "rendered: panels/registry reproduceCard (recorded-at row)",
   "manifest.pinned.geomeanSpeedupVsBaseline": "rendered: panels/bodies/methods pinnedBaselineCard (pinned-vs-current geomean)",
   "manifest.pinned.nCases": "rendered: panels/registry reproduceCard (cases row)",
 
   // ---- trustBlock ----
-  // Unit 5: Audit destination removed. trustBlock fields are still rendered on the
+  // Audit destination removed. trustBlock fields are still rendered on the
   // Standing validation-scope card (renderTruthCard) and in the facts-masthead; the
   // detailed wire matrix + NIST table are served via GET /api/v1/trust (ledger-only).
   "trustBlock.rung": "rendered:shell/Standing facts-landing card (verification-completeness level)",
@@ -297,7 +306,7 @@ export const COVERAGE: Record<string, string> = {
   "panels[].layout.height": "rendered:panels directly (PanelSpec grid sizing hint)",
 
   // ---- inference ----
-  // Unit 5: cherryPickCard moved to ledger-only (not in the PANELS registry anymore).
+  // cherryPickCard moved to ledger-only (not in the PANELS registry anymore).
   "inference.config.equivalenceMargin": "rendered:panels/bodies/evidenceOverview accuracyParityBody (TOST margin in equivalence panel)",
   "inference.config.bootstrapB": "ignored:ledger-only (cherryPickCard removed from UI; rendered body still importable but not in registry)",
   "inference.config.seed": "ignored:ledger-only (cherryPickCard removed from UI; rendered body still importable but not in registry)",
@@ -306,6 +315,8 @@ export const COVERAGE: Record<string, string> = {
   "inference.config.alphaSpeed": "ignored: internal (Bonferroni α copied from InferenceConfig into SpeedInferenceResult.alpha; the web reads that copy, not the config field)",
   "inference.config.coverageNominal": "ignored: internal (nominal coverage value stored in CalibrationResult.nominal; InferenceConfig copy not directly read by the web)",
   "inference.config.minPulls": "ignored: internal (threshold used by Python engine; web reads CalibrationResult.skipped instead)",
+  "inference.config.calibrationRepeats": "ignored: internal (fits per case; recorded so that a run can be repeated)",
+  "inference.config.calibrationSeed": "ignored: internal (base of the noise; recorded so that a run can be repeated)",
   "inference.cases[].caseId": "rendered:plots/ciIntervalPlot (case axis label)",
   "inference.cases[].speedupCi": "rendered:plots/ciIntervalPlot (per-case speedup CI)",
   "inference.cases[].deltaR2Ci": "rendered:plots/ciIntervalPlot (per-case Δr² CI)",
@@ -316,10 +327,10 @@ export const COVERAGE: Record<string, string> = {
   "inference.winnerStability": "rendered:plots/winner (bootstrap stability bar chart)",
 
   // ---- inference.calibration (W10) ----
-  // Unit 5: Audit destination removed. W10/W11 detail is ledger-only via /api/v1/trust.
+  // Audit destination removed. W10/W11 detail is ledger-only via /api/v1/trust.
   // Standing renderTruthCard still reads .skipped to decide the "not exercised" note.
   "inference.calibration.n": "ignored: internal (pull count; gate input; CalibrationResult.passed is the rendered verdict)",
-  "inference.calibration.coverage": "ignored:ledger-only (W10 detail removed with Audit UI; available via /api/v1/trust)",
+  "inference.calibration.coverage": "rendered:shell/EvidenceVerdict and Standing (named with its number when the check failed)",
   "inference.calibration.coverageCiLo": "ignored:ledger-only (W10 detail removed with Audit UI; available via /api/v1/trust)",
   "inference.calibration.coverageCiHi": "ignored:ledger-only (W10 detail removed with Audit UI; available via /api/v1/trust)",
   "inference.calibration.nominal": "ignored:ledger-only (W10 detail removed with Audit UI; available via /api/v1/trust)",
@@ -329,9 +340,14 @@ export const COVERAGE: Record<string, string> = {
   "inference.calibration.alpha": "ignored:ledger-only (W10 detail removed with Audit UI; available via /api/v1/trust)",
   "inference.calibration.passed": "rendered:panels/bodies/standing renderTruthCard (W10 pass/fail in scope card when exercised)",
   "inference.calibration.skipped": "rendered:panels/bodies/standing renderTruthCard (w10Present=false when skipped — routes to 'not exercised' note)",
+  "inference.calibration.nFits": "rendered:panels/bodies/standing (total of the fits, beside the coverage)",
+  "inference.calibration.cases": "ignored: internal (in gate --json)",
+  "inference.calibration.casesWithoutNoise": "rendered:panels/bodies/standing (beside the coverage)",
+  "inference.calibration.fitsWithoutErrors": "rendered:panels/bodies/standing (count and reason beside the coverage)",
+  "inference.calibration.valuesWithoutError": "rendered:panels/bodies/standing (beside the coverage)",
 
   // ---- inference.speedInference (W11) ----
-  // Unit 5: Audit destination removed. W11 detail is ledger-only via /api/v1/trust.
+  // Audit destination removed. W11 detail is ledger-only via /api/v1/trust.
   "inference.speedInference.geomeanSpeedup": "rendered:panels/bodies/standing renderTruthCard (W11 geomean speedup in scope card when exercised)",
   "inference.speedInference.ciLo": "rendered:panels/bodies/standing renderTruthCard (W11 CI lower bound in scope card when exercised)",
   "inference.speedInference.ciHi": "rendered:panels/bodies/standing renderTruthCard (W11 CI upper bound in scope card when exercised)",
@@ -361,8 +377,8 @@ export const COVERAGE: Record<string, string> = {
   "analyzed[].corr": "rendered:plots/conditioning (correlation matrix heatmap)",
   "analyzed[].peaks[].label": "rendered:plots/peaks (peak contribution label)",
   "analyzed[].peaks[].y": "rendered:plots/peaks (peak contribution curve)",
-  "analyzed[].multidim": "rendered:panels/bodies/multidimShowcase (G18 — N-D projection heatmap + recovered peak params, sec-showcase)",
-  "analyzed[].globalFit": "rendered:panels/bodies/globalFitShowcase (G18 — joint-fit slices + amplitude kinetics, sec-showcase)",
+  "analyzed[].multidim": "rendered:panels/bodies/multidimShowcase (N-D projection heatmap + recovered peak params, sec-showcase)",
+  "analyzed[].globalFit": "rendered:panels/bodies/globalFitShowcase (joint-fit slices + amplitude kinetics, sec-showcase)",
 
   // ---- analyzed[].nestedAdequacy — NestedAdequacy (W9) ----
   "analyzed[].nestedAdequacy.trueOrder": "rendered:panels/bodies/nestedAdequacy (true order m* verdict header + delta table labels)",
@@ -396,7 +412,7 @@ export const COVERAGE: Record<string, string> = {
   "analyzed[].profiles.*.historySource": "rendered:plots/convergence (dotted-line provenance flag)",
   "analyzed[].profiles.*.thetaDistance": "rendered:plots/convergence (real convergence-to-truth θ-distance line)",
   "analyzed[].profiles.*.timing.*": "rendered:plots/timing (timing distribution box plot)",
-  "analyzed[].profiles.*.accuracy.*": "rendered:panels/bodies/evidenceCase accuracyBody (reduced-χ² distribution box plot per backend, EF-BIND-12)",
+  "analyzed[].profiles.*.accuracy.*": "rendered:panels/bodies/evidenceCase accuracyBody (reduced-χ² distribution box plot per backend)",
   "analyzed[].profiles.*.summary.*": "rendered:chrome/metricsTable (r², χ²_red, RMSE, speedup, iters) + plots/iterations (nIter bar) + series/infoCriteria (aic/bic/dAIC/dBIC/mae → info-criteria panel)",
   "analyzed[].profiles.*.paramErr": "rendered:plots/recovery (per-parameter fit error bars)",
   "analyzed[].profiles.*.ecdfResid": "rendered:plots/residualQQ (QQ normality plot — fallback residual source)",
@@ -426,23 +442,25 @@ export const COVERAGE: Record<string, string> = {
   "suite[].winner": "rendered:chrome/SuiteTable (winner column)",
   "suite[].regression": "rendered:chrome/SuiteTable (row color + regression flag)",
 
-  // Wave B1 — code-provenance + winner-why
+  // Code-provenance + winner-why
   "analyzed[].modelSourceFile": "rendered:panels/bodies/codeProvenance (kernel source file path in code-provenance panel)",
   "analyzed[].modelFormula": "rendered:panels/bodies/codeProvenance (LaTeX formula string in code-provenance panel)",
 
-  // Track 3 — constraint structure for the FX/TI constrained-fit showcase
+  // Constraint structure for the FX/TI constrained-fit showcase
   "analyzed[].fixedParams": "rendered:panels/bodies/constraintShowcase (per-node fixed-param names for FX showcase panels)",
   "analyzed[].exprEdges": "rendered:panels/bodies/constraintShowcase (tied-param expression edges for TI showcase panels)",
   "suite[].winnerReason": "rendered:panels/bodies/codeProvenance (winner-why sentence prominently in code-provenance panel)",
   "suite[].m.*.convergenceEfficiency": "rendered:panels/bodies/codeProvenance (per-backend convergence efficiency in supporting signals)",
   "suite[].m.*.illConditioned": "rendered:panels/bodies/codeProvenance (per-backend ill-conditioned flag in supporting signals)",
-  "suite[].m.*.redChi2Weighted": "ignored: deferred (σ-weighted reduced-χ²; no panel renders it yet — Wave B2)",
-  "suite[].m.*.metricUndefinedReason": "ignored: deferred (metric-undefined explanation; rendered when redChi2Weighted is surfaced — Wave B2)",
+  "suite[].m.*.redChi2Weighted": "ignored: deferred (σ-weighted reduced-χ²; no panel renders it yet)",
+  "suite[].m.*.metricUndefinedReason": "ignored: deferred (metric-undefined explanation; rendered when redChi2Weighted is surfaced)",
 
-  // Wave B1 — run git-provenance fields
+  // Run git-provenance fields
   "gitCommit": "rendered:shell/ProvenanceFooter (git commit short hash, gated-on-present)",
   "gitBranch": "rendered:shell/ProvenanceFooter (git branch name, gated-on-present)",
   "runTimestampUnix": "rendered:shell/ProvenanceFooter (human-readable run timestamp, gated-on-present)",
+  "runFinishedUnix": "ignored: internal (the audit counts a test only if it began later)",
+  "gitChangedFiles": "ignored: internal (the audit counts no test for a run on changed files)",
 };
 
 // ---------------------------------------------------------------------------
@@ -469,7 +487,7 @@ describe("contract coverage manifest", () => {
     }
   });
 
-  it("the showcase fields are classified rendered (G18 restored the renderers)", () => {
+  it("the showcase fields are classified rendered", () => {
     expect(COVERAGE["analyzed[].multidim"]).toMatch(/^rendered:/);
     expect(COVERAGE["analyzed[].globalFit"]).toMatch(/^rendered:/);
   });

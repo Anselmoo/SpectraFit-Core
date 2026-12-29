@@ -2,7 +2,7 @@
 
 This example demonstrates spectrafit_core's native N-dimensional fitting
 path: a single ``gaussian_nd`` model node fit jointly across a genuinely
-3-D coordinate space. As of SP-2, the dimensionality ``D`` is **inferred**
+3-D coordinate space. The dimensionality ``D`` is **inferred**
 from the node's indexed ``center_0``/``center_1``/``center_2`` parameters
 -- there is no separate dimension field or ``MeasurementData3D`` class. A
 D-dimensional data point is simply a coordinate row of length ``D``, and

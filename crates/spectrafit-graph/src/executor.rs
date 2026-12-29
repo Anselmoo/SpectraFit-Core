@@ -4,14 +4,18 @@
 //! All public functions are generic over a pre-compiled graph so the caller
 //! can amortise compilation cost (e.g. in the solver loop).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use nalgebra::DMatrix;
 use rayon::prelude::*;
+use spectrafit_models::primitive::{Points, Primitive};
+use spectrafit_models::Tangent;
 use spectrafit_types::CoreError;
+use std::ops::Range;
 
-use crate::compiler::CompiledGraph;
+use crate::compiler::{CompiledGraph, NodeEntry};
 use crate::error::GraphError;
+use crate::operators::{components, first_refusal, pass, Asked, Columns, Operators};
 
 // Rayon dispatch thresholds.
 //
@@ -28,13 +32,23 @@ use crate::error::GraphError;
 const POINTS_PER_THREAD_CUTOFF: usize = 512;
 const MIN_TOTAL_WORK_CUTOFF: usize = 1_500_000;
 
+/// Number of points a node is asked for at a time: few enough for a buffer on the stack, enough
+/// that the choice of the node costs nothing per point. The blocks are what the threads share out;
+/// neither they nor the threads change a number.
+const BLOCK_POINTS: usize = 256;
+
 /// Decide whether a point-wise kernel should use rayon.
 ///
 /// Returns `true` only when both conditions hold:
 /// - `n_points >= 512 * n_threads` — each worker gets a large enough chunk
 /// - `n_points * work_per_point >= 1_500_000` — dispatch overhead is amortised
 #[inline]
-fn should_parallel(n_points: usize, work_per_point: usize) -> bool {
+pub(crate) fn should_parallel(n_points: usize, work_per_point: usize) -> bool {
+    // Checked before `current_num_threads()`, so a sequential scope never
+    // touches (or lazily builds) a Rayon pool.
+    if sequential_active() {
+        return false;
+    }
     let n_threads = rayon::current_num_threads();
     if n_threads <= 1 {
         return false;
@@ -45,6 +59,48 @@ fn should_parallel(n_points: usize, work_per_point: usize) -> bool {
     let total_work = n_points.saturating_mul(work_per_point.max(1));
 
     n_points >= point_cutoff && total_work >= work_cutoff
+}
+
+// Sequential scope.
+//
+// A batch fit parallelises over spectra; inside one batch item the point-level
+// branches above must stay off, or each worker would fan out again into the
+// same pool. The flag is thread-local, so it scopes exactly the work of the
+// thread that set it. Turning the branches off changes no number: every
+// parallel branch in this file is an order-preserving element-wise map with no
+// reduction, so serial and parallel passes produce the same bits.
+thread_local! {
+    static SEQUENTIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread asked for the layout of the points. Every evaluation of models or
+    /// derivatives asks before it starts, some more than once.
+    pub(crate) static EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Restores the previous sequential flag on drop, including during unwinding.
+struct SequentialGuard(bool);
+
+impl Drop for SequentialGuard {
+    fn drop(&mut self) {
+        SEQUENTIAL.with(|s| s.set(self.0));
+    }
+}
+
+/// Run `f` with the executor's point-parallel branches off on this thread.
+///
+/// Nested scopes are allowed; the previous state is restored when `f`
+/// returns or unwinds.
+pub fn with_sequential<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = SequentialGuard(SEQUENTIAL.with(|s| s.replace(true)));
+    f()
+}
+
+/// Whether the current thread is inside a [`with_sequential`] scope.
+pub fn sequential_active() -> bool {
+    SEQUENTIAL.with(std::cell::Cell::get)
 }
 
 // ---------------------------------------------------------------------------
@@ -60,6 +116,8 @@ fn should_parallel(n_points: usize, work_per_point: usize) -> bool {
 /// number of points.
 #[inline]
 fn coord_layout(cg: &CompiledGraph, x_len: usize) -> Result<(usize, usize), CoreError> {
+    #[cfg(test)]
+    EVALUATIONS.with(|n| n.set(n.get() + 1));
     let stride = cg.n_dims()?;
     debug_assert!(stride >= 1);
     if !x_len.is_multiple_of(stride) {
@@ -74,8 +132,7 @@ fn coord_layout(cg: &CompiledGraph, x_len: usize) -> Result<(usize, usize), Core
 
 /// Evaluate the model sum at each x-point.
 ///
-/// For each point, sums `model.eval(coord, &params)` across all nodes, where
-/// `coord` is the `n_dims`-length coordinate slice for that point.  For 1-D
+/// For each point, sums the values of all nodes in their order, where the coordinate of a point is the `n_dims`-length coordinate slice for that point.  For 1-D
 /// models `coord` is a single-element slice (`x[i..i+1]`); for n-D models it is
 /// the full strided coordinate `x[i*d..(i+1)*d]`.
 ///
@@ -97,51 +154,179 @@ pub fn evaluate_compiled(
         .map(|i| cg.node_params(i, flat))
         .collect::<Result<_, _>>()?;
 
-    let (stride, n_points) = coord_layout(cg, x.len())?;
-
-    // Simultaneous multi-dataset scoping (cold path): a node with `dataset_index`
-    // contributes only to its dataset's points, so `best_fit` is the correctly
-    // scoped sum. The all-global path below is untouched.
-    if scoping_active(cg) {
-        validate_dataset_scope(cg)?;
-        let offsets = cg.dataset_offsets.as_slice();
-        let values: Vec<f64> = x
-            .chunks_exact(stride)
-            .enumerate()
-            .map(|(p, coord)| {
-                let ds = dataset_of_point(offsets, p);
-                let mut sum = 0.0_f64;
-                for (node, params) in cg.nodes.iter().zip(node_params.iter()) {
-                    if let Some(i) = node.dataset_index {
-                        if i != ds {
-                            continue;
-                        }
-                    }
-                    sum += node.model.eval(coord, params);
-                }
-                sum
-            })
-            .collect();
+    let (_, n_points) = coord_layout(cg, x.len())?;
+    // A node with a `dataset_index` contributes to its dataset's points only.
+    validate_dataset_scope(cg)?;
+    check_points(cg, &node_params, x)?;
+    if let Some(operators) = &cg.operators {
+        let mut values = vec![0.0; n_points];
+        whole_values(cg, operators, &node_params, x, &mut values)?;
         return Ok(values);
     }
-
-    // Evaluate over x-points; each point is independent.
-    // Auto-switch between sequential and rayon based on thread count and
-    // estimated arithmetic work.
-    let eval_point = |coord: &[f64]| -> f64 {
-        let mut sum = 0.0_f64;
-        for (node, params) in cg.nodes.iter().zip(node_params.iter()) {
-            sum += node.model.eval(coord, params);
-        }
-        sum
-    };
-
-    let values: Vec<f64> = if should_parallel(n_points, cg.nodes.len().saturating_mul(stride)) {
-        x.par_chunks_exact(stride).map(eval_point).collect()
-    } else {
-        x.chunks_exact(stride).map(eval_point).collect()
-    };
+    let mut values = vec![0.0; n_points];
+    sum_of_nodes(cg, &node_params, x, scoping_active(cg), &mut values)?;
     Ok(values)
+}
+
+/// The points out of `points` that `node` contributes to. `points` count from `first_point`.
+///
+/// All of them, except for a node of one dataset under dataset scoping: its `dataset_index`
+/// has passed [`validate_dataset_scope`].
+fn own_points(
+    cg: &CompiledGraph,
+    node: &NodeEntry,
+    scoped: bool,
+    first_point: usize,
+    points: Range<usize>,
+) -> Range<usize> {
+    let Some(dataset) = node.dataset_index.filter(|_| scoped) else {
+        return points;
+    };
+    let edge = |i: usize| cg.dataset_offsets[i].saturating_sub(first_point);
+    let start = edge(dataset).max(points.start);
+    start..edge(dataset + 1).min(points.end).max(start)
+}
+
+/// Ask every node whether it has a value at its points, before any is evaluated.
+///
+/// # Errors
+/// What a node refuses with. For a point outside a table it is the first such point of the
+/// whole request, with its node, and counted inside its dataset when there are several. An operator
+/// reads the curves also beside a point; the point is then the first whose value needs such a place.
+pub fn check_points(
+    cg: &CompiledGraph,
+    node_params: &[Vec<f64>],
+    x: &[f64],
+) -> Result<(), CoreError> {
+    let (stride, n_points) = coord_layout(cg, x.len())?;
+    if let Some(operators) = &cg.operators {
+        return match first_refusal(cg, operators, node_params, x)? {
+            None => Ok(()),
+            Some(mut refusal) => {
+                if let CoreError::OutOfTable { by_operator, .. } = &mut refusal.error {
+                    *by_operator = refusal.by_operator;
+                }
+                let node = &cg.nodes[refusal.node];
+                Err(placed(cg, node, refusal.point, refusal.error))
+            }
+        };
+    }
+    let mut first: Option<(usize, CoreError)> = None;
+    for (node, params) in cg.nodes.iter().zip(node_params) {
+        let own = own_points(cg, node, scoping_active(cg), 0, 0..n_points);
+        let coords = &x[own.start * stride..own.end * stride];
+        let Err(refusal) = node.primitive.check(coords, params) else {
+            continue;
+        };
+        let CoreError::OutOfTable { index, .. } = &refusal else {
+            return Err(refusal.at_node(&node.id));
+        };
+        let point = own.start + *index;
+        if first.as_ref().is_some_and(|(earlier, _)| *earlier <= point) {
+            continue;
+        }
+        first = Some((point, placed(cg, node, point, refusal)));
+    }
+    first.map_or(Ok(()), |(_, refusal)| Err(refusal))
+}
+
+/// The `refusal` of `node` with its id and with `point`, a number among all points, counted
+/// inside its dataset when there are several.
+fn placed(cg: &CompiledGraph, node: &NodeEntry, point: usize, mut refusal: CoreError) -> CoreError {
+    if let CoreError::OutOfTable {
+        index,
+        dataset,
+        node: id,
+        ..
+    } = &mut refusal
+    {
+        *id = Some(node.id.clone());
+        *index = point;
+        let offsets = &cg.dataset_offsets;
+        if offsets.len() > 2 {
+            let held = offsets.partition_point(|start| *start <= point) - 1;
+            (*dataset, *index) = (Some(held), point - offsets[held]);
+        }
+    }
+    refusal.at_node(&node.id)
+}
+
+/// `made` for every node that needs all of its points at once
+/// ([`Primitive::needs_every_point`](spectrafit_models::primitive::Primitive::needs_every_point)), `None` for the others.
+/// Empty, without an allocation, when the graph has no such node.
+///
+/// Made once and before the blocks are shared out, so that neither they nor the threads solve anything
+/// again.
+fn made_whole<T>(
+    cg: &CompiledGraph,
+    mut made: impl FnMut(usize, &NodeEntry) -> Result<T, CoreError>,
+) -> Result<Vec<Option<T>>, CoreError> {
+    if !any_needs_every_point(cg) {
+        return Ok(Vec::new());
+    }
+    let of_node = |(i, node): (usize, &NodeEntry)| {
+        let needed = node.primitive.needs_every_point();
+        needed.then(|| made(i, node)).transpose()
+    };
+    cg.nodes.iter().enumerate().map(of_node).collect()
+}
+
+fn any_needs_every_point(cg: &CompiledGraph) -> bool {
+    cg.nodes.iter().any(|n| n.primitive.needs_every_point())
+}
+
+/// Write the sum of the nodes at every point to `out`, each node at its own points when
+/// `scoped`.
+///
+/// The nodes are added in their order, starting at 0, so that neither the blocks nor the
+/// threads change a bit.
+fn sum_of_nodes(
+    cg: &CompiledGraph,
+    node_params: &[Vec<f64>],
+    x: &[f64],
+    scoped: bool,
+    out: &mut [f64],
+) -> Result<(), CoreError> {
+    let (stride, n_points) = coord_layout(cg, x.len())?;
+    let whole = made_whole(cg, |i, node| {
+        let own = own_points(cg, node, scoped, 0, 0..n_points);
+        let mut curve = vec![0.0; own.len()];
+        if !own.is_empty() {
+            let points = Points::slice(&x[own.clone()]);
+            let done = node.primitive.eval(points, &node_params[i], &mut curve);
+            done.map_err(|e| e.at_node(&node.id))?;
+        }
+        Ok((own.start, curve))
+    })?;
+    let sum_block = |(block, out): (usize, &mut [f64])| -> Result<(), CoreError> {
+        let first = block * BLOCK_POINTS;
+        let mut curve = [0.0; BLOCK_POINTS];
+        out.fill(0.0);
+        for (i, (node, params)) in cg.nodes.iter().zip(node_params).enumerate() {
+            let own = own_points(cg, node, scoped, 0, first..first + out.len());
+            if own.is_empty() {
+                continue;
+            }
+            let curve = &mut curve[..own.len()];
+            if let Some(Some((start, whole))) = whole.get(i) {
+                curve.copy_from_slice(&whole[own.start - start..own.end - start]);
+            } else {
+                let points = Points::new(&x[own.start * stride..own.end * stride], stride);
+                node.primitive.eval(points, params, curve)?;
+            }
+            for (slot, value) in out[own.start - first..].iter_mut().zip(curve) {
+                *slot += *value;
+            }
+        }
+        Ok(())
+    };
+    if should_parallel(n_points, cg.nodes.len().saturating_mul(stride)) {
+        let blocks = out.par_chunks_mut(BLOCK_POINTS).enumerate();
+        blocks.try_for_each(sum_block)
+    } else {
+        let mut blocks = out.chunks_mut(BLOCK_POINTS).enumerate();
+        blocks.try_for_each(sum_block)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -164,37 +349,46 @@ pub fn evaluate_components_compiled(
     cg: &CompiledGraph,
     flat: &HashMap<String, f64>,
     x: &[f64],
-) -> Result<HashMap<String, Vec<f64>>, CoreError> {
-    let mut result: HashMap<String, Vec<f64>> = HashMap::with_capacity(cg.nodes.len());
+) -> Result<BTreeMap<String, Vec<f64>>, CoreError> {
+    let mut result: BTreeMap<String, Vec<f64>> = BTreeMap::new();
 
     let (stride, n_points) = coord_layout(cg, x.len())?;
     // Reject out-of-range `dataset_index` once, before the per-node loop indexes
     // `dataset_offsets[di + 1]`, so a mismatched spec/offsets errors cleanly.
     validate_dataset_scope(cg)?;
+    let node_params: Vec<Vec<f64>> = (0..cg.nodes.len())
+        .map(|i| cg.node_params(i, flat))
+        .collect::<Result<_, _>>()?;
+    check_points(cg, &node_params, x)?;
+    if let Some(operators) = &cg.operators {
+        return components(cg, operators, &node_params, x);
+    }
 
-    for (i, node) in cg.nodes.iter().enumerate() {
-        let params = cg.node_params(i, flat)?;
-
-        let eval_pt = |coord: &[f64]| node.model.eval(coord, &params);
-
-        let mut values: Vec<f64> = if should_parallel(n_points, stride) {
-            x.par_chunks_exact(stride).map(eval_pt).collect()
-        } else {
-            x.chunks_exact(stride).map(eval_pt).collect()
+    for (node, params) in cg.nodes.iter().zip(&node_params) {
+        if matches!(*node.primitive, Primitive::Hidden(_)) {
+            continue;
+        }
+        // Zero outside the dataset of the node, so that the curves of a dataset stay its own.
+        let mut values = vec![0.0; n_points];
+        let own = own_points(cg, node, scoping_active(cg), 0, 0..n_points);
+        let coords = &x[own.start * stride..own.end * stride];
+        let eval_block = |(out, x): (&mut [f64], &[f64])| {
+            let done = node.primitive.eval(Points::new(x, stride), params, out);
+            done.map_err(|e| e.at_node(&node.id))
         };
-
-        // Dataset scoping: a local node's component curve is zero outside its
-        // dataset's point-range (keeps per-dataset slices/components correct).
-        if scoping_active(cg) {
-            if let Some(di) = node.dataset_index {
-                let offs = &cg.dataset_offsets;
-                let (a, b) = (offs[di], offs[di + 1]);
-                for (p, v) in values.iter_mut().enumerate() {
-                    if p < a || p >= b {
-                        *v = 0.0;
-                    }
-                }
-            }
+        let block = match node.primitive.needs_every_point() {
+            true => own.len().max(1),
+            false => BLOCK_POINTS,
+        };
+        let out = &mut values[own];
+        if should_parallel(n_points, stride) {
+            out.par_chunks_mut(block)
+                .zip(coords.par_chunks(block * stride))
+                .try_for_each(eval_block)?;
+        } else {
+            out.chunks_mut(block)
+                .zip(coords.chunks(block * stride))
+                .try_for_each(eval_block)?;
         }
 
         result.insert(node.id.clone(), values);
@@ -253,7 +447,7 @@ pub fn evaluate_compiled_indexed_into(
     x: &[f64],
     out: &mut [f64],
 ) -> Result<(), CoreError> {
-    let (stride, n_points) = coord_layout(cg, x.len())?;
+    let (_, n_points) = coord_layout(cg, x.len())?;
 
     if out.len() != n_points {
         return Err(GraphError::OutputBufferLength {
@@ -263,31 +457,28 @@ pub fn evaluate_compiled_indexed_into(
         .into());
     }
 
-    let eval_point = |coord: &[f64]| {
-        let mut sum = 0.0_f64;
-        for (node, params) in cg.nodes.iter().zip(node_params.iter()) {
-            sum += node.model.eval(coord, params);
-        }
-        sum
-    };
-
-    if should_parallel(n_points, cg.nodes.len().saturating_mul(stride)) {
-        out.par_iter_mut()
-            .zip(x.par_chunks_exact(stride))
-            .for_each(|(slot, coord)| *slot = eval_point(coord));
-    } else {
-        for (slot, coord) in out.iter_mut().zip(x.chunks_exact(stride)) {
-            *slot = eval_point(coord);
-        }
+    if let Some(operators) = &cg.operators {
+        return whole_values(cg, operators, node_params, x, out);
     }
-
-    Ok(())
+    sum_of_nodes(cg, node_params, x, false, out)
 }
 
-/// Compute weighted residuals directly into a reusable buffer.
-///
-/// This fuses prediction, subtraction, and sigma weighting so solver loops do
-/// not materialize an intermediate prediction vector.
+/// Write the model of a graph with operators to `out`.
+fn whole_values(
+    cg: &CompiledGraph,
+    operators: &Operators,
+    node_params: &[Vec<f64>],
+    x: &[f64],
+    out: &mut [f64],
+) -> Result<(), CoreError> {
+    validate_dataset_scope(cg)?;
+    let asked = Asked {
+        values: Some(out),
+        columns: None,
+    };
+    pass(cg, operators, node_params, x, asked)
+}
+
 /// Whether simultaneous multi-dataset ("global analysis") scoping is active:
 /// ≥2 datasets recorded on the compiled graph AND at least one node carrying a
 /// [`crate::compiler::NodeEntry::dataset_index`]. When false, every node
@@ -329,41 +520,38 @@ fn validate_dataset_scope(cg: &CompiledGraph) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Dataset index owning concatenated point `p`, from cumulative `offsets`
-/// (len = n_datasets + 1, ascending). `partition_point` is O(log n_datasets).
-#[inline]
-fn dataset_of_point(offsets: &[usize], p: usize) -> usize {
-    offsets.partition_point(|&o| o <= p).saturating_sub(1)
+/// Where the kernels' derivatives go in a row-major Jacobian: `node_cols[i]`
+/// lists `(local_param_idx, column)` for every wanted parameter of node `i`,
+/// each column belonging to exactly one parameter.
+#[derive(Clone, Copy)]
+struct ColumnLayout<'a> {
+    node_cols: &'a [Vec<(usize, usize)>],
+    /// The same parameters as the nodes are asked for them: one tangent per parameter,
+    /// [`Tangent::Unit`] for a wanted one.
+    node_tangents: &'a [Vec<Tangent>],
+    n_cols: usize,
+    /// The point of the first row: the dataset of a row follows from its point.
+    first_point: usize,
 }
 
-/// Post-pass for the analytical Jacobian: zero the free-parameter columns of
-/// every local (`dataset_index`-scoped) node for rows outside that node's
-/// dataset point-range. The normal fill computes each node's Jacobian at all
-/// rows; this restricts a local node's columns to its own dataset (a no-op when
-/// scoping is inactive), keeping the hot fill loops untouched.
-fn apply_jacobian_dataset_scope(
-    cg: &CompiledGraph,
-    n_points: usize,
-    n_free: usize,
-    data: &mut [f64],
-) {
-    if !scoping_active(cg) {
-        return;
-    }
-    let offsets = &cg.dataset_offsets;
-    for (node_idx, node) in cg.nodes.iter().enumerate() {
-        let Some(di) = node.dataset_index else {
-            continue;
-        };
-        let (a, b) = (offsets[di], offsets[di + 1]);
-        for &(_local, col) in &cg.node_free_cols[node_idx] {
-            for row in 0..n_points {
-                if row < a || row >= b {
-                    data[row * n_free + col] = 0.0;
-                }
-            }
+impl<'a> ColumnLayout<'a> {
+    /// One column per free parameter, in `free_keys` order.
+    fn free(cg: &'a CompiledGraph) -> Self {
+        ColumnLayout {
+            node_cols: &cg.node_free_cols,
+            node_tangents: &cg.node_free_tangents,
+            n_cols: cg.free_keys.len(),
+            first_point: 0,
         }
     }
+}
+
+/// The first `len` entries of `buffer`, whatever they hold; it only ever grows.
+fn sized(buffer: &mut Vec<f64>, len: usize) -> &mut [f64] {
+    if buffer.len() < len {
+        buffer.resize(len, 0.0);
+    }
+    &mut buffer[..len]
 }
 
 /// Compute weighted residuals `r[i] = (ŷ[i] − y[i]) / σ[i]` into `out` using
@@ -387,89 +575,69 @@ pub fn residuals_compiled_indexed_into(
     sigma: &[f64],
     out: &mut [f64],
 ) -> Result<(), CoreError> {
+    residuals_compiled_indexed_with(cg, node_params, x, y, sigma, out, &mut Vec::new())
+}
+
+/// [`residuals_compiled_indexed_into`] with the caller's buffer `scratch` for the curve
+/// of one node, so that repeated evaluations allocate nothing.
+///
+/// # Errors
+/// As [`residuals_compiled_indexed_into`].
+pub fn residuals_compiled_indexed_with(
+    cg: &CompiledGraph,
+    node_params: &[Vec<f64>],
+    x: &[f64],
+    y: &[f64],
+    sigma: &[f64],
+    out: &mut [f64],
+    scratch: &mut Vec<f64>,
+) -> Result<(), CoreError> {
     let (stride, n_points) = coord_layout(cg, x.len())?;
 
     if out.len() != n_points || y.len() != n_points || sigma.len() != n_points {
         return Err(GraphError::OutputBufferShape.into());
     }
 
-    // Simultaneous multi-dataset scoping (cold path — only with ≥2 datasets AND
-    // a local node): a node with `dataset_index = Some(i)` contributes only to
-    // dataset i's points. Uses the scalar `eval` for any stride; the optimized
-    // all-global paths below are left untouched.
-    if scoping_active(cg) {
-        validate_dataset_scope(cg)?;
-        let offsets = cg.dataset_offsets.as_slice();
-        for (p, (slot, (coord, (&obs, &s)))) in out
-            .iter_mut()
-            .zip(x.chunks_exact(stride).zip(y.iter().zip(sigma.iter())))
-            .enumerate()
-        {
-            let ds = dataset_of_point(offsets, p);
-            let mut sum = 0.0_f64;
-            for (node, params) in cg.nodes.iter().zip(node_params.iter()) {
-                if let Some(i) = node.dataset_index {
-                    if i != ds {
-                        continue;
-                    }
-                }
-                sum += node.model.eval(coord, params);
-            }
-            *slot = (sum - obs) / s;
-        }
+    if let Some(operators) = &cg.operators {
+        whole_values(cg, operators, node_params, x, out)?;
+        subtract_and_weigh(out, y, sigma);
         return Ok(());
     }
 
-    // 1-D batched path (any number of nodes): batch-evaluate each node with
-    // `eval_slice_into`, accumulate the node sum, then apply (out - obs) / sigma.
-    // `stride == 1` implies every node is 1-D (stride = cg.n_dims()), so this
-    // replaces the per-(point, node) virtual `eval` dispatch with one batched
-    // call per node — hoisting each model's loop-invariant constants. The scalar
-    // path below is kept only for n-D models (stride > 1).
-    if stride == 1 && !cg.nodes.is_empty() {
-        debug_assert_eq!(out.len(), x.len());
+    // One coordinate and no scoping (any number of nodes): every node evaluates all points at
+    // once, which hoists the constants of each kernel out of the loop. The slice formula of a
+    // kernel may differ from its point formula in the last bits, so which path takes which is part of the
+    // numbers a fit reports.
+    let scoped = scoping_active(cg);
+    if stride == 1 && !scoped && !cg.nodes.is_empty() {
         // First node overwrites `out`; remaining nodes accumulate via scratch.
-        cg.nodes[0].model.eval_slice_into(x, &node_params[0], out);
+        let points = Points::slice(x);
+        let first = &cg.nodes[0];
+        let done = first.primitive.eval(points, &node_params[0], out);
+        done.map_err(|e| e.at_node(&first.id))?;
         if cg.nodes.len() > 1 {
-            let mut scratch = vec![0.0_f64; n_points];
+            let scratch = sized(scratch, n_points);
             for (node, params) in cg.nodes.iter().zip(node_params.iter()).skip(1) {
-                node.model.eval_slice_into(x, params, &mut scratch);
+                let done = node.primitive.eval(points, params, scratch);
+                done.map_err(|e| e.at_node(&node.id))?;
                 for (slot, &c) in out.iter_mut().zip(scratch.iter()) {
                     *slot += c;
                 }
             }
         }
-        for ((slot, &obs), &s) in out.iter_mut().zip(y.iter()).zip(sigma.iter()) {
-            *slot = (*slot - obs) / s;
-        }
-        return Ok(());
-    }
-
-    let eval_point = |coord: &[f64]| {
-        let mut sum = 0.0_f64;
-        for (node, params) in cg.nodes.iter().zip(node_params.iter()) {
-            sum += node.model.eval(coord, params);
-        }
-        sum
-    };
-
-    if should_parallel(n_points, cg.nodes.len().saturating_mul(stride)) {
-        out.par_iter_mut()
-            .zip(
-                x.par_chunks_exact(stride)
-                    .zip(y.par_iter().zip(sigma.par_iter())),
-            )
-            .for_each(|(slot, (coord, (&obs, &s)))| *slot = (eval_point(coord) - obs) / s);
     } else {
-        for (slot, (coord, (&obs, &s))) in out
-            .iter_mut()
-            .zip(x.chunks_exact(stride).zip(y.iter().zip(sigma.iter())))
-        {
-            *slot = (eval_point(coord) - obs) / s;
-        }
+        validate_dataset_scope(cg)?;
+        sum_of_nodes(cg, node_params, x, scoped, out)?;
     }
-
+    subtract_and_weigh(out, y, sigma);
     Ok(())
+}
+
+/// Turn the curve in `out` into weighted residuals.
+fn subtract_and_weigh(out: &mut [f64], y: &[f64], sigma: &[f64]) {
+    for ((slot, &obs), &s) in out.iter_mut().zip(y.iter()).zip(sigma.iter()) {
+        *slot = (*slot - obs) / s;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -560,78 +728,140 @@ pub fn jacobian_compiled_indexed_into(
     x: &[f64],
     data: &mut Vec<f64>,
 ) -> Result<(), CoreError> {
-    let (stride, n_points) = coord_layout(cg, x.len())?;
-    let n_free = cg.free_keys.len();
+    columns_into(
+        cg,
+        ColumnLayout::free(cg),
+        node_params,
+        x,
+        data,
+        &mut Vec::new(),
+    )
+}
 
-    // Reject out-of-range `dataset_index` before the scope post-pass indexes
-    // `dataset_offsets[di + 1]`.
+/// The unweighted Jacobian columns `layout` names, behind
+/// [`jacobian_compiled_indexed_into`] and [`jacobian_tied_into`]. `scratch` is the
+/// caller's buffer for the derivatives of one node.
+fn columns_into(
+    cg: &CompiledGraph,
+    layout: ColumnLayout<'_>,
+    node_params: &[Vec<f64>],
+    x: &[f64],
+    data: &mut Vec<f64>,
+    scratch: &mut Vec<f64>,
+) -> Result<(), CoreError> {
+    let (_, n_points) = coord_layout(cg, x.len())?;
     validate_dataset_scope(cg)?;
+    zero_rows(data, n_points, layout.n_cols);
+    if let Some(operators) = &cg.operators {
+        return whole_columns(cg, operators, layout, node_params, x, data);
+    }
+    point_columns(cg, layout, node_params, x, None, data, scratch)
+}
 
-    if n_free == 0 {
-        data.clear();
+/// Write the columns `layout` names of a graph with operators into the zeros of `data`.
+fn whole_columns(
+    cg: &CompiledGraph,
+    operators: &Operators,
+    layout: ColumnLayout<'_>,
+    node_params: &[Vec<f64>],
+    x: &[f64],
+    data: &mut [f64],
+) -> Result<(), CoreError> {
+    if layout.n_cols == 0 {
         return Ok(());
     }
+    let columns = Columns {
+        of_node: layout.node_cols,
+        tangents: layout.node_tangents,
+        n_cols: layout.n_cols,
+    };
+    let asked = Asked {
+        values: None,
+        columns: Some((columns, data)),
+    };
+    pass(cg, operators, node_params, x, asked)
+}
 
-    // `cg.node_free_cols` was pre-computed during `CompiledGraph::compile()` —
-    // no string-parsing or HashMap construction needed here.
-    let required = n_points.saturating_mul(n_free);
-    if data.len() != required {
-        data.resize(required, 0.0);
-    } else {
-        data.fill(0.0);
+/// `n_points` rows of `n_cols` zeros in `data`.
+fn zero_rows(data: &mut Vec<f64>, n_points: usize, n_cols: usize) {
+    data.clear();
+    data.resize(n_points.saturating_mul(n_cols), 0.0);
+}
+
+/// Write the columns `layout` names by the point formula of the kernels into the zeros of
+/// `data`, every row divided by its σ when `sigma` is given.
+///
+/// A node is asked for the wanted partials only, at its own points only.
+fn point_columns(
+    cg: &CompiledGraph,
+    layout: ColumnLayout<'_>,
+    node_params: &[Vec<f64>],
+    x: &[f64],
+    sigma: Option<&[f64]>,
+    data: &mut [f64],
+    scratch: &mut Vec<f64>,
+) -> Result<(), CoreError> {
+    let (stride, n_points) = coord_layout(cg, x.len())?;
+    let n_cols = layout.n_cols;
+    if n_cols == 0 {
+        return Ok(());
     }
-
-    // Maximum parameter count across all nodes — determines scratch buffer size.
-    let max_params = cg
-        .nodes
-        .iter()
-        .map(|n| n.param_names.len())
-        .max()
-        .unwrap_or(0);
-
-    if should_parallel(n_points, cg.nodes.len().saturating_mul(n_free)) {
-        // Parallel: each rayon worker thread gets its own scratch buffer (cloned
-        // once per thread, not once per point).  Avoids heap allocations in the
-        // inner loop while keeping the data-race-free par_chunks_mut layout.
-        data.par_chunks_mut(n_free)
-            .zip(x.par_chunks_exact(stride))
-            .for_each_with(vec![0.0_f64; max_params], |scratch, (row_buf, coord)| {
-                for (node_idx, node) in cg.nodes.iter().enumerate() {
-                    let free_cols = &cg.node_free_cols[node_idx];
-                    if free_cols.is_empty() {
-                        continue;
-                    }
-                    let params = &node_params[node_idx];
-                    node.model
-                        .jacobian_into(coord, params, &mut scratch[..params.len()]);
-                    for &(local_idx, col) in free_cols {
-                        row_buf[col] = scratch[local_idx];
-                    }
-                }
-            });
-    } else {
-        // Sequential: one scratch buffer reused for every (x-point, node) pair —
-        // zero heap allocations inside the loop.
-        let mut scratch = vec![0.0_f64; max_params];
-        for (i, coord) in x.chunks_exact(stride).enumerate() {
-            let row_buf = &mut data[i * n_free..(i + 1) * n_free];
+    let scoped = scoping_active(cg);
+    let whole = made_whole(cg, |i, node| {
+        let own = own_points(cg, node, scoped, layout.first_point, 0..n_points);
+        let tangents = &layout.node_tangents[i];
+        let mut partials = vec![0.0; own.len() * tangents.len()];
+        if !own.is_empty() && !layout.node_cols[i].is_empty() {
+            let points = Points::slice(&x[own.clone()]);
+            let done = node
+                .primitive
+                .jvp(points, &node_params[i], tangents, &mut partials);
+            done.map_err(|e| e.at_node(&node.id))?;
+        }
+        Ok((own.start, partials))
+    })?;
+    let fill =
+        |scratch: &mut Vec<f64>, (block, rows): (usize, &mut [f64])| -> Result<(), CoreError> {
+            let first = block * BLOCK_POINTS;
+            let points = first..first + rows.len() / n_cols;
             for (node_idx, node) in cg.nodes.iter().enumerate() {
-                let free_cols = &cg.node_free_cols[node_idx];
-                if free_cols.is_empty() {
+                let cols = &layout.node_cols[node_idx];
+                let own = own_points(cg, node, scoped, layout.first_point, points.clone());
+                if cols.is_empty() || own.is_empty() {
                     continue;
                 }
-                let params = &node_params[node_idx];
-                node.model
-                    .jacobian_into(coord, params, &mut scratch[..params.len()]);
-                for &(local_idx, col) in free_cols {
-                    row_buf[col] = scratch[local_idx];
+                let tangents = &layout.node_tangents[node_idx];
+                let partials = if let Some(Some((start, whole))) = whole.get(node_idx) {
+                    &whole[(own.start - start) * tangents.len()..(own.end - start) * tangents.len()]
+                } else {
+                    let partials = sized(scratch, own.len() * tangents.len());
+                    let coords = Points::new(&x[own.start * stride..own.end * stride], stride);
+                    node.primitive
+                        .jvp(coords, &node_params[node_idx], tangents, partials)?;
+                    &*partials
+                };
+                let rows = rows[(own.start - first) * n_cols..].chunks_exact_mut(n_cols);
+                let partials = partials.chunks_exact(tangents.len());
+                for ((row, partials), point) in rows.zip(partials).zip(own) {
+                    for &(local, col) in cols {
+                        row[col] = match sigma {
+                            Some(sigma) => partials[local] / sigma[point],
+                            None => partials[local],
+                        };
+                    }
                 }
             }
-        }
+            Ok(())
+        };
+    if should_parallel(n_points, cg.nodes.len().saturating_mul(n_cols)) {
+        data.par_chunks_mut(BLOCK_POINTS * n_cols)
+            .enumerate()
+            .try_for_each_init(Vec::new, fill)
+    } else {
+        data.chunks_mut(BLOCK_POINTS * n_cols)
+            .enumerate()
+            .try_for_each(|rows| fill(scratch, rows))
     }
-
-    apply_jacobian_dataset_scope(cg, n_points, n_free, data);
-    Ok(())
 }
 
 /// Compute the weighted analytical Jacobian into a reusable row-major buffer.
@@ -654,8 +884,24 @@ pub fn jacobian_compiled_indexed_weighted_into(
     sigma: &[f64],
     data: &mut Vec<f64>,
 ) -> Result<(), CoreError> {
+    let layout = ColumnLayout::free(cg);
+    weighted_columns_into(cg, layout, node_params, x, sigma, data, &mut Vec::new())
+}
+
+/// The Jacobian columns `layout` names, every row divided by its σ, behind
+/// [`jacobian_compiled_indexed_weighted_into`] and [`jacobian_tied_into`]. `scratch` is
+/// the caller's buffer for the derivatives of one node.
+fn weighted_columns_into(
+    cg: &CompiledGraph,
+    layout: ColumnLayout<'_>,
+    node_params: &[Vec<f64>],
+    x: &[f64],
+    sigma: &[f64],
+    data: &mut Vec<f64>,
+    scratch: &mut Vec<f64>,
+) -> Result<(), CoreError> {
     let (stride, n_points) = coord_layout(cg, x.len())?;
-    let n_free = cg.free_keys.len();
+    let n_free = layout.n_cols;
 
     if sigma.len() != n_points {
         return Err(GraphError::OutputBufferLength {
@@ -665,20 +911,17 @@ pub fn jacobian_compiled_indexed_weighted_into(
         .into());
     }
 
-    // Reject out-of-range `dataset_index` before the scope post-pass indexes
-    // `dataset_offsets[di + 1]`.
     validate_dataset_scope(cg)?;
-
+    zero_rows(data, n_points, n_free);
     if n_free == 0 {
-        data.clear();
         return Ok(());
     }
-
-    let required = n_points.saturating_mul(n_free);
-    if data.len() != required {
-        data.resize(required, 0.0);
-    } else {
-        data.fill(0.0);
+    if let Some(operators) = &cg.operators {
+        whole_columns(cg, operators, layout, node_params, x, data)?;
+        for (row, s) in data.chunks_exact_mut(n_free).zip(sigma) {
+            row.iter_mut().for_each(|v| *v /= s);
+        }
+        return Ok(());
     }
 
     // Single-node, 1-D fast path: uses `jac_slice_into` to hoist model
@@ -688,15 +931,19 @@ pub fn jacobian_compiled_indexed_weighted_into(
     if !scoping_active(cg)
         && stride == 1
         && cg.nodes.len() == 1
-        && cg.nodes[0].model.n_dims() == 1
         && n_free == cg.nodes[0].param_names.len()
-        && cg.node_free_cols[0]
+        && layout.node_cols[0]
             .iter()
             .enumerate()
             .all(|(i, &(local, col))| local == i && col == i)
     {
         let node = &cg.nodes[0];
-        node.model.jac_slice_into(x, &node_params[0], data);
+        node.primitive.jvp(
+            Points::slice(x),
+            &node_params[0],
+            &layout.node_tangents[0],
+            data,
+        )?;
         // Apply sigma weighting in a second tight pass.
         for i in 0..n_points {
             let inv_s = 1.0 / sigma[i];
@@ -710,24 +957,21 @@ pub fn jacobian_compiled_indexed_weighted_into(
     // General 1-D batched path (multi-node, or single node with a non-identity
     // free-column map): batch each node's Jacobian with `jac_slice_into`, then
     // scatter its columns into the free-parameter layout with sigma weighting.
-    // `stride == 1` implies every node is 1-D, so this replaces the per-(point,
-    // node) virtual `jacobian_into` dispatch with one batched call per node.
-    // The scalar path below is kept only for n-D models (stride > 1).
-    // Under dataset scoping this batched path is skipped — fall through to the
-    // scalar path so the post-pass can restrict local nodes to their dataset.
+    // More than one coordinate, and dataset scoping, take the point formula below.
     if stride == 1 && !scoping_active(cg) {
-        // Reused across nodes; sized to the widest node's [n_points × n_local].
-        let mut node_scratch: Vec<f64> = Vec::new();
         for (node_idx, node) in cg.nodes.iter().enumerate() {
-            let free_cols = &cg.node_free_cols[node_idx];
+            let free_cols = &layout.node_cols[node_idx];
             if free_cols.is_empty() {
                 continue;
             }
             let n_local = node.param_names.len();
-            node_scratch.clear();
-            node_scratch.resize(n_points * n_local, 0.0);
-            node.model
-                .jac_slice_into(x, &node_params[node_idx], &mut node_scratch);
+            let node_scratch = sized(scratch, n_points * n_local);
+            let tangents = &layout.node_tangents[node_idx];
+            let points = Points::slice(x);
+            let done = node
+                .primitive
+                .jvp(points, &node_params[node_idx], tangents, node_scratch);
+            done.map_err(|e| e.at_node(&node.id))?;
             for i in 0..n_points {
                 let inv_s = 1.0 / sigma[i];
                 let base = i * n_local;
@@ -740,54 +984,181 @@ pub fn jacobian_compiled_indexed_weighted_into(
         return Ok(());
     }
 
-    let max_params = cg
-        .nodes
-        .iter()
-        .map(|n| n.param_names.len())
-        .max()
-        .unwrap_or(0);
+    point_columns(cg, layout, node_params, x, Some(sigma), data, scratch)
+}
 
-    if should_parallel(n_points, cg.nodes.len().saturating_mul(n_free)) {
-        data.par_chunks_mut(n_free)
-            .zip(x.par_chunks_exact(stride).zip(sigma.par_iter()))
-            .for_each_with(
-                vec![0.0_f64; max_params],
-                |scratch, (row_buf, (coord, &s))| {
-                    for (node_idx, node) in cg.nodes.iter().enumerate() {
-                        let free_cols = &cg.node_free_cols[node_idx];
-                        if free_cols.is_empty() {
-                            continue;
-                        }
-                        let params = &node_params[node_idx];
-                        node.model
-                            .jacobian_into(coord, params, &mut scratch[..params.len()]);
-                        for &(local_idx, col) in free_cols {
-                            row_buf[col] = scratch[local_idx] / s;
-                        }
-                    }
-                },
-            );
+/// A tied parameter as the Jacobian sees it: the node slot it feeds and its
+/// exact derivative over the free parameters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TieColumn {
+    /// Index of the target's node in `cg.nodes`.
+    pub node: usize,
+    /// Position of the target in that node's `param_names`.
+    pub param: usize,
+    /// `(free column, ∂target/∂free)`, the non-zero entries only.
+    pub gradient: Vec<(usize, f64)>,
+}
+
+/// The buffers of [`jacobian_tied_with`], kept from one Jacobian to the next.
+#[derive(Debug, Default)]
+pub struct JacobianScratch {
+    /// The columns of the free and the tied slots of each node.
+    node_cols: Vec<Vec<(usize, usize)>>,
+    /// The same slots as tangents.
+    node_tangents: Vec<Vec<Tangent>>,
+    block: BlockScratch,
+}
+
+/// The buffers of one block of rows.
+#[derive(Debug, Default)]
+struct BlockScratch {
+    /// The derivatives of the free and the tied slots.
+    wide: Vec<f64>,
+    /// The derivatives of one node.
+    node: Vec<f64>,
+}
+
+/// Most values in the buffer of one block of [`jacobian_tied_into`], 512 kB, so
+/// that it stays in the cache between its filling and its summing.
+const BLOCK_VALUES: usize = 1 << 16;
+
+/// The number of rows in a block of `n_cols` columns: as many as
+/// [`BLOCK_VALUES`] holds, at least 16, and a multiple of 16 so that a
+/// vectorised kernel meets its remainder in the last block only.
+fn block_rows(n_cols: usize) -> usize {
+    (BLOCK_VALUES / n_cols / 16).max(1) * 16
+}
+
+/// The exact Jacobian of a graph with ties, over its free parameters.
+///
+/// A free parameter acts through its own slot and through every tie that
+/// depends on it, so its column is
+/// `J_free = J_kernel(free) + Σ_t J_kernel(t) · ∂t/∂free`. The kernels'
+/// derivatives of the free and of the tied slots are filled in one pass by the
+/// code of the untied Jacobian, which applies the dataset scope and the σ of
+/// each row to the tied columns too: a tie from a node of one dataset to a
+/// node of another reaches the rows of the target's dataset, with their σ.
+///
+/// The derivatives of the tied slots need a column each, so the rows are
+/// worked off in blocks and the memory does not grow with points times ties.
+/// The blocks run in parallel under the rule of the untied Jacobian; neither
+/// they nor the threads change a number.
+///
+/// `sigma` divides every row when given. Without `ties` this is
+/// [`jacobian_compiled_indexed_weighted_into`] or
+/// [`jacobian_compiled_indexed_into`], bit for bit.
+///
+/// # Errors
+/// As those two functions.
+pub fn jacobian_tied_into(
+    cg: &CompiledGraph,
+    node_params: &[Vec<f64>],
+    x: &[f64],
+    sigma: Option<&[f64]>,
+    ties: &[TieColumn],
+    data: &mut Vec<f64>,
+) -> Result<(), CoreError> {
+    let mut scratch = JacobianScratch::default();
+    jacobian_tied_with(cg, node_params, x, sigma, ties, data, &mut scratch)
+}
+
+/// [`jacobian_tied_into`] with the caller's buffers, so that repeated Jacobians of one
+/// graph allocate nothing on one thread.
+///
+/// # Errors
+/// As [`jacobian_tied_into`].
+pub fn jacobian_tied_with(
+    cg: &CompiledGraph,
+    node_params: &[Vec<f64>],
+    x: &[f64],
+    sigma: Option<&[f64]>,
+    ties: &[TieColumn],
+    data: &mut Vec<f64>,
+    scratch: &mut JacobianScratch,
+) -> Result<(), CoreError> {
+    let JacobianScratch {
+        node_cols,
+        node_tangents,
+        block,
+    } = scratch;
+    let fill = |layout: ColumnLayout<'_>,
+                x: &[f64],
+                sigma: Option<&[f64]>,
+                out: &mut Vec<f64>,
+                node: &mut Vec<f64>| match sigma {
+        Some(sigma) => weighted_columns_into(cg, layout, node_params, x, sigma, out, node),
+        None => columns_into(cg, layout, node_params, x, out, node),
+    };
+    let n_free = cg.free_keys.len();
+    if n_free == 0 || ties.is_empty() {
+        return fill(ColumnLayout::free(cg), x, sigma, data, &mut block.node);
+    }
+
+    let (stride, n_points) = coord_layout(cg, x.len())?;
+    if let Some(sigma) = sigma.filter(|s| s.len() != n_points) {
+        return Err(GraphError::OutputBufferLength {
+            actual: sigma.len(),
+            expected: n_points,
+        }
+        .into());
+    }
+    validate_dataset_scope(cg)?;
+    node_cols.clone_from(&cg.node_free_cols);
+    node_tangents.clone_from(&cg.node_free_tangents);
+    // A tie without a gradient adds nothing, so its column is not filled.
+    let tied = || ties.iter().filter(|tie| !tie.gradient.is_empty());
+    let mut n_cols = n_free;
+    for tie in tied() {
+        node_cols[tie.node].push((tie.param, n_cols));
+        node_tangents[tie.node][tie.param] = Tangent::Unit;
+        n_cols += 1;
+    }
+    let (node_cols, node_tangents) = (&*node_cols, &*node_tangents);
+    // An operator needs the whole dataset and a solve gives all of it, so there is one block.
+    let rows = if cg.operators.is_some() || any_needs_every_point(cg) {
+        n_points.max(1)
     } else {
-        let mut scratch = vec![0.0_f64; max_params];
-        for (i, (coord, &s)) in x.chunks_exact(stride).zip(sigma.iter()).enumerate() {
-            let row_buf = &mut data[i * n_free..(i + 1) * n_free];
-            for (node_idx, node) in cg.nodes.iter().enumerate() {
-                let free_cols = &cg.node_free_cols[node_idx];
-                if free_cols.is_empty() {
-                    continue;
-                }
-                let params = &node_params[node_idx];
-                node.model
-                    .jacobian_into(coord, params, &mut scratch[..params.len()]);
-                for &(local_idx, col) in free_cols {
-                    row_buf[col] = scratch[local_idx] / s;
+        block_rows(n_cols)
+    };
+    let fill_block = |scratch: &mut BlockScratch, (block, out): (usize, &mut [f64])| {
+        let BlockScratch { wide, node } = scratch;
+        let first_point = block * rows;
+        let points = first_point..first_point + out.len() / n_free;
+        let layout = ColumnLayout {
+            node_cols,
+            node_tangents,
+            n_cols,
+            first_point,
+        };
+        let x = &x[points.start * stride..points.end * stride];
+        fill(layout, x, sigma.map(|s| &s[points]), wide, node)?;
+        for (wide, row) in wide.chunks_exact(n_cols).zip(out.chunks_exact_mut(n_free)) {
+            row.copy_from_slice(&wide[..n_free]);
+        }
+        // Row by row inside a term, so that no addition waits for the one before it.
+        for (t, tie) in tied().enumerate() {
+            for &(col, d) in &tie.gradient {
+                let targets = wide[n_free + t..].iter().step_by(n_cols);
+                for (v, d_target) in out[col..].iter_mut().step_by(n_free).zip(targets) {
+                    *v += d_target * d;
                 }
             }
         }
+        Ok(())
+    };
+    data.clear();
+    data.resize(n_points * n_free, 0.0);
+    if should_parallel(n_points, cg.nodes.len().saturating_mul(n_cols)) {
+        data.par_chunks_mut(rows * n_free)
+            .enumerate()
+            .try_for_each_init(BlockScratch::default, |scratch, rows| {
+                with_sequential(|| fill_block(scratch, rows))
+            })
+    } else {
+        data.chunks_mut(rows * n_free)
+            .enumerate()
+            .try_for_each(|rows| fill_block(block, rows))
     }
-
-    apply_jacobian_dataset_scope(cg, n_points, n_free, data);
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -798,7 +1169,18 @@ mod tests {
     use super::*;
     use crate::compiler::CompiledGraph;
     use approx::assert_relative_eq;
+    use spectrafit_models::primitive::Primitive;
     use spectrafit_types::{FitGraphSpec, ModelNodeSpec, ModelTypeStr, ParameterSpec};
+
+    /// The kernel of a node.
+    fn kernel_of(node: &NodeEntry) -> &dyn spectrafit_models::Model {
+        match &*node.primitive {
+            Primitive::Kernel(model) => model.as_ref(),
+            Primitive::Curve(_) | Primitive::Operator(_) | Primitive::Hidden(_) => {
+                panic!("no kernel")
+            }
+        }
+    }
 
     fn make_param(value: f64, vary: bool) -> ParameterSpec {
         ParameterSpec {
@@ -821,12 +1203,18 @@ mod tests {
         params.insert("center".to_string(), make_param(1.0, true));
         params.insert("sigma".to_string(), make_param(0.5, true));
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: "g".to_string(),
                 model_type: ModelTypeStr::Gaussian,
                 dataset_index: None,
-                parameters: params,
+                parameters: params.into_iter().collect(),
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -866,19 +1254,27 @@ mod tests {
         c_params.insert("c".to_string(), make_param(3.0, true));
 
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![
                 ModelNodeSpec {
+                    shared: Default::default(),
                     id: "peak".to_string(),
                     model_type: ModelTypeStr::Gaussian,
                     dataset_index: None,
-                    parameters: g_params,
+                    parameters: g_params.into_iter().collect(),
+                    table: None,
                 },
                 ModelNodeSpec {
+                    shared: Default::default(),
                     id: "bg".to_string(),
                     model_type: ModelTypeStr::Constant,
                     dataset_index: None,
-                    parameters: c_params,
+                    parameters: c_params.into_iter().collect(),
+                    table: None,
                 },
             ],
             expr_edges: vec![],
@@ -940,12 +1336,18 @@ mod tests {
         params.insert("center".to_string(), make_param(0.0, true));
         params.insert("sigma".to_string(), make_param(1.0, true));
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: "g".to_string(),
                 model_type: ModelTypeStr::Gaussian,
                 dataset_index: None,
-                parameters: params,
+                parameters: params.into_iter().collect(),
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -955,7 +1357,7 @@ mod tests {
         assert_eq!(jac.ncols(), 2, "only 2 free params (center, sigma)");
     }
 
-    // ── M1: multi-node batched path == scalar reference ────────────────────
+    // ── Multi-node batched path == scalar reference ────────────────────────
 
     /// Two Gaussians + a constant background, with one fixed parameter, over a
     /// multi-point grid with non-trivial sigma. Exercises the batched 1-D
@@ -973,25 +1375,35 @@ mod tests {
         let mut bg = HashMap::new();
         bg.insert("c".to_string(), make_param(0.4, true));
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![
                 ModelNodeSpec {
+                    shared: Default::default(),
                     id: "a".to_string(),
                     model_type: ModelTypeStr::Gaussian,
                     dataset_index: None,
-                    parameters: g1,
+                    parameters: g1.into_iter().collect(),
+                    table: None,
                 },
                 ModelNodeSpec {
+                    shared: Default::default(),
                     id: "b".to_string(),
                     model_type: ModelTypeStr::Gaussian,
                     dataset_index: None,
-                    parameters: g2,
+                    parameters: g2.into_iter().collect(),
+                    table: None,
                 },
                 ModelNodeSpec {
+                    shared: Default::default(),
                     id: "k".to_string(),
                     model_type: ModelTypeStr::Constant,
                     dataset_index: None,
-                    parameters: bg,
+                    parameters: bg.into_iter().collect(),
+                    table: None,
                 },
             ],
             expr_edges: vec![],
@@ -1036,8 +1448,8 @@ mod tests {
         for i in 0..n {
             let mut sum = 0.0;
             for (ni, node) in cg.nodes.iter().enumerate() {
-                sum += node.model.eval(&[x[i]], &node_params[ni]);
-                let jn = node.model.jacobian(&[x[i]], &node_params[ni]);
+                sum += kernel_of(node).eval(&[x[i]], &node_params[ni]);
+                let jn = kernel_of(node).jacobian(&[x[i]], &node_params[ni]);
                 for &(local, col) in &cg.node_free_cols[ni] {
                     jac_ref[i * n_free + col] = jn[local] / sigma[i];
                 }
@@ -1056,7 +1468,26 @@ mod tests {
         assert_eq!(n_free, 6);
     }
 
-    // ── 2-D executor striding (U2) ─────────────────────────────────────────
+    // ── 2-D executor striding ──────────────────────────────────────────────
+
+    /// The weighted Jacobian of a surface is the plain one with each row divided by its σ.
+    #[test]
+    fn a_surface_has_one_weighted_row_per_coordinate_pair() {
+        let (graph, _) = single_gaussian2d();
+        let cg = CompiledGraph::compile(&graph).unwrap();
+        let params = vec![vec![1.5; cg.nodes[0].param_names.len()]];
+        let x = [0.5, -1.0, 1.0, 2.0, 2.5, 0.25];
+        let sigma = [0.5, 2.0, 4.0];
+        let (mut plain, mut weighted) = (Vec::new(), Vec::new());
+        jacobian_tied_into(&cg, &params, &x, None, &[], &mut plain).unwrap();
+        jacobian_tied_into(&cg, &params, &x, Some(&sigma), &[], &mut weighted).unwrap();
+        let rows = plain.chunks(cg.free_keys.len()).zip(sigma);
+        let expected: Vec<f64> = rows
+            .flat_map(|(r, s)| r.iter().map(move |v| v / s))
+            .collect();
+        assert!(expected.iter().any(|v| *v != 0.0));
+        assert_eq!(weighted, expected);
+    }
 
     /// Build a single-node Gaussian2D graph plus its flat param map.
     fn single_gaussian2d() -> (FitGraphSpec, HashMap<String, f64>) {
@@ -1067,12 +1498,18 @@ mod tests {
         params.insert("sigma_x".to_string(), make_param(1.0, true));
         params.insert("sigma_y".to_string(), make_param(1.5, true));
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: "g2".to_string(),
                 model_type: ModelTypeStr::Gaussian2D,
                 dataset_index: None,
-                parameters: params,
+                parameters: params.into_iter().collect(),
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -1127,12 +1564,18 @@ mod tests {
         let mut params = HashMap::new();
         params.insert("c".to_string(), make_param(7.0, true));
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: "bg".to_string(),
                 model_type: ModelTypeStr::Constant,
                 dataset_index: None,
-                parameters: params,
+                parameters: params.into_iter().collect(),
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -1155,7 +1598,7 @@ mod tests {
         // (`crates/spectrafit-solver/tests/gaussian2d.rs`), which — unlike this
         // graph crate — depends on the solver. 2-D fitting works end-to-end; the
         // strided-x plumbing (`point_major_x`, point-count residual/Jacobian
-        // sizing) was already complete (U2 / R4).
+        // sizing) was already complete.
         let (graph, pf_true) = single_gaussian2d();
         let cg = CompiledGraph::compile(&graph).unwrap();
 
@@ -1238,6 +1681,7 @@ mod tests {
         // "gg" is global (dataset_index=None) → contributes to all 6 points.
         // "gl" is local to dataset 1 (dataset_index=Some(1)) → only points 3..6.
         let mk_node = |id: &str, ds: Option<usize>, c: f64| ModelNodeSpec {
+            shared: Default::default(),
             id: id.to_string(),
             model_type: ModelTypeStr::Gaussian,
             dataset_index: ds,
@@ -1246,10 +1690,15 @@ mod tests {
                 p.insert("amplitude".to_string(), make_param(1.0, true));
                 p.insert("center".to_string(), make_param(c, true));
                 p.insert("sigma".to_string(), make_param(0.5, true));
-                p
+                p.into_iter().collect()
             },
+            table: None,
         };
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![mk_node("gg", None, 0.0), mk_node("gl", Some(1), 5.0)],
             expr_edges: vec![],
@@ -1312,12 +1761,13 @@ mod tests {
         }
     }
 
-    /// G1 regression: a node whose `dataset_index` points beyond the recorded
+    /// A node whose `dataset_index` points beyond the recorded
     /// `dataset_offsets` must produce a `CoreError`, not an index panic, in the
     /// scoped eval/residual/Jacobian paths.
     #[test]
     fn out_of_range_dataset_index_errors_not_panics() {
         let mk_node = |id: &str, ds: Option<usize>, c: f64| ModelNodeSpec {
+            shared: Default::default(),
             id: id.to_string(),
             model_type: ModelTypeStr::Gaussian,
             dataset_index: ds,
@@ -1326,12 +1776,17 @@ mod tests {
                 p.insert("amplitude".to_string(), make_param(1.0, true));
                 p.insert("center".to_string(), make_param(c, true));
                 p.insert("sigma".to_string(), make_param(0.5, true));
-                p
+                p.into_iter().collect()
             },
+            table: None,
         };
         // Two datasets recorded (offsets [0, 3, 6] → valid indices 0 and 1),
         // but "gl" references dataset 2 — beyond the offsets array.
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![mk_node("gg", None, 0.0), mk_node("gl", Some(2), 5.0)],
             expr_edges: vec![],
@@ -1380,7 +1835,7 @@ mod tests {
         );
     }
 
-    /// A2 follow-up: an `x` buffer whose length is not a multiple of `n_dims`
+    /// An `x` buffer whose length is not a multiple of `n_dims`
     /// must surface the typed `GraphError::XBufferStrideMismatch` variant via
     /// the CoreError boundary conversion (a stale stringly-typed message would
     /// silently regress the typed-error contract).
@@ -1395,12 +1850,18 @@ mod tests {
         params.insert("sigma_x".to_string(), make_param(1.0, true));
         params.insert("sigma_y".to_string(), make_param(1.0, true));
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".to_string(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: "g".to_string(),
                 model_type: ModelTypeStr::Gaussian2D,
                 dataset_index: None,
-                parameters: params,
+                parameters: params.into_iter().collect(),
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -1421,5 +1882,368 @@ mod tests {
         }
         .into();
         assert_eq!(format!("{err}"), format!("{expected}"));
+    }
+
+    /// Every tie kind the blocks have to get right: two datasets with their own
+    /// nodes, a tie across them, a chained row of terms and an empty gradient.
+    fn tied_graph(n_points: usize) -> (CompiledGraph, Vec<Vec<f64>>, Vec<TieColumn>) {
+        let node = |id: &str, dataset_index| ModelNodeSpec {
+            shared: Default::default(),
+            id: id.to_string(),
+            model_type: ModelTypeStr::Gaussian,
+            dataset_index,
+            parameters: [("amplitude", 2.0), ("center", 1.0), ("sigma", 0.5)]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), make_param(v, id != "t")))
+                .collect(),
+            table: None,
+        };
+        let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
+            schema_version: "0.1".to_string(),
+            nodes: vec![node("a", Some(0)), node("b", Some(1)), node("t", Some(1))],
+            expr_edges: vec![],
+        };
+        let mut cg = CompiledGraph::compile(&graph).unwrap();
+        let split = n_points / 3;
+        cg.dataset_offsets = vec![0, split, n_points];
+        let params = vec![
+            vec![2.0, 1.0, 0.5],
+            vec![1.5, 1.2, 0.4],
+            vec![0.7, 0.8, 0.6],
+        ];
+        let tie = |param, gradient: &[(usize, f64)]| TieColumn {
+            node: 2,
+            param,
+            gradient: gradient.to_vec(),
+        };
+        let ties = vec![
+            tie(0, &[(0, 0.3), (3, -1.7)]),
+            tie(1, &[]),
+            tie(2, &[(0, 0.1), (5, 1.0)]),
+        ];
+        (cg, params, ties)
+    }
+
+    /// The Jacobian written out point by point.
+    fn tied_reference(
+        cg: &CompiledGraph,
+        params: &[Vec<f64>],
+        x: &[f64],
+        sigma: &[f64],
+        ties: &[TieColumn],
+    ) -> Vec<f64> {
+        let n_free = cg.free_keys.len();
+        let mut out = Vec::new();
+        for (p, (&xi, &s)) in x.iter().zip(sigma).enumerate() {
+            let dataset = usize::from(p >= cg.dataset_offsets[1]);
+            let slot = |node: usize, param: usize| {
+                if cg.nodes[node].dataset_index == Some(dataset) {
+                    kernel_of(&cg.nodes[node]).jacobian(&[xi], &params[node])[param] / s
+                } else {
+                    0.0
+                }
+            };
+            let mut row = vec![0.0; n_free];
+            for (node, columns) in cg.node_free_cols.iter().enumerate() {
+                for &(param, col) in columns {
+                    row[col] = slot(node, param);
+                }
+            }
+            for tie in ties {
+                for &(col, d) in &tie.gradient {
+                    row[col] += slot(tie.node, tie.param) * d;
+                }
+            }
+            out.extend(row);
+        }
+        out
+    }
+
+    /// The block holds no more than its limit, at least 16 rows and a multiple
+    /// of 16, whatever the number of columns.
+    #[test]
+    fn a_block_is_bounded_in_rows_and_values() {
+        assert_eq!(block_rows(1), BLOCK_VALUES);
+        assert_eq!(block_rows(8), 8192);
+        assert_eq!(block_rows(1001), 64);
+        assert_eq!(block_rows(BLOCK_VALUES / 16), 16);
+        assert_eq!(block_rows(BLOCK_VALUES), 16);
+        assert_eq!(block_rows(10 * BLOCK_VALUES), 16);
+    }
+
+    /// The blocks change no number: at, just below and just above the end of a
+    /// block, with and without σ, on one thread and on three.
+    #[test]
+    fn tied_jacobian_has_the_same_rows_in_every_block() {
+        let rows = block_rows(8);
+        let pool = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+        };
+        for n in [1, rows - 1, rows, rows + 1, 10 * rows + 5] {
+            let (cg, params, ties) = tied_graph(n);
+            let x: Vec<f64> = (0..n).map(|i| 3.0 * i as f64 / n as f64).collect();
+            let sigma: Vec<f64> = (0..n).map(|i| 1.0 + (i % 7) as f64).collect();
+            for sigma in [None, Some(&sigma[..])] {
+                let ones = vec![1.0; n];
+                let want = tied_reference(&cg, &params, &x, sigma.unwrap_or(&ones), &ties);
+                for threads in [1, 3] {
+                    let mut got = vec![7.0; 3];
+                    pool(threads)
+                        .install(|| jacobian_tied_into(&cg, &params, &x, sigma, &ties, &mut got))
+                        .unwrap();
+                    assert!(got == want, "{n} points, {threads} threads");
+                }
+            }
+        }
+    }
+
+    /// A point of a two-dimensional model takes two coordinates in every block,
+    /// and one tie is enough to add a column.
+    #[test]
+    fn tied_jacobian_of_a_surface_takes_both_coordinates() {
+        let (mut graph, pf) = single_gaussian2d();
+        graph.nodes[0].parameters.get_mut("sigma_y").unwrap().vary = false;
+        let cg = CompiledGraph::compile(&graph).unwrap();
+        let params = vec![cg.node_params(0, &pf).unwrap()];
+        let tie = TieColumn {
+            node: 0,
+            param: 4,
+            gradient: vec![(3, 0.5)],
+        };
+        let n = block_rows(5) + 1;
+        let x: Vec<f64> = (0..2 * n).map(|i| (i % 23) as f64 / 7.0 - 1.0).collect();
+        let mut got = Vec::new();
+        jacobian_tied_into(&cg, &params, &x, None, &[tie], &mut got).unwrap();
+        assert_eq!(got.len(), 4 * n);
+        for (coord, row) in x.chunks_exact(2).zip(got.chunks_exact(4)) {
+            let d = kernel_of(&cg.nodes[0]).jacobian(coord, &params[0]);
+            assert_eq!(row, [d[0], d[1], d[2], d[3] + d[4] * 0.5]);
+        }
+    }
+
+    /// Without a free parameter the Jacobian has no columns, with ties too.
+    #[test]
+    fn tied_jacobian_without_free_parameters_is_empty() {
+        let mut params = HashMap::new();
+        params.insert("c".to_string(), make_param(1.0, false));
+        let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
+            schema_version: "0.1".to_string(),
+            nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
+                id: "k".to_string(),
+                model_type: ModelTypeStr::Constant,
+                dataset_index: None,
+                parameters: params.into_iter().collect(),
+                table: None,
+            }],
+            expr_edges: vec![],
+        };
+        let cg = CompiledGraph::compile(&graph).unwrap();
+        let tie = TieColumn {
+            node: 0,
+            param: 0,
+            gradient: vec![],
+        };
+        let mut got = vec![1.0];
+        jacobian_tied_into(&cg, &[vec![1.0]], &[0.0, 1.0], None, &[tie], &mut got).unwrap();
+        assert!(got.is_empty());
+    }
+
+    /// A wrong σ or dataset is reported before any block, also without points.
+    #[test]
+    fn tied_jacobian_reports_a_wrong_shape() {
+        let (mut cg, params, ties) = tied_graph(6);
+        let x = [0.0; 6];
+        let mut out = Vec::new();
+        let message = |r: Result<(), CoreError>| r.unwrap_err().to_string();
+        for n in [5, 7] {
+            let sigma = vec![1.0; n];
+            let mut run = |ties: &[TieColumn]| {
+                message(jacobian_tied_into(
+                    &cg,
+                    &params,
+                    &x,
+                    Some(&sigma),
+                    ties,
+                    &mut out,
+                ))
+            };
+            assert_eq!(run(&ties), run(&[]));
+        }
+        cg.nodes[0].dataset_index = Some(2);
+        for x in [&x[..], &[]] {
+            let mut run = |ties: &[TieColumn]| {
+                message(jacobian_tied_into(&cg, &params, x, None, ties, &mut out))
+            };
+            assert_eq!(run(&ties), run(&[]));
+        }
+    }
+
+    thread_local! {
+        /// The partials and the points [`Cubic`] was asked for on this thread.
+        static ASKED: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    }
+
+    /// `f = p0 + p1·x + p2·x² + p3·x³` for `x < 100`, which counts what it is asked for.
+    struct Cubic;
+
+    impl spectrafit_models::Model for Cubic {
+        fn eval(&self, x: &[f64], p: &[f64]) -> f64 {
+            ASKED.with(|n| n.set((n.get().0, n.get().1 + 1)));
+            p[0] + x[0] * (p[1] + x[0] * (p[2] + x[0] * p[3]))
+        }
+        fn jacobian_into(&self, x: &[f64], _p: &[f64], out: &mut spectrafit_models::Partials<'_>) {
+            for j in 0..4 {
+                out.set(j, || {
+                    ASKED.with(|n| n.set((n.get().0 + 1, n.get().1)));
+                    x[0].powi(j as i32)
+                });
+            }
+        }
+        fn check(&self, coords: &[f64], _p: &[f64]) -> Result<(), CoreError> {
+            match coords.iter().find(|x| **x >= 100.0) {
+                Some(x) => Err(CoreError::Eval(format!("no value at {x}"))),
+                None => Ok(()),
+            }
+        }
+        fn feature_scales(&self, _p: &[f64]) -> Vec<f64> {
+            vec![1.0; 4]
+        }
+        fn linear_reach(&self, _p: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+            vec![Some(1.0); 4]
+        }
+        fn derivative_rule(&self) -> spectrafit_models::DerivativeRule {
+            spectrafit_models::DerivativeRule::Exact
+        }
+        fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
+            ["amplitude", "center", "sigma", "fraction"]
+                .map(Into::into)
+                .to_vec()
+        }
+    }
+
+    /// `n` nodes with a [`Cubic`] each, whose first and last parameter are free.
+    fn cubics(n: usize) -> (CompiledGraph, Vec<Vec<f64>>) {
+        let node = |i: usize| ModelNodeSpec {
+            shared: Default::default(),
+            id: format!("n{i}"),
+            model_type: ModelTypeStr::Voigt,
+            dataset_index: None,
+            parameters: [
+                ("amplitude", true),
+                ("center", false),
+                ("sigma", false),
+                ("fraction", true),
+            ]
+            .map(|(name, vary)| (name.to_string(), make_param(0.5, vary)))
+            .into_iter()
+            .collect(),
+            table: None,
+        };
+        let mut cg = CompiledGraph::compile(&FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
+            schema_version: "0.1".to_string(),
+            nodes: (0..n).map(node).collect(),
+            expr_edges: vec![],
+        })
+        .unwrap();
+        for node in &mut cg.nodes {
+            node.primitive = Primitive::Kernel(Box::new(Cubic)).into();
+        }
+        (cg, vec![vec![0.5; 4]; n])
+    }
+
+    /// Two of four parameters are held, so every Jacobian path asks a node for two partials
+    /// per point, and a node of one dataset for its own points only.
+    #[test]
+    fn a_node_is_asked_for_its_free_partials_at_its_own_points() {
+        let x = [0.5, 1.5, 2.5, 3.5, 4.5];
+        let sigma = [2.0; 5];
+        let asked = |f: &mut dyn FnMut()| {
+            ASKED.with(|n| n.set((0, 0)));
+            f();
+            ASKED.with(std::cell::Cell::get)
+        };
+        for n in [1, 2] {
+            let (mut cg, params) = cubics(n);
+            let mut data = Vec::new();
+            for sigma in [None, Some(&sigma[..])] {
+                let count = asked(&mut || {
+                    jacobian_tied_into(&cg, &params, &x, sigma, &[], &mut data).unwrap();
+                });
+                assert_eq!(count.0, 2 * x.len() * n);
+            }
+            let tie = TieColumn {
+                node: 0,
+                param: 2,
+                gradient: vec![(0, 3.0)],
+            };
+            let count = asked(&mut || {
+                jacobian_tied_into(
+                    &cg,
+                    &params,
+                    &x,
+                    None,
+                    std::slice::from_ref(&tie),
+                    &mut data,
+                )
+                .unwrap();
+            });
+            assert_eq!(count.0, (2 * n + 1) * x.len());
+            assert_eq!(data[..2], [1.0 + 3.0 * 0.25, 0.125]);
+
+            cg.dataset_offsets = vec![0, 2, 5];
+            cg.nodes[0].dataset_index = Some(1);
+            let mut residuals = [0.0; 5];
+            let count = asked(&mut || {
+                jacobian_tied_into(&cg, &params, &x, Some(&sigma), &[], &mut data).unwrap();
+                residuals_compiled_indexed_into(
+                    &cg,
+                    &params,
+                    &x,
+                    &[0.0; 5],
+                    &sigma,
+                    &mut residuals,
+                )
+                .unwrap();
+            });
+            let points = 3 + 5 * (n - 1);
+            assert_eq!(count, (2 * points, points));
+        }
+    }
+
+    /// What a node refuses reaches the caller of every pass as the error of the node.
+    #[test]
+    fn the_refusal_of_a_node_is_the_error_of_the_pass() {
+        let x = [0.5, 100.0, 1.5];
+        let sigma = [1.0; 3];
+        for n in [1, 2] {
+            let (cg, params) = cubics(n);
+            let (mut out, mut data) = ([0.0; 3], Vec::new());
+            let passes = [
+                evaluate_compiled_indexed_into(&cg, &params, &x, &mut out),
+                residuals_compiled_indexed_into(&cg, &params, &x, &[0.0; 3], &sigma, &mut out),
+                jacobian_compiled_indexed_into(&cg, &params, &x, &mut data),
+                jacobian_compiled_indexed_weighted_into(&cg, &params, &x, &sigma, &mut data),
+            ];
+            for (i, pass) in passes.into_iter().enumerate() {
+                let message = pass.expect_err("a coordinate out of reach").to_string();
+                assert!(message.contains("no value at 100"), "pass {i}: {message}");
+            }
+        }
     }
 }

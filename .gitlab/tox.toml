@@ -50,8 +50,8 @@ commands = [
   ["ruff", "check", "."],
   ["python", "scripts/audit_latex.py"],
   ["python", "scripts/audit_bindings.py"],
-  ["bash", ".claude/hooks/pre-merge-pyO3.sh"],
-  ["bash", ".claude/hooks/pre-merge-schema-sync.sh"],
+  ["bash", "scripts/checks/pre-merge-pyO3.sh"],
+  ["bash", "scripts/checks/pre-merge-schema-sync.sh"],
 ]
 
 [env.fingerprint-rust-fmt]
@@ -69,6 +69,7 @@ commands = [
   ["ruff", "check", "."],
   ["ty", "check", "python/oracles", "python/spectrafit_core"],
   ["python", "scripts/check_vendored_assets.py"],
+  ["python", "scripts/check_method_register.py"],
   ["python", "scripts/audit_latex.py"],
   ["python", "scripts/fair.py", "checksums", "--check"],
   ["python", "scripts/fair.py", "asset"],
@@ -84,8 +85,9 @@ depends = ["fingerprint-rust-fmt"]
 extras = []
 commands = [
   ["cargo", "fmt", "--all", "--", "--check"],
-  ["bash", "-ec", "for c in $(cargo metadata --no-deps --format-version 1 | python -c 'import json,sys; print(\" \".join(p[\"name\"] for p in json.load(sys.stdin)[\"packages\"]))'); do echo \"clippy -p $c\"; cargo clippy -p \"$c\" --all-targets -- -D warnings; done"],
+  ["bash", "-ec", "for c in $(cargo metadata --no-deps --format-version 1 | python -c 'import json,sys; print(\" \".join(p[\"name\"] for p in json.load(sys.stdin)[\"packages\"] if p[\"name\"] != \"spectrafit-ode\"))'); do echo \"clippy -p $c\"; cargo clippy -p \"$c\" --all-targets -- -D warnings; done"],
   ["python", "scripts/check_crate_conventions.py"],
+  ["python", "scripts/check_no_new_unwrap.py"],
 ]
 
 [env.lint-ci]
@@ -117,7 +119,8 @@ labels = ["test"]
 depends = ["lint-rust"]
 extras = []
 commands = [
-  ["bash", "-ec", "for c in $(cargo metadata --no-deps --format-version 1 | python -c 'import json,sys; print(\" \".join(p[\"name\"] for p in json.load(sys.stdin)[\"packages\"]))'); do echo \"test -p $c\"; cargo test -p \"$c\" --quiet; done"],
+  ["bash", "-ec", "for c in $(cargo metadata --no-deps --format-version 1 | python -c 'import json,sys; print(\" \".join(p[\"name\"] for p in json.load(sys.stdin)[\"packages\"] if p[\"name\"] != \"spectrafit-ode\"))'); do echo \"test -p $c\"; cargo test -p \"$c\" --quiet; done"],
+  ["bash", "scripts/check_ode_crate.sh"],
 ]
 
 [env.test-python]
@@ -149,9 +152,9 @@ commands = [
     cargo llvm-cov clean --workspace
     source <(cargo llvm-cov show-env --sh)
     export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR" CARGO_INCREMENTAL=0
-    maturin develop
-    for c in $(cargo metadata --no-deps --format-version 1 | python -c 'import json,sys; print(" ".join(p["name"] for p in json.load(sys.stdin)["packages"] if p["name"] != "spectrafit-core"))'); do cargo test -p "$c" --quiet; done
-    pytest tests/unit/spectrafit_core -q -n 4 -p no:cacheprovider
+    maturin develop --features pyo3/extension-module,panic-probe
+    for c in $(cargo metadata --no-deps --format-version 1 | python -c 'import json,sys; print(" ".join(p["name"] for p in json.load(sys.stdin)["packages"] if p["name"] not in ("spectrafit-core", "spectrafit-ode")))'); do cargo test -p "$c" --quiet -- --skip the_rule_raises_the_success_rate_at_20_passes; done
+    SPECTRAFIT_CORE_REQUIRE_PANIC_PROBE=1 pytest tests/unit/spectrafit_core -q -n 4 -p no:cacheprovider
     mkdir -p target/llvm-cov
     cargo llvm-cov report --lcov --output-path target/llvm-cov/lcov.info
     cargo llvm-cov report --fail-under-lines 85
@@ -193,7 +196,7 @@ commands = [["bash", "-ec", "cd web && npm run build"]]
 labels = ["build"]
 depends = ["ext"]
 commands = [
-  ["python", "-m", "oracles.cli", "run", "--reps", "1", "--mc", "4"],
+  ["python", "-m", "oracles.cli", "run", "--reps", "6", "--mc", "4"],
   ["python", "-m", "oracles.cli", "gate"],
 ]
 

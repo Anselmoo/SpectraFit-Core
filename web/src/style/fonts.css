@@ -1,9 +1,9 @@
 /* Self-hosted webfonts for the offline report.html bundle.
  *
- * Source: google/fonts GitHub repo (OFL-licensed), ofl/ibmplexsans/ and
- * ofl/jetbrainsmono/ variable TTFs, instanced to static weights and
- * converted to woff2 locally (see OFL-*.txt in this directory for license
- * text). These files live under src/ (not public/) on purpose: assets
+ * IBM Plex Sans: unmodified files of the npm package @ibm/plex-sans 2.0.0.
+ * JetBrains Mono: the variable TTF of ofl/jetbrainsmono/ in the google/fonts
+ * GitHub repo, instanced to static weights and converted to woff2 locally.
+ * See OFL-*.txt in this directory for the license text. These files live under src/ (not public/) on purpose: assets
  * imported through Vite's own CSS/asset pipeline are eligible for
  * vite-plugin-singlefile's base64 inlining, while anything under public/
  * is copied verbatim and can only ever be referenced by URL.

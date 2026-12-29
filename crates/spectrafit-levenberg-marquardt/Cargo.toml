@@ -14,12 +14,14 @@ categories = { workspace = true }
 
 [dependencies]
 spectrafit-trust-region = { workspace = true }
+spectrafit-types = { workspace = true }
 faer = { workspace = true }
+serde = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
 approx = { workspace = true }
-spectrafit-types = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

@@ -35,13 +35,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/guard-ledger-freshness.sh\"",
-            "description": "WARN: sweep docs/superpowers/ledgers for stale OPEN trunk ledgers (branch merged/deleted) and lying DoD checkboxes; LEDGER_STRICT=block to harden. Reaper for the semantic-debugging skill."
-          },
-          {
-            "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/git-hygiene-session.sh\"",
-            "description": "WARN (exit 0): session-start git hygiene \u2014 (1) check_branch_freshness: warn if HEAD is behind @{upstream} or base lags local main (fail-open on offline/fetch-error); (2) prune_worktrees: prune stale registrations, auto-remove merged worktrees, flag unmerged/locked ones. GIT_HYGIENE_OFF=1 to silence; GIT_HYGIENE_PRUNE_OFF=1 for warn-only prune.",
+            "description": "WARN (exit 0): session-start git hygiene \u2014 (1) check_branch_freshness: warn if HEAD is behind @{upstream} or base lags local main (fail-open on offline/fetch-error); (2) prune_worktrees: remove merged worktrees without open work, name the others and those whose folder is missing. GIT_HYGIENE_OFF=1 to silence; GIT_HYGIENE_PRUNE_OFF=1 for warn-only prune.",
             "timeout": 20
           }
         ]
@@ -60,7 +55,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/guard-branch-freshness.sh\"",
-            "description": "WARN (tier 1): before `git push`, `glab mr create`, or `gh pr create` \u2014 runs check_branch_freshness to warn if HEAD is behind @{upstream}, base lags local main, OR base lags gitlab/main directly (2026-07-14: closed a false-negative where a stale local main masked real divergence from the canonical gitlab remote, causing duplicate work vs. a concurrent session). Fail-open on offline/fetch-error. GIT_HYGIENE_OFF=1 to silence.",
+            "description": "WARN (tier 1): before `git push`, `glab mr create`, or `gh pr create` \u2014 runs check_branch_freshness to warn if HEAD is behind @{upstream}, base lags local main, OR base lags gitlab/main directly. Fail-open on offline/fetch-error. GIT_HYGIENE_OFF=1 to silence.",
             "timeout": 20
           }
         ]
@@ -82,7 +77,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/protect-nist-fixtures.sh\"",
-            "description": "BLOCKING (exit 2): guard tests/fixtures/nist_strd/ against accidental edits \u2014 verbatim NIST StRD certified data; only update via nist-strd-runner skill + fresh itl.nist.gov fetch (cf. Cycle 16 / Eckerle4, Cycle 16.C/D/E)",
+            "description": "BLOCKING (exit 2): guard python/oracles/nist_strd/ against accidental edits \u2014 verbatim NIST StRD certified data; only update via a fresh itl.nist.gov fetch",
             "timeout": 15
           }
         ]
@@ -165,7 +160,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/cargo-check-on-rust-edit.sh\"",
-            "description": "Non-blocking warn (exit 0): run `cargo check --workspace --quiet` after editing a Rust file under crates/**/src/ to catch cross-crate breakage at edit time (~3 s warm cache) rather than at maturin develop / pytest time (cf. Cycle 21 / FitResultSpec)",
+            "description": "Non-blocking warn (exit 0): run `cargo check --workspace --quiet` after editing a Rust file under crates/**/src/ to catch cross-crate breakage at edit time (~3 s warm cache) rather than at maturin develop / pytest time",
             "timeout": 65
           }
         ]

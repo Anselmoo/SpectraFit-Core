@@ -37,7 +37,7 @@ setup:
       # Python deps (benchmark extra carries FastAPI + uvicorn + lmfit).
       # `--no-install-project` skips building the local editable
       # spectrafit-core package — that triggers `maturin pep517 build-wheel`
-      # which needs cmake + gfortran + LAPACK (netlib-src). Letting
+      # (a full release compile of the Rust extension). Letting
       # test:python own the maturin compile keeps `setup` lean.
       # lint:python (ruff, ty) and test:web (uvicorn + synth fixture) don't
       # need the compiled .so to function, so the lighter setup is sufficient.
@@ -53,12 +53,11 @@ setup:
     # `needs:` its artifacts — not the longest single job.
     #
     #   1h  -> raced build:report_html's real ~67min runtime; build:docs failed
-    #          with missing_dependency_failure before starting (pipeline 362092,
-    #          job 5076994).
+    #          with missing_dependency_failure before starting.
     #   3h  -> covered the 2h build-stage timeouts, but not the deep-bench
     #          ladder: benchmark:deep's reps=25 cell runs 2.25h and
     #          benchmark:deep:merge only starts after it, so merge failed the
-    #          same way (pipeline 366836, job 5120665) with every matrix cell
+    #          same way with every matrix cell
     #          green and its own artifacts intact.
     #   1 day -> covers benchmark:deep:centennial, whose reps=100 rung is
     #          budgeted at ~6.8h with an 8h job timeout. A scheduled run would

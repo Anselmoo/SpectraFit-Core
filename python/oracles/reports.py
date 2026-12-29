@@ -38,6 +38,7 @@ from oracles.bench_contract import (
     SuiteCase,
 )
 from oracles.cases import NON_COMPARABLE_CATEGORIES
+from oracles.known_failures import classify_known_failures
 
 REPORTS_ROOT = Path(".spectrafit_reports")
 _RUN_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_run_(\d{3,})$")
@@ -135,7 +136,6 @@ def _saturated_categories(
     "indistinguishable *and good*". Empirically the easy/edge/lineshapes/etc.
     cases hit max-min $\le$ 1e-10 across all 6 backends on the same noise draw at
     $r^2$ near 1.0 — exactly what "solved, below differentiation noise" means.
-    Per memory: triage/benchmark-saturation-real-life-too-easy.md.
 
     Args:
         suite (list): List of :class:`oracles.bench_contract.SuiteCase` instances (or
@@ -302,11 +302,14 @@ def compute_manifest_signals(
         A corrupt pin (fields missing or malformed) is treated as absent
         rather than fatal, mirroring :func:`read_perf_baseline`'s tolerance
         for malformed sidecars; the CLI gate already handles this branch by
-        skipping the self-vs-self check.
+        skipping the self-vs-self check. The regressions and the gate state
+        leave out the known failures of :mod:`oracles.known_failures`, as the
+        gate command does.
     """
     geomean, max_dr2, sf_win_rate, reg_ids, harmonic, nonfinite_dr2_ids = _compute_headline_numbers(
         report,
     )
+    counted, _ = classify_known_failures(reg_ids, None)
     pin = read_perf_baseline(root)
     pinned: PinnedBaseline | None = None
     if pin is not None:
@@ -323,13 +326,13 @@ def compute_manifest_signals(
         geomean_speedup_vs_baseline=geomean,
         max_abs_delta_r2=max_dr2,
         spectrafit_win_rate=sf_win_rate,
-        regressions=len(reg_ids),
+        regressions=len(counted),
         pinned=pinned,
         harmonic_mean_speedup_vs_baseline=harmonic,
         gate_state=_compute_default_gate_state(
             geomean,
             max_dr2,
-            reg_ids,
+            counted,
             nonfinite_dr2_ids,
         ),
         nonfinite_dr2_case_ids=nonfinite_dr2_ids,
@@ -467,6 +470,7 @@ def _headline(
     geomean, max_dr2, sf_win_rate, reg_ids, harmonic, nonfinite_dr2_ids = _compute_headline_numbers(
         report,
     )
+    counted, _ = classify_known_failures(reg_ids, None)
     return {
         "n_cases": len(report.suite),
         "geomean_speedup_vs_baseline": geomean,
@@ -474,7 +478,8 @@ def _headline(
         "baseline_solver_id": report.baseline_solver_id,
         "max_abs_delta_r2": max_dr2,
         "spectrafit_win_rate": sf_win_rate,
-        "regressions": len(reg_ids),
+        # The count leaves out the known failures, as the gate does; the ids keep them.
+        "regressions": len(counted),
         "regression_case_ids": reg_ids,
         # Cases whose $|\Delta r^2|$ was non-finite — surfaced so the accuracy gate fails on
         # them. A list survives `_sanitize` (floats→0.0 would erase the signal).
@@ -485,7 +490,7 @@ def _headline(
         "gate_state": _compute_default_gate_state(
             geomean,
             max_dr2,
-            reg_ids,
+            counted,
             nonfinite_dr2_ids,
         ),
         "saturated_categories": _saturated_categories(report.suite),
@@ -507,7 +512,7 @@ def write_run(
         ``allow_nan=False`` stays as a backstop so anything that slipped
         through still fails loudly rather than emitting RFC-invalid JSON.
 
-        G5 disclosure: each artifact reports its OWN sanitizer suppressions
+        Disclosure: each artifact reports its OWN sanitizer suppressions
         — ``results.json`` via the contract field
         ``manifest.sanitizedValuePaths``, ``manifest.json`` via its
         ``sanitized_value_paths`` key — injected post-dump (the paths are

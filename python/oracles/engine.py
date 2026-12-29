@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -46,6 +46,7 @@ from oracles._engine_profile import (  # noqa: F401  — re-exported for the tes
     _peak_contributions,
     _summary,
 )
+from oracles.audit.outcomes import changed_between, tree_state
 from oracles.backends import Backend, BackendOutcome, get_backends
 from oracles.bench_contract import (
     BenchReport,
@@ -83,6 +84,7 @@ _MODEL_SOURCE_MAP: dict[str, str] = {
     "constant": "polynomial.rs",
     "linear": "polynomial.rs",
     "quadratic": "polynomial.rs",
+    "polynomial2": "polynomial.rs",
     "arctan_step": "step.rs",
     "tanh_step": "step.rs",
     "erfc_step": "step.rs",
@@ -91,6 +93,10 @@ _MODEL_SOURCE_MAP: dict[str, str] = {
     "true_voigt": "voigt_true.rs",
     "exp_gaussian": "emg.rs",
     "doniach_sunjic": "doniach.rs",
+    "pci_approx": "pci.rs",
+    "exp_conv_exp_step": "exp_conv_exp.rs",
+    "exp_gaussian_left": "exp_gaussian_forms.rs",
+    "exp_gaussian_step": "exp_gaussian_forms.rs",
 }
 """Explicit key → Rust source filename mapping for registry keys that diverge from the
 default {key}.rs pattern. Keys not listed here fall back to f"{key}.rs".
@@ -99,6 +105,23 @@ Maintained as a small dict rather than inferred from the filename so a future re
 in the Rust tree is caught by the parametrized existence-guard test, not silently
 producing a missing-file path in the contract.
 """
+
+
+ACCEPTANCE_R2_FLOOR = 0.9
+r"""Smallest $r^2$ at which the policy ``r2_floor`` accepts a fit its solver reports as failed."""
+
+
+def _accepted_by_policy(outcome: BackendOutcome) -> bool:
+    r"""Whether the acceptance policy ``r2_floor`` takes a fit.
+
+    The policy ``r2_floor``: a fit is accepted when its solver reports success, or when it
+    explains the data to $r^2 \ge$ ``ACCEPTANCE_R2_FLOOR``. It answers whether the curve is usable
+    for a comparison of backends, and says nothing about whether the end point is a minimum; that
+    is the solver's ``success``. A fit without a finite $r^2$ and reduced $\chi^2$ is never accepted.
+    """
+    if not (math.isfinite(outcome.r2) and math.isfinite(outcome.reduced_chi2)):
+        return False
+    return outcome.success or outcome.r2 >= ACCEPTANCE_R2_FLOOR
 
 
 class FitTriple(BaseModel):
@@ -250,8 +273,12 @@ def _phase_suite_regression(
     backends: Sequence[Backend],
     outcomes: dict[str, BackendOutcome | None],
     case: BenchCase,
+    accept: Callable[[BackendOutcome], bool] = lambda outcome: outcome.success,
 ) -> bool:
     r"""Return True if any supported backend failed on *case*.
+
+    ``accept`` decides whether an outcome counts as a fit: the solver's own ``success``
+    by default, or the policy of ``_accepted_by_policy``.
 
     Regression policy mirrors the accuracy gate's exclusion of the
     non-comparable categories (``CategoryDef.baseline_comparable = False``:
@@ -269,7 +296,7 @@ def _phase_suite_regression(
         if not b.is_supported(case):
             continue
         o = outcomes.get(b.name)
-        if o is None or not o.success:
+        if o is None or not accept(o):
             if case.category in NON_COMPARABLE_CATEGORIES and b.name != "spectrafit":
                 continue
             return True
@@ -335,6 +362,11 @@ def run_suite(
 ) -> list[SuiteCase]:
     r"""Fit every case with every supported backend → the 139-row suite.
 
+    Each metric carries two verdicts: ``success``, the one of the solver, and
+    ``accepted_by_policy``, the one of the acceptance policy ``r2_floor``
+    (``_accepted_by_policy``). ``regression`` follows ``success``; the case's own
+    ``accepted_by_policy`` says whether it would be free of a regression under the policy.
+
     ``baseline_solver_id`` names the solver whose median runtime is the speedup
     denominator ($\times 1.0$ by construction); was hardcoded ``"lmfit"`` and is now
     threaded through the contract so adding a fourth backend or retiring lmfit
@@ -388,6 +420,7 @@ def run_suite(
                 ill_conditioned=ill,
                 red_chi2_weighted=w_chi2,
                 metric_undefined_reason=undef_reason,
+                accepted_by_policy=_accepted_by_policy(o),
             )
         winner = max(
             metricmap,
@@ -406,6 +439,12 @@ def run_suite(
                 winner=winner,
                 regression=regression,
                 winner_reason=winner_reason,
+                accepted_by_policy=not _phase_suite_regression(
+                    backends,
+                    outcomes,
+                    case,
+                    _accepted_by_policy,
+                ),
             ),
         )
     return rows
@@ -650,6 +689,7 @@ def build_report(
     """
     # Capture git provenance + run timestamp at the very start of the run.
     git_commit, git_branch = _capture_git_provenance()
+    tree_at_start = tree_state()
     run_timestamp_unix = int(time.time())
 
     catalog = list(catalog) if catalog is not None else build_catalog(seed)
@@ -690,6 +730,16 @@ def build_report(
     from oracles.reports import compute_manifest_signals
 
     report = report.model_copy(update={"manifest": compute_manifest_signals(report)})
+    from oracles.calibration import SUBJECT_BACKEND, collect_calibration_sample
     from oracles.inference_report import compute_inference
 
-    return report.model_copy(update={"inference": compute_inference(report, raw_sink)})
+    subject = next((b for b in backends if b.name == SUBJECT_BACKEND), None)
+    sample = None if subject is None else collect_calibration_sample(selected, subject)
+    inference = compute_inference(report, raw_sink, calibration_sample=sample)
+    return report.model_copy(
+        update={
+            "inference": inference,
+            "run_finished_unix": time.time(),
+            "git_changed_files": changed_between(tree_at_start, tree_state()),
+        },
+    )

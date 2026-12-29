@@ -12,7 +12,7 @@ describe("panel chrome", () => {
       </PanelCard>,
     );
     // Content cards must NOT carry the blur/vibrancy "glass" chrome material —
-    // the handbook restricts that to navigation surfaces (sticky topbars/sidebars).
+    // that is kept for navigation surfaces (sticky topbars/sidebars).
     expect(container.querySelector(".glass")).toBeNull();
     expect(container.querySelector("h2,h3")?.textContent).toBe("Timing distribution");
     getByText("lower is faster");

@@ -157,7 +157,8 @@ def s1_hook_reference_liveness(root: Path | None = None) -> WireResult:
         return _skip("S1", "hook-reference-liveness", "no .claude/hooks dir")
     dangling: list[str] = []
     scanned = 0
-    for hook in sorted(hooks_dir.glob("*.sh")):
+    checks = root / "scripts" / "checks"
+    for hook in (*sorted(hooks_dir.glob("*.sh")), *sorted(checks.glob("*.sh"))):
         scanned += 1
         text = hook.read_text(encoding="utf-8", errors="replace")
         in_example_block = False
@@ -216,11 +217,12 @@ def s2_anchor_trigger_liveness(root: Path | None = None) -> WireResult:
     index = root / ".claude" / "skills" / "INDEX.yaml"
     if not index.is_file():
         return _skip("S2", "anchor-trigger-liveness", "no INDEX.yaml")
-    hooks_dir = root / ".claude" / "hooks"
+    folders = (root / ".claude" / "hooks", root / "scripts" / "checks")
     anchors = {
-        m.group(1)
+        m.group(1): folder / m.group(1)
         for m in _ANCHOR_HOOK.finditer(index.read_text("utf-8"))
-        if (hooks_dir / m.group(1)).is_file()
+        for folder in folders
+        if (folder / m.group(1)).is_file()
     }
     if not anchors:
         return _skip(
@@ -234,7 +236,13 @@ def s2_anchor_trigger_liveness(root: Path | None = None) -> WireResult:
         p = root / rel
         if p.is_file():
             trigger_blobs.append(p.read_text("utf-8", errors="replace"))
-    for ci_glob in (".gitlab", ".gitlab-ci.yml", ".github", "pyproject.toml"):
+    for ci_glob in (
+        ".gitlab",
+        ".gitlab-ci.yml",
+        ".github",
+        ".pre-commit-config.yaml",
+        "pyproject.toml",
+    ):
         p = root / ci_glob
         if p.is_file():
             trigger_blobs.append(p.read_text("utf-8", errors="replace"))
@@ -247,7 +255,7 @@ def s2_anchor_trigger_liveness(root: Path | None = None) -> WireResult:
     haystack = "\n".join(trigger_blobs)
 
     def is_live(anchor: str) -> bool:
-        """F11 contract: an anchor is honest iff it cannot imply automation it lacks.
+        """An anchor is honest iff it cannot imply automation it lacks.
 
         An anchor is honest if it is EITHER reachable from a real trigger
         (settings/CI/poe) OR the hook self-declares MANUAL-ONLY — an explicit
@@ -255,7 +263,7 @@ def s2_anchor_trigger_liveness(root: Path | None = None) -> WireResult:
         """
         if anchor in haystack:
             return True
-        text = (hooks_dir / anchor).read_text("utf-8", errors="replace")
+        text = anchors[anchor].read_text("utf-8", errors="replace")
         return "MANUAL-ONLY" in text
 
     unwired = sorted(a for a in anchors if not is_live(a))
@@ -463,7 +471,7 @@ def s5_model_list_parity(root: Path | None = None) -> WireResult:
 
     Rust ``ModelTypeStr::ALL`` must equal the Python ``ModelType`` members,
     which must equal every ``PeakModel.spectrafit_type`` registration — the
-    third list (``spectrafit_type``) is the one ARCH-02 flags as un-bound;
+    third list (``spectrafit_type``) is the one that nothing else binds;
     this wire binds all three into one set.
     """
     root = root or _repo_root()
@@ -494,7 +502,7 @@ def s5_model_list_parity(root: Path | None = None) -> WireResult:
             f"in Python ModelType but not Rust ModelTypeStr: {sorted(only_py)}",
         )
     # 2. Every spectrafit_type=... NAME used at registration must be a real
-    #    ModelType member NAME (ARCH-02: getattr(ModelType, name) must resolve).
+    #    ModelType member NAME (getattr(ModelType, name) must resolve).
     unbound = registered - py_names
     if unbound:
         problems.append(

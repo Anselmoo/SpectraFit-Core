@@ -7,7 +7,7 @@ mean. This one does not.
 
 The Fe :math:`L_{2,3}` edge of :math:`\text{Fe}_2\text{O}_3` is fitted with a
 ladder of increasingly elaborate models. Along that ladder :math:`r^2` climbs
-from 0.66 to 0.97 and AIC falls by 551 -- both scores say "better" at every
+from 0.66 to 0.97 and AIC falls by 552 -- both scores say "better" at every
 rung. A runs test on the residuals says "still the wrong model" at every rung,
 with a z-score near :math:`-14` throughout. The residual carries information
 the scalar scores throw away.

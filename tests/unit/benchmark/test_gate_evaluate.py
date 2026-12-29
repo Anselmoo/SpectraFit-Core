@@ -1,9 +1,9 @@
 """Pure-function unit tests for ``oracles.cli._gate_evaluate``.
 
 The Typer ``gate`` command was 292 LOC of interleaved I/O, threshold
-arithmetic, message formatting, and exit-code dispatch. Plan C2 refactor
-2/4 extracts the 3-axis decision kernel (speed / accuracy / regressions)
-into a pure function that takes a manifest dict (or typed
+arithmetic, message formatting, and exit-code dispatch. The
+function holds the 3-axis decision kernel (speed / accuracy / regressions):
+a pure function that takes a manifest dict (or typed
 :class:`ManifestSignals`) plus a :class:`GateThresholds` and returns a
 typed :class:`GateReport` — no I/O, no print, no exit.
 

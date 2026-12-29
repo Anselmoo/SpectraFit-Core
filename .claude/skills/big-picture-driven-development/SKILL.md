@@ -12,9 +12,9 @@ description: |
   "are we fingerpointing", "see the big picture", "what invariant does this
   violate", "is this a one-off?", "did we miss the system view", "stop
   patching symptoms", "this keeps happening". DO NOT use to write the test
-  itself (that is superpowers:test-driven-development — this skill decides
+  itself (that is the rule "write the failing test first" — this skill decides
   WHAT invariant the test should pin) or to explore an unbuilt design (that is
-  superpowers:brainstorming).
+  loom:brainstorm).
 ---
 
 # Big-Picture-Driven Development (BPDD)
@@ -104,7 +104,7 @@ Prefer, in order: (1) **structural** — derive the claim FROM the evidence so
 they cannot diverge by construction; (2) **contract validator** — a model that
 refuses to serialize in an inconsistent state; (3) **test/gate** — the
 generalized invariant suite. This step *composes with*
-`superpowers:test-driven-development`: the invariant IS the failing test —
+the rule "write the failing test first": the invariant IS the failing test —
 watch it fail on the reported instance before you fix anything.
 
 ### SWEEP — fix the class, not the sample
@@ -171,13 +171,13 @@ Grep (bug/issue patterns only) to prompt this enrichment automatically.
 
 ## Composes with
 
-1. `superpowers:test-driven-development` — ENFORCE writes the failing test; the
+1. Write the failing test first — ENFORCE writes the failing test; the
    invariant is what the test pins.
 2. `verification` — an enforced invariant is a V&V wire; the RIGOR pillar.
 3. `andon-loop` — SWEEP across streams + halt-on-red; tri-stream hosts the sweep.
-4. `superpowers:brainstorming` — MAP grounds the design when the invariant set
+4. `loom:brainstorm` — MAP grounds the design when the invariant set
    isn't yet defined.
-5. `superpowers:verification-before-completion` — never claim "fixed" without an
+5. Agent `verifier` — never claim "fixed" without an
    invariant reading.
 
 ## Three-pillar reporting

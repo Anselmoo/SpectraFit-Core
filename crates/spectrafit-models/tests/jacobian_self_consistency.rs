@@ -1,531 +1,236 @@
-//! Registry-driven analytic-vs-finite-difference Jacobian self-consistency.
+//! Every registered kernel's Jacobian against a central difference at the
+//! kernel's own lengths.
 //!
-//! Invariant V (value-provenance), V3. Every model declares a Jacobian — either
-//! an analytic closed form (`jacobian` / `jacobian_into` override) or a numerical
-//! fallback. A wrong analytic formula silently corrupts the covariance matrix and
-//! therefore every reported parameter σ. This harness closes that gap: for EVERY
-//! model the crate can construct it evaluates the model's *declared* Jacobian
-//! (`jacobian_into`) at a representative parameter set + x-grid and compares it
-//! against an INDEPENDENT central-difference Jacobian computed here in the test
-//! (NOT the trait's forward-difference default).
+//! A wrong derivative corrupts the covariance and so every reported standard error
+//! without any visible sign. For every model the crate can construct, the declared
+//! Jacobian (`jacobian_into`) must agree with [`finite_difference`] to 1e-6. A case
+//! gives parameters and points only: the step comes from
+//! [`Model::feature_scales`], so a wrong length fails here as a wrong derivative does.
 //!
-//! ## Registry mechanism (auto-enrollment, no hand-maintained list)
+//! Each kernel is checked
 //!
-//! Models are enumerated from [`spectrafit_models::all_model_types`] — the single
-//! crate-local registry that [`spectrafit_models::model_from_str`] constructs from.
-//! Adding a new model adds one entry there and one match arm in `recipe()` below;
-//! [`all_model_types_round_trip_through_model_from_str`] and
-//! [`every_registered_model_has_a_recipe`] both FAIL LOUDLY if a model is added to
-//! the registry without a parameterization here. There is no second hand-curated
-//! model list anywhere in this file.
+//! * at typical values ([`recipe`]),
+//! * at these values with one parameter at 0, for each parameter that may be 0
+//!   ([`cases_at_zero`]),
+//! * for kernels with a position: at position 7100 with widths 1 and 0.01, and at
+//!   position 0 with width 1e-4 ([`located`]).
 //!
-//! ## Tolerance is justified by *how* the Jacobian is computed, not per model
+//! The [`Model::linear_reach`] of every kernel is checked against the same Jacobian.
 //!
-//! The model trait's `jacobian_into` is one of three kinds (declared in the recipe
-//! as [`JacKind`]); the comparison tolerance follows the kind, so the assertion is
-//! honest about what it actually proves:
-//!
-//! * [`JacKind::Analytic`] — a real closed-form derivative. This is the case the
-//!   invariant cares about: a transcription error here changes the value. Compared
-//!   tightly (`RTOL_ANALYTIC = 1e-5`); central differences resolve a correct
-//!   analytic formula to far better than that.
-//! * [`JacKind::CentralFd`] — the model overrides `jacobian` with its OWN central
-//!   difference (step `h ≈ 1e-7`) because the closed form is piecewise / singular
-//!   (e.g. `split_*`, `pearson7`, `tauc`). Comparing that against this harness's
-//!   central difference (step `1e-6`) is a *self-consistency* check of the FD code,
-//!   not analytic parity; the two steps differ so agreement is ~1e-2
-//!   (`RTOL_NUMERIC`).
-//! * [`JacKind::ForwardFdDefault`] — no override at all; the trait-default
-//!   FORWARD difference (`h ≈ 1e-7`). Forward-vs-central differ at O(h·f''), so
-//!   these only agree to ~1e-1 (`RTOL_FORWARD_FD`). No remaining models use this
-//!   path — Track 4 promoted `true_voigt`, `skewed_gaussian`, `exp_gaussian`, and
-//!   `doniach_sunjic` to `JacKind::Analytic` by adding closed-form Jacobians.
+//! The models come from [`spectrafit_models::all_model_types`]. A model without a
+//! [`recipe`] fails [`all_model_types_round_trip_through_model_from_str`], and a kernel that
+//! takes a position without a [`located`] arm fails
+//! [`every_kernel_with_a_position_is_checked_far_from_zero`].
 
-use spectrafit_models::{all_model_types, model_from_str, Model};
+use spectrafit_models::{all_model_types, finite_difference, model_from_str, Model, Partials};
 
-// ───────────────────────────────────────────────────────────────────────────
-// Tolerances (by Jacobian-computation kind)
-// ───────────────────────────────────────────────────────────────────────────
+#[path = "../src/testing/recipes.rs"]
+mod recipes;
+use recipes::{kinds, recipe, sweep, Case};
 
-/// Independent central-difference step used by THIS harness. Deliberately a
-/// decade larger than any model's internal `1e-7` so an FD-vs-FD comparison is
-/// not accidentally exact (which would hide a copy of the same buggy formula).
-const FD_STEP: f64 = 1e-6;
+/// Largest relative error allowed.
+const RTOL: f64 = 1e-6;
 
-/// Absolute floor in the relative-error denominator so a (correctly) ~zero
-/// Jacobian entry does not divide by zero.
-const NEAR_ZERO_FLOOR: f64 = 1e-9;
+/// An entry is compared with its own size, but at least with this part of the largest
+/// size of the curve in the case over the parameter's length. The rounding of the
+/// difference, about 4e-11 of the curve, decides entries below.
+const SMALL_ENTRY: f64 = 1e-3;
 
-/// Closed-form analytic Jacobians must agree with central differences tightly.
-const RTOL_ANALYTIC: f64 = 1e-5;
-
-/// Model's own central-FD (h≈1e-7) vs this harness's central-FD (h=1e-6):
-/// step-size mismatch dominates, ~1e-2.
-const RTOL_NUMERIC: f64 = 5e-2;
-
-/// Trait-default FORWARD-FD (h≈1e-7) vs this harness's central-FD: the schemes
-/// differ at O(h·f''), so agreement is only ~1e-1.
-const RTOL_FORWARD_FD: f64 = 2e-1;
-
-// ───────────────────────────────────────────────────────────────────────────
-// Recipe: per-model parameterization (declarative, one arm per registry entry)
-// ───────────────────────────────────────────────────────────────────────────
-
-/// How a model computes its Jacobian — drives the comparison tolerance and makes
-/// the honesty of each assertion explicit (see module docs).
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum JacKind {
-    /// Real closed-form derivative (the invariant-critical case).
-    Analytic,
-    /// Model overrides `jacobian` with its own central difference.
-    CentralFd,
-    /// No override; trait-default forward difference.
-    ///
-    /// Kept for completeness — no currently-registered model uses this path
-    /// (Track 4 promoted the last four to `Analytic`). Future models that
-    /// intentionally ship without an analytic Jacobian can be classified here
-    /// so the harness applies the correct (loose) tolerance.
-    #[allow(dead_code)]
-    ForwardFdDefault,
-}
-
-impl JacKind {
-    fn rtol(self) -> f64 {
-        match self {
-            JacKind::Analytic => RTOL_ANALYTIC,
-            JacKind::CentralFd => RTOL_NUMERIC,
-            JacKind::ForwardFdDefault => RTOL_FORWARD_FD,
-        }
-    }
-}
-
-/// A representative evaluation point for one model.
-struct Recipe {
-    /// Parameter vector in `param_names()` order.
-    params: Vec<f64>,
-    /// Coordinate samples. For a 1-D model each inner `Vec` is `[x]`; for an
-    /// n-D model each inner `Vec` carries all `n_dims()` coordinates.
-    points: Vec<Vec<f64>>,
-    /// How the model computes its Jacobian (sets the tolerance).
-    kind: JacKind,
-}
-
-/// 1-D coordinate sweep helper.
-fn sweep(start: f64, step: f64, n: usize) -> Vec<Vec<f64>> {
-    (0..n).map(|i| vec![start + (i as f64) * step]).collect()
-}
-
-/// Declarative parameterization for every registry model.
+/// Typical values with one parameter at 0, for each parameter that may be 0.
 ///
-/// Returns `None` only for an unrecognized string — which the coverage test
-/// turns into a loud failure, so a newly registered model that lacks a recipe
-/// CANNOT be silently skipped.
-///
-/// Representative values are chosen to keep the central-difference probe inside
-/// the smooth region of each kernel: positive widths, x-grids that avoid exact
-/// edges/branch points (e.g. `center` off the grid for step/erfc kernels, x>0
-/// for domain-restricted kernels), and non-degenerate shape parameters.
-fn recipe(model_type: &str) -> Option<Recipe> {
-    let r = match model_type {
-        // ---- genuinely analytic closed-form Jacobians -------------------------
-        "gaussian" => Recipe {
-            params: vec![1.5, 0.0, 0.8],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-        // model_from_str builds the default 1-D GaussianND, so this recipe is
-        // 1-D: [amplitude, center_0, sigma_0]. Higher-D coverage (3-D, 5-D)
-        // lives in the kernel unit tests and the solver fit tests.
-        "gaussian_nd" => Recipe {
-            params: vec![1.5, 0.0, 0.8],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-        "lorentzian" => Recipe {
-            params: vec![1.5, 0.0, 0.8],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-        "voigt" => Recipe {
-            // pseudo-Voigt mixture; param order [amplitude, center, sigma, fraction]
-            params: vec![1.5, 0.0, 0.8, 0.5],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-        "pseudo_voigt" => Recipe {
-            params: vec![1.5, 0.0, 0.8, 0.5],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-        "fano" => Recipe {
-            // [amplitude, center, gamma, q]; center off-grid avoids the ε=0 cusp
-            params: vec![1.0, 0.1, 0.5, 2.0],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-        "constant" => Recipe {
-            params: vec![3.41],
-            points: sweep(-2.0, 0.4, 11),
-            kind: JacKind::Analytic,
-        },
-        "linear" => Recipe {
-            // [slope, intercept]
-            params: vec![1.42, -0.71],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-        "quadratic" => Recipe {
-            // [amplitude, center, offset]
-            params: vec![1.5, 0.5, 0.3],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-        "arctan_step" => Recipe {
-            params: vec![2.0, 0.5, 0.8],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-        "tanh_step" => Recipe {
-            params: vec![1.5, 0.3, 0.7],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-        "erfc_step" => Recipe {
-            // center=0.41 off-grid so no point lands where ∂/∂sigma == 0 exactly
-            params: vec![1.5, 0.41, 0.8],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-        "double_exponential" => Recipe {
-            // [A1, lam1, A2, lam2]; x is time ≥ 0
-            params: vec![2.0, 0.5, 1.0, 1.5],
-            points: sweep(0.0, 0.25, 21),
-            kind: JacKind::Analytic,
-        },
-        "cauchy_dispersion" => Recipe {
-            // [a, b, c]; domain x > 0
-            params: vec![1.5, 0.3, 0.1],
-            points: sweep(0.2, 0.1, 19),
-            kind: JacKind::Analytic,
-        },
-        "gaussian2d" => Recipe {
-            // n-D model: [amplitude, center_x, center_y, sigma_x, sigma_y]
-            params: vec![2.0, 0.5, -0.5, 1.0, 1.5],
-            points: {
-                let mut pts = Vec::new();
-                for i in 0..4 {
-                    for j in 0..4 {
-                        pts.push(vec![-1.0 + (i as f64) * 0.6, -1.0 + (j as f64) * 0.6]);
-                    }
-                }
-                pts
-            },
-            kind: JacKind::Analytic,
-        },
-
-        // ---- model-provided central-difference (piecewise / singular forms) ----
-        "log_normal" => Recipe {
-            params: vec![1.5, 1.0, 0.5],
-            points: sweep(0.2, 0.2, 20), // x > 0
-            kind: JacKind::CentralFd,
-        },
-        "pearson7" => Recipe {
-            // [amplitude, center, sigma, m]
-            params: vec![1.5, 0.1, 0.8, 2.5],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::CentralFd,
-        },
-        "split_gaussian" => Recipe {
-            // [amplitude, center, sigma_l, sigma_r]; sweep both sides of center
-            params: vec![2.0, 0.3, 0.6, 1.0],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::CentralFd,
-        },
-        "moffat" => Recipe {
-            // [amplitude, center, sigma, beta]
-            params: vec![1.0, 0.0, 0.5, 2.5],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::CentralFd,
-        },
-        "students_t" => Recipe {
-            // [amplitude, center, sigma, nu]
-            params: vec![1.0, 0.0, 0.5, 3.0],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::CentralFd,
-        },
-        "split_pearson7" => Recipe {
-            // [amplitude, center, sigma_l, sigma_r, m_l, m_r]
-            params: vec![2.0, 0.3, 0.6, 1.0, 2.0, 3.0],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::CentralFd,
-        },
-        "breit_wigner" => Recipe {
-            // [amplitude, center, sigma, q]
-            params: vec![2.0, 1.5, 1.0, 1.7],
-            points: sweep(-2.0, 0.3, 21),
-            kind: JacKind::CentralFd,
-        },
-        "asym_ir" => Recipe {
-            // [amplitude, center, sigma, k]; keep near center to avoid sigmoid clamp
-            params: vec![2.0, 1.0, 0.8, 1.0],
-            points: sweep(-0.5, 0.2, 16),
-            kind: JacKind::CentralFd,
-        },
-        "harmonic_ir" => Recipe {
-            // [amplitude, center, sigma]; sweep around resonance, offset off-grid
-            params: vec![1.0, 1.5, 0.5],
-            points: sweep(0.3, 0.1, 23),
-            kind: JacKind::CentralFd,
-        },
-        "tauc" => Recipe {
-            // [amplitude, e_gap, exponent]; all x > e_gap (smooth side of edge)
-            params: vec![1.0, 1.0, 0.5],
-            points: sweep(1.2, 0.1, 19),
-            kind: JacKind::CentralFd,
-        },
-        "kww" => Recipe {
-            // [amplitude, tau, beta]; x ≥ 0
-            params: vec![2.0, 1.0, 0.7],
-            points: sweep(0.1, 0.1, 20),
-            kind: JacKind::CentralFd,
-        },
-
-        // ---- analytic Jacobians (Track 4: closed-form derivatives) -----------
-        // These four kernels previously fell through to the trait-default
-        // forward-FD. Track 4 adds exact closed-form Jacobian overrides.
-        //
-        // true_voigt: Faddeeva value and derivative w'(z) at full double
-        //   precision, so the standard RTOL_ANALYTIC budget applies.
-        "true_voigt" => Recipe {
-            // [amplitude, center, sigma, gamma]; keep near the core
-            params: vec![1.5, 0.0, 0.8, 0.6],
-            points: sweep(-1.5, 0.15, 21),
-            kind: JacKind::Analytic,
-        },
-        // skewed_gaussian: G·erf-skew — four partial derivatives via chain rule.
-        "skewed_gaussian" => Recipe {
-            // [amplitude, center, sigma, gamma]; center off-zero so step h=1e-7·|p|
-            // is not 1e-14 for the center column
-            params: vec![1.5, 0.5, 0.8, 1.5],
-            points: sweep(-1.0, 0.15, 21),
-            kind: JacKind::Analytic,
-        },
-        // exp_gaussian (EMG): A·(γ/2)·exp·erfc — four partial derivatives;
-        //   overflow-clamped region returns 0 consistently with eval.
-        "exp_gaussian" => Recipe {
-            // [amplitude, center, sigma, gamma]
-            params: vec![2.0, 0.5, 1.0, 0.8],
-            points: sweep(-1.0, 0.275, 21),
-            kind: JacKind::Analytic,
-        },
-        // doniach_sunjic: A·cos(φ)/D — four partial derivatives via quotient +
-        //   chain rule (∂/∂γ uses the log-of-denominator form of the power factor).
-        "doniach_sunjic" => Recipe {
-            // [amplitude, center, sigma, gamma]
-            params: vec![1.5, 0.1, 0.8, 0.15],
-            points: sweep(-2.0, 0.2, 21),
-            kind: JacKind::Analytic,
-        },
-
-        "saturating_exponential" => Recipe {
-            // [amplitude, rate]; x ≥ 0, rate > 0 keeps exp argument negative
-            params: vec![3.0, 0.5],
-            points: sweep(0.0, 0.25, 21),
-            kind: JacKind::Analytic,
-        },
-
-        "power_saturation" => Recipe {
-            // [amplitude, rate]; x ≥ 0, rate > 0; NIST Misra1b domain
-            params: vec![338.0, 3.9e-4],
-            points: sweep(0.0, 50.0, 21),
-            kind: JacKind::Analytic,
-        },
-
-        "power_law_offset" => Recipe {
-            // [amplitude, offset, shape]; Bennett5 domain: offset + x > 0.
-            // amplitude is negative for Bennett5; offset ≈ 46.7 keeps u > 0
-            // for x in [7, 13].  Use certified-neighbourhood params.
-            params: vec![-2523.5, 46.74, 0.9322],
-            points: sweep(7.0, 13.0, 21),
-            kind: JacKind::Analytic,
-        },
-
-        "mgh09_rational" => Recipe {
-            // [amplitude, num_lin, den_lin, den_const]; MGH09 domain: D > 0.
-            // Use certified-neighbourhood params where discriminant < 0 → D > 0 everywhere.
-            // x in [0.0625, 4.0] mirrors the MGH09 data range (positive x only).
-            params: vec![
-                1.9280693458e-01,
-                1.9128232873e-01,
-                1.2305650693e-01,
-                1.3606233068e-01,
-            ],
-            points: sweep(0.0625, 4.0, 21),
-            kind: JacKind::Analytic,
-        },
-
-        "rational_cubic" => Recipe {
-            // [a0, a1, a2, a3, b1, b2, b3] on x in [-4, 8], where D stays in
-            // [0.97, 3.19].
-            //
-            // Deliberately NOT Kirby2's certified values on Kirby2's x range. That
-            // pins a3 = b3 = 0 (Kirby2 is quadratic/quadratic) over x up to 371,
-            // where x^3 ~ 5e7 — so d(y)/d(b3) is ~1e9 and no finite step resolves
-            // it: the central difference measures curvature instead of slope and
-            // the check fails on a correct Jacobian. This test's job is the
-            // derivative algebra; the NIST conditioning is covered by the
-            // certified-value validation in oracles.audit.nist.
-            params: vec![1.2, 0.3, 0.15, 0.02, 0.05, 0.02, 0.001],
-            points: sweep(-4.0, 0.6, 21),
-            kind: JacKind::Analytic,
-        },
-
-        "generalised_logistic" => Recipe {
-            // [amplitude, shift, rate, shape] on x in [-4, 8] (sweep takes a
-            // STEP, so 0.6 x 20), where 1 + exp(shift − rate·x) runs 1.14 to 17.4.
-            //
-            // Deliberately NOT Rat43's certified values on Rat43's x range. A
-            // logistic saturates, so out on its plateau d(y)/d(rate) falls to
-            // ~3e-9 while the central difference underflows to exactly 0 — a
-            // relative error of 1.0 on a correct derivative. This test checks the
-            // derivative algebra; Rat43's own conditioning is covered by the
-            // certified-value validation in oracles.audit.nist.
-            params: vec![2.5, 1.2, 0.4, 1.4],
-            points: sweep(-4.0, 0.6, 21),
-            kind: JacKind::Analytic,
-        },
-
-        "exp_over_linear" => Recipe {
-            // [rate, lin_const, lin_slope]; Chwirut2's certified values on its own
-            // x range 0.5 to 6 (sweep takes a STEP, so 0.275 x 20), where the
-            // denominator runs 0.011 to 0.078 — small but
-            // strictly positive, and never near the root at x = -0.425.
-            params: vec![1.6657666537e-01, 5.1653291286e-03, 1.2150007096e-02],
-            points: sweep(0.5, 0.275, 21),
-            kind: JacKind::Analytic,
-        },
-
-        _ => return None,
+/// Widths, exponents in a denominator, and the two mixing parameters with a kink at 0
+/// (`true_voigt` `gamma`, `pseudo_voigt` `fraction`) are left out.
+fn cases_at_zero(model_type: &str, model: &dyn Model) -> Vec<Case> {
+    let may_not_be_zero = |name: &str| {
+        name.starts_with("sigma")
+            || matches!(
+                (model_type, name),
+                ("fano" | "true_voigt", "gamma")
+                    | ("pseudo_voigt", "fraction")
+                    | ("log_normal", "center")
+                    | ("pearson7", "m")
+                    | ("split_pearson7", "m_l" | "m_r")
+                    | ("students_t", "nu")
+                    | ("kww" | "irf_exp", "tau")
+                    | ("hill", "x_half")
+                    | ("power_law_offset" | "generalised_logistic", "shape")
+            )
     };
-    Some(r)
-}
-
-// ───────────────────────────────────────────────────────────────────────────
-// Independent central-difference Jacobian (not the trait default)
-// ───────────────────────────────────────────────────────────────────────────
-
-/// `result[j] = ∂eval/∂params[j]` at coordinate `x`, by central difference with
-/// an absolute step `FD_STEP`. Independent of the trait's forward-difference
-/// default so the comparison cannot trivially short-circuit.
-fn central_difference(model: &dyn Model, x: &[f64], params: &[f64]) -> Vec<f64> {
-    let mut p = params.to_vec();
-    (0..params.len())
-        .map(|j| {
-            let h = FD_STEP;
-            p[j] = params[j] + h;
-            let f_plus = model.eval(x, &p);
-            p[j] = params[j] - h;
-            let f_minus = model.eval(x, &p);
-            p[j] = params[j];
-            (f_plus - f_minus) / (2.0 * h)
+    let names = model.param_names();
+    let allowed = names
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| !may_not_be_zero(n));
+    allowed
+        .map(|(j, _)| {
+            let mut case = recipe(model_type).expect("recipe").typical;
+            case.params[j] = 0.0;
+            if (model_type, names[j].as_ref()) == ("power_saturation", "rate") {
+                // A rate of 0 has the length 1 in units of 1/x.
+                case.points = sweep(0.0, 0.25, 21);
+            }
+            case
         })
         .collect()
 }
 
-/// Tracks the worst deviation seen for a model so a failure reports numbers.
-#[derive(Default, Clone, Copy)]
-struct WorstDev {
-    rel_err: f64,
-    analytic: f64,
-    numeric: f64,
-    point_idx: usize,
-    param_idx: usize,
+/// The kernel at position `c` with width `w`, `None` for a kernel without a position.
+///
+/// The points run over `c ± 4w` and miss the centre. `log_normal` takes `w` as its width in
+/// `ln x` and has no position 0. `tauc` has no width; its points start 0.1 above the edge.
+///
+/// `harmonic_ir` and `exp_gaussian` are left out at position 7100 with width 0.01. Their
+/// *values* form `c² − x²` and `c + γσ² − x`, which lose so many digits there that a
+/// difference of them is good to 3e-6 and 4e-5 only. The table of
+/// `kernel_jacobian_reference.rs` checks `harmonic_ir` there, and the test in `emg.rs`
+/// checks `exp_gaussian`, both against 50-digit values.
+fn located(model_type: &str, c: f64, w: f64) -> Option<Case> {
+    if matches!(model_type, "harmonic_ir" | "exp_gaussian") && c.abs() > 1e5 * w {
+        return None;
+    }
+    let params = match model_type {
+        "gaussian" | "gaussian_nd" | "lorentzian" | "arctan_step" | "tanh_step" | "erfc_step"
+        | "harmonic_ir" => vec![2.5, c, w],
+        "voigt" | "pseudo_voigt" => vec![2.5, c, w, 0.4],
+        "true_voigt" => vec![2.5, c, w, 0.6 * w],
+        "skewed_gaussian" => vec![2.5, c, w, 1.5],
+        "exp_gaussian" => vec![2.5, c, w, 0.8 / w],
+        "doniach_sunjic" => vec![2.5, c, w, 0.15],
+        "fano" | "breit_wigner" => vec![2.5, c, w, 1.7],
+        "moffat" => vec![2.5, c, w, 1.5],
+        "students_t" => vec![2.5, c, w, 3.0],
+        "pearson7" => vec![2.5, c, w, 1.8],
+        "split_gaussian" => vec![2.5, c, w, 1.4 * w],
+        "split_pearson7" => vec![2.5, c, w, 1.4 * w, 2.0, 3.0],
+        "asym_ir" => vec![2.5, c, w, 0.9 / w],
+        "pci_approx" => vec![2.5, c, w, 0.7],
+        "exp_conv_exp" | "exp_conv_exp_step" => vec![2.5, c, 0.8 / w, 0.3 / w],
+        "exp_gaussian_left" | "exp_gaussian_step" => vec![2.5, c, w, 0.8 / w],
+        "kinetic_species" => vec![2.5, -1.1, 1.7 / w, 0.4 / w, 1.0, 0.2, c, w],
+        "irf_exp" => vec![2.5, c, w, 1.7 * w],
+        "log_normal" if c > 0.0 => {
+            return Some(Case {
+                params: vec![2.5, c, w],
+                points: (0..20)
+                    .map(|i| vec![c * ((f64::from(i) * 0.4 - 3.9) * w).exp()])
+                    .collect(),
+            })
+        }
+        "tauc" => {
+            return Some(Case {
+                params: vec![2.5, c, 0.5],
+                points: sweep(c + 0.1, 0.2, 21),
+            })
+        }
+        "gaussian2d" => {
+            return Some(Case {
+                params: vec![2.5, c, -c, w, 1.5 * w],
+                points: (0..21)
+                    .map(|i| f64::from(i) * 0.3 - 3.0)
+                    .map(|u| vec![c + u * w, -c + 0.7 * u * w])
+                    .collect(),
+            })
+        }
+        "gaussian2d_corr" => {
+            return Some(Case {
+                params: vec![2.5, c, -c, w, 1.5 * w, 0.4],
+                points: (0..21)
+                    .map(|i| f64::from(i) * 0.3 - 3.0)
+                    .map(|u| vec![c + u * w, -c + 0.7 * u * w])
+                    .collect(),
+            })
+        }
+        _ => return None,
+    };
+    let points = sweep(c - 3.9 * w, 0.4 * w, 20);
+    Some(Case { params, points })
 }
 
-/// Compare a model's declared `jacobian_into` against `central_difference`
-/// across all recipe points. Returns the worst relative deviation observed.
-fn check_model(model: &dyn Model, rec: &Recipe) -> WorstDev {
-    let n_params = model.param_names().len();
-    assert_eq!(
-        rec.params.len(),
-        n_params,
-        "recipe param count {} != param_names().len() {} — recipe is stale",
-        rec.params.len(),
-        n_params,
-    );
+/// Every case of `model_type`. A split peak has a kink in its slope at the centre, where no
+/// central difference holds, so that point is left out.
+fn cases(model_type: &str, model: &dyn Model) -> Vec<Case> {
+    let mut all = vec![
+        recipe(model_type)
+            .unwrap_or_else(|| panic!("model {model_type:?} is registered but has no recipe()"))
+            .typical,
+    ];
+    all.extend(cases_at_zero(model_type, model));
+    for (c, w) in [(7100.0, 1.0), (7100.0, 0.01), (0.0, 1e-4)] {
+        all.extend(located(model_type, c, w));
+    }
+    if model_type.starts_with("split_") {
+        for case in &mut all {
+            let center = case.params[1];
+            case.points.retain(|x| x[0] != center);
+        }
+    }
+    all
+}
 
-    let mut worst = WorstDev::default();
-    let mut analytic = vec![0.0_f64; n_params];
-
-    for (pi, x) in rec.points.iter().enumerate() {
-        // The model's DECLARED Jacobian (analytic or its own FD fallback).
-        model.jacobian_into(x, &rec.params, &mut analytic);
-        let numeric = central_difference(model, x, &rec.params);
-
-        assert_eq!(analytic.len(), numeric.len(), "Jacobian length mismatch");
-
-        for (j, (&a, &f)) in analytic.iter().zip(numeric.iter()).enumerate() {
-            let denom = a.abs().max(f.abs()).max(NEAR_ZERO_FLOOR);
-            let rel_err = (a - f).abs() / denom;
-            if rel_err > worst.rel_err {
-                worst = WorstDev {
-                    rel_err,
-                    analytic: a,
-                    numeric: f,
-                    point_idx: pi,
-                    param_idx: j,
-                };
+/// The worst entry of `case`, as a message, when it is above [`RTOL`] or not a number.
+fn failure(model_type: &str, model: &dyn Model, case: &Case) -> Option<String> {
+    let p = &case.params;
+    let names = model.param_names();
+    assert_eq!(p.len(), names.len(), "{model_type}: stale case");
+    let scales = model.feature_scales(p);
+    let size = |x: &Vec<f64>| {
+        let parts = model.jacobian(x, p).into_iter().zip(&scales);
+        model.eval(x, p).abs() + parts.map(|(j, l)| (j * l).abs()).sum::<f64>()
+    };
+    let curve = case.points.iter().map(size).fold(0.0, f64::max);
+    let mut numeric = vec![0.0; p.len()];
+    let mut worst = (0.0, String::new());
+    for x in &case.points {
+        finite_difference(model, x, p, &scales, &mut Partials::all(&mut numeric));
+        for (j, exact) in model.jacobian(x, p).into_iter().enumerate() {
+            let floor = SMALL_ENTRY * curve / scales[j];
+            let error = (exact - numeric[j]).abs() / exact.abs().max(floor);
+            // A constant zero curve has zero derivatives and no size.
+            let error = if exact == numeric[j] { 0.0 } else { error };
+            if error.is_nan() || error > worst.0 {
+                let name = &names[j];
+                worst = (
+                    if error.is_nan() { f64::INFINITY } else { error },
+                    format!("{model_type} {p:?} at {x:?}, {name}: {error:.3e}"),
+                );
             }
         }
     }
-    worst
+    (worst.0 >= RTOL).then_some(worst.1)
 }
 
-// ───────────────────────────────────────────────────────────────────────────
-// Tests
-// ───────────────────────────────────────────────────────────────────────────
-
-/// MAIN: every registry model's declared Jacobian is self-consistent with an
-/// independent central difference, to the tolerance its computation kind allows.
 #[test]
-fn analytic_jacobian_matches_central_difference_for_every_model() {
-    let mut failures: Vec<String> = Vec::new();
+fn every_jacobian_matches_the_scaled_central_difference() {
+    let failed: Vec<String> = kinds()
+        .flat_map(|model_type| {
+            let model = model_from_str(model_type).expect("registered");
+            cases(model_type, model.as_ref())
+                .iter()
+                .filter_map(|case| failure(model_type, model.as_ref(), case))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
 
-    for &model_type in all_model_types() {
-        let model = model_from_str(model_type).unwrap_or_else(|| {
-            panic!("all_model_types() lists {model_type:?} but model_from_str rejects it")
-        });
-        let rec = recipe(model_type).unwrap_or_else(|| {
-            panic!("model {model_type:?} is registered but has no recipe() entry — add one (do not skip)")
-        });
-
-        let worst = check_model(model.as_ref(), &rec);
-        let tol = rec.kind.rtol();
-        if worst.rel_err >= tol {
-            let pname = model
-                .param_names()
-                .get(worst.param_idx)
-                .map(|c| c.to_string())
-                .unwrap_or_else(|| "?".to_string());
-            failures.push(format!(
-                "{model_type} [{kind:?}]: max rel_err={re:.3e} >= tol {tol:.1e} \
-                 at point#{pi} param '{pname}' (idx {pj}): analytic={a:.6e} central_fd={f:.6e}",
-                kind = rec.kind,
-                re = worst.rel_err,
-                pi = worst.point_idx,
-                pj = worst.param_idx,
-                a = worst.analytic,
-                f = worst.numeric,
-            ));
+/// A kernel with a `center` or an `e_gap` is checked at 7100, all but two with width 0.01.
+#[test]
+fn every_kernel_with_a_position_is_checked_far_from_zero() {
+    for model_type in kinds() {
+        let names = model_from_str(model_type)
+            .expect("registered")
+            .param_names();
+        let positioned = names
+            .iter()
+            .any(|n| n.starts_with("center") || n == "e_gap");
+        // The vertex of a parabola has no width.
+        if positioned && model_type != "quadratic" {
+            assert!(located(model_type, 7100.0, 1.0).is_some(), "{model_type}");
+            let narrow = located(model_type, 7100.0, 0.01).is_some();
+            let left_out = matches!(model_type, "harmonic_ir" | "exp_gaussian");
+            assert_eq!(narrow, !left_out, "{model_type}");
         }
     }
-
-    assert!(
-        failures.is_empty(),
-        "Jacobian self-consistency FAILED for {} model(s):\n  {}",
-        failures.len(),
-        failures.join("\n  "),
-    );
 }
 
 /// Registry integrity: the enumeration list and the constructor agree both ways.
@@ -538,11 +243,16 @@ fn all_model_types_round_trip_through_model_from_str() {
             model_from_str(model_type).is_some(),
             "all_model_types() lists {model_type:?} but model_from_str cannot build it",
         );
-        assert!(
-            recipe(model_type).is_some(),
-            "all_model_types() lists {model_type:?} but it has no recipe() — \
-             a newly registered model must be parameterized, never silently skipped",
-        );
+        if kinds().all(|kind| kind != model_type) {
+            continue;
+        }
+        // A model without values for both points would be skipped without a word.
+        let recipe = recipe(model_type)
+            .unwrap_or_else(|| panic!("all_model_types() lists {model_type:?} without a recipe()"));
+        for case in [&recipe.typical, &recipe.degenerate] {
+            assert!(!case.params.is_empty(), "{model_type}");
+            assert!(case.points.len() >= 11, "{model_type}");
+        }
     }
     // model_from_str must not know any type the registry omits.
     for unknown in ["", "not_a_model", "gauss", "voigt2"] {
@@ -560,5 +270,168 @@ fn registry_is_non_empty() {
     assert!(
         all_model_types().len() >= 30,
         "registry shrank unexpectedly"
+    );
+}
+
+/// Parameters the curve is linear in only while another parameter is held, or that no fit
+/// may vary. They have a length of their own and are not listed as linear.
+const LINEAR_BUT_MEASURED_BY_LENGTH: [(&str, &str); 3] = [
+    // Both run from one line shape to the other.
+    ("voigt", "fraction"),
+    ("pseudo_voigt", "fraction"),
+    // A length, multiplied by the amplitude.
+    ("mgh09_rational", "num_lin"),
+];
+
+/// A parameter has a [`Model::linear_reach`] exactly when its Jacobian column does not change
+/// with its value.
+#[test]
+fn the_linear_parameters_of_every_kernel_are_declared() {
+    for model_type in kinds() {
+        let model = model_from_str(model_type).expect("registered");
+        let case = recipe(model_type).expect("recipe").typical;
+        let axis: Vec<f64> = case.points.iter().map(|x| x[0]).collect();
+        let reach = model.linear_reach(&case.params, &axis);
+        let names = model.param_names();
+        assert_eq!(reach.len(), names.len(), "{model_type}");
+        for (j, name) in names.iter().enumerate() {
+            let mut moved = case.params.clone();
+            moved[j] = 1.01 * moved[j] + 0.003;
+            let column = |p: &[f64]| -> Vec<f64> {
+                let at = |x: &Vec<f64>| model.jacobian(x, p)[j];
+                case.points.iter().map(at).collect()
+            };
+            let linear = column(&case.params) == column(&moved);
+            let excused = LINEAR_BUT_MEASURED_BY_LENGTH.contains(&(model_type, name));
+            assert_eq!(
+                reach[j].is_some(),
+                linear && !excused,
+                "{model_type}.{name}"
+            );
+        }
+    }
+}
+
+/// The reach of a height does not depend on where the feature lies, so the size made from it
+/// does not grow when the feature leaves the data. The centre of `harmonic_ir` is a
+/// frequency and sets the height of its curve too.
+#[test]
+fn the_reach_does_not_follow_the_position() {
+    let axis = [0.5, 1.0, 2.0];
+    for model_type in kinds() {
+        let model = model_from_str(model_type).expect("registered");
+        let params = recipe(model_type).expect("recipe").typical.params;
+        for (j, name) in model.param_names().iter().enumerate() {
+            let position = name.starts_with("center") || ["e_gap", "x0"].contains(&name.as_ref());
+            if !position || model_type == "harmonic_ir" {
+                continue;
+            }
+            let mut far = params.clone();
+            far[j] = 1e6;
+            assert_eq!(
+                model.linear_reach(&far, &axis),
+                model.linear_reach(&params, &axis),
+                "{model_type}.{name}"
+            );
+        }
+    }
+}
+
+/// The reach of a height is the largest value of the curve at height 1, to a factor of 2,
+/// also where `amplitude` is an area or a scale.
+#[test]
+fn the_reach_of_a_height_is_the_height_of_the_curve() {
+    let grid = |lo: f64, hi: f64| (0..20001).map(move |i| lo + (hi - lo) * f64::from(i) / 2e4);
+    let cases: [(&str, &[f64], f64, f64); 31] = [
+        ("gaussian", &[1.0, 5.0, 0.5], 0.0, 10.0),
+        ("lorentzian", &[1.0, 5.0, 0.5], 0.0, 10.0),
+        ("voigt", &[1.0, 5.0, 0.5, 0.3], 0.0, 10.0),
+        ("true_voigt", &[1.0, 5.0, 0.5, 0.3], 0.0, 10.0),
+        ("skewed_gaussian", &[1.0, 5.0, 0.5, 4.0], 0.0, 10.0),
+        ("doniach_sunjic", &[1.0, 5.0, 0.5, 0.1], 0.0, 10.0),
+        ("asym_ir", &[1.0, 5.0, 0.5, 2.0], 0.0, 10.0),
+        ("tanh_step", &[1.0, 5.0, 0.5], 0.0, 10.0),
+        ("fano", &[1.0, 5.0, 0.5, 0.0], -50.0, 50.0),
+        ("fano", &[1.0, 5.0, 0.5, 3.0], 0.0, 10.0),
+        ("fano", &[1.0, 5.0, 0.5, -30.0], 0.0, 10.0),
+        ("breit_wigner", &[1.0, 5.0, 0.5, 30.0], 0.0, 10.0),
+        ("exp_gaussian", &[1.0, 5.0, 0.5, 0.01], 0.0, 100.0),
+        ("exp_gaussian", &[1.0, 5.0, 0.5, 2.0], 0.0, 10.0),
+        ("exp_gaussian", &[1.0, 5.0, 0.5, 100.0], 0.0, 10.0),
+        ("harmonic_ir", &[1.0, 1000.0, 10.0], 0.0, 2000.0),
+        ("harmonic_ir", &[1.0, 2.0, 0.5], 0.0, 10.0),
+        ("harmonic_ir", &[1.0, 2.0, 30.0], 0.0, 10.0),
+        ("double_exponential", &[1.0, 0.5, 0.0, 2.0], 0.0, 10.0),
+        ("generalised_logistic", &[1.0, 2.0, 1.0, 0.7], 0.0, 10.0),
+        ("mgh09_rational", &[1.0, 0.2, 0.1, 0.1], 0.0, 100.0),
+        ("saturating_exponential", &[1.0, 1.0], 0.0, 10.0),
+        ("pci_approx", &[1.0, 5.0, 0.5, 2.0], 0.0, 10.0),
+        ("pci_approx", &[1.0, 5.0, 0.5, -0.5], 0.0, 10.0),
+        ("exp_conv_exp", &[1.0, 1.0, 2.0, 2.0], 0.0, 10.0),
+        ("exp_conv_exp", &[1.0, 1.0, 0.1, 50.0], 0.0, 10.0),
+        ("exp_gaussian_left", &[1.0, 5.0, 0.5, 2.0], 0.0, 10.0),
+        ("irf_exp", &[1.0, 5.0, 0.5, 2.0], 0.0, 10.0),
+        ("irf_exp", &[1.0, 5.0, 0.0, 2.0], 0.0, 10.0),
+        ("hill", &[1.0, 1.0, 3.0], 0.0, 10.0),
+        ("sinusoid", &[1.0, 2.0, 0.3], 0.0, 10.0),
+    ];
+    for (model_type, params, lo, hi) in cases {
+        let model = model_from_str(model_type).expect("registered");
+        let reach = model.linear_reach(params, &[lo, hi])[0].expect("a height");
+        let height = grid(lo, hi)
+            .map(|x| model.eval(&[x], params))
+            .fold(0.0, f64::max);
+        let ratio = height / reach;
+        assert!(
+            (0.49..=2.01).contains(&ratio),
+            "{model_type} {params:?}: {ratio}"
+        );
+    }
+}
+
+/// Coefficients of the axis: the length of the axis to the power of the term, or the change
+/// of the column where the kernel has no position.
+#[test]
+fn the_reach_of_a_coefficient_follows_the_axis() {
+    let reach = |model_type: &str, params: &[f64], axis: &[f64]| {
+        model_from_str(model_type)
+            .expect("registered")
+            .linear_reach(params, axis)
+    };
+    let axis = [7103.0, 7100.0, 7101.0];
+    assert_eq!(reach("constant", &[0.0], &axis), [Some(1.0)]);
+    assert_eq!(reach("linear", &[0.0, 0.0], &axis), [Some(3.0), Some(1.0)]);
+    assert_eq!(
+        reach("quadratic", &[0.0, 7100.0, 0.0], &axis),
+        [Some(9.0), None, Some(1.0)]
+    );
+    assert_eq!(
+        reach("polynomial2", &[0.0, 0.0, 0.0, 7101.0], &axis),
+        [Some(1.0), Some(3.0), Some(9.0), None]
+    );
+    assert_eq!(reach("tauc", &[1.0, 9e9, 2.0], &axis)[0], Some(9.0));
+    assert_eq!(
+        reach("cauchy_dispersion", &[0.0; 3], &[-1.0, 0.0, 1.0, 2.0]),
+        [Some(1.0), Some(1.0 - 0.25), Some(1.0 - 0.0625)]
+    );
+    // 8 / (1 + x) at 1 and 3.
+    assert_eq!(
+        reach("power_law_offset", &[8.0, 1.0, 1.0], &[1.0, 3.0])[0],
+        Some(0.5 - 0.25)
+    );
+    // Over 1 + x: the columns 1, x, x², x³ at 1 and 3 are 0.5, 0.5, 0.5, 0.5 and
+    // 0.25, 0.75, 2.25, 6.75.
+    assert_eq!(
+        reach(
+            "rational_cubic",
+            &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            &[1.0, 3.0]
+        )[..4],
+        [Some(0.5), Some(0.25), Some(1.75), Some(6.25)]
+    );
+    // Without a denominator `a0` is an offset.
+    assert_eq!(
+        reach("rational_cubic", &[0.0; 7], &[1.0, 3.0])[..2],
+        [Some(1.0), Some(2.0)]
     );
 }

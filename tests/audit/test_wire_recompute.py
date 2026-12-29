@@ -11,16 +11,10 @@ import math
 from pathlib import Path
 
 import numpy as np
-import oracles.audit.wires as wires_mod
-import pytest
 from oracles.audit.wires import (
-    wire_w1_synth_invariants,
     wire_w2a_metric_identity,
     wire_w2b_coverage,
     wire_w2c_jacobian_kappa,
-    wire_w3_results_roundtrip,
-    wire_w4_api_schema,
-    wire_w6_gate_state_parity,
 )
 from oracles.metrics import chi2_red_of, r2_of, rmse_of
 
@@ -76,8 +70,8 @@ def test_w2a_skipped_when_no_records():
 
 
 def test_w2a_fails_when_stored_chi2_red_diverges():
-    """W2a must catch a bogus storedChi2Red — a deviation the wire did NOT check
-    before fix S1-F1 (A-D review).  The `_MetricChi2` / `_MetricRedChi2` claims
+    """W2a must catch a bogus storedChi2Red — a deviation the wire once did NOT
+    check.  The `_MetricChi2` / `_MetricRedChi2` claims
     assert recomputation; the wire must honour that assertion.
 
     Construct a record whose y/fit imply a reduced-χ² of ~0.0125 (sigma=1, dof=2)
@@ -89,7 +83,7 @@ def test_w2a_fails_when_stored_chi2_red_diverges():
     out = wire_w2a_metric_identity(audit_records=[_record(y, fit, storedChi2Red=999.0)])
     assert out[0].status == "fail", (
         "W2a must fail when storedChi2Red deviates from recomputed value; "
-        "currently the chi2_red check does not run (S1-F1)"
+        "currently the chi2_red check does not run"
     )
 
 
@@ -99,7 +93,7 @@ def test_w2a_passes_with_realistic_nonunit_sigma():
     The engine stores reduced-χ² UNWEIGHTED (SSR/dof).  W2a is a metric-IDENTITY
     check, so it must recompute under the engine's own (unweighted) definition —
     NOT re-weight by σ.  With σ≠1 the old wire wove a σ-weighted recompute that
-    diverged ~1/σ² from the unweighted stored value (Track-0 root cause: every
+    diverged ~1/σ² from the unweighted stored value (every
     noisy case failed W2a).  The σ=1.0 in `_record` masked this for years.
     """
     y = [1.0, 2.0, 3.0, 4.0]
@@ -140,7 +134,7 @@ def test_w2c_passes_when_kappa_finite_everywhere():
 def test_w2c_gap_when_kappa_absent():
     """κ(J) not exposed by the backend → capability gap (not a failure).
 
-    Track A Wave 2: a missing κ is a disclosed CAPABILITY gap, so W2c returns
+    A missing κ is a disclosed CAPABILITY gap, so W2c returns
     `gap`. `fail` is reserved for a κ that WAS computed but is non-finite.
     """
     out = wire_w2c_jacobian_kappa(audit_records=[_record([1, 2], [1, 2], kappa=None)])
@@ -177,103 +171,6 @@ def test_w2b_skipped_when_no_records():
 # ---------------------------------------------------------------------------
 # Runner integration — sidecar consumed by run_audit
 # ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# W1/W3/W4/W6 — no pass-by-absence (cache file missing ⇒ skipped, not pass)
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def _absent_lastfailed(tmp_path, monkeypatch):
-    """Point the wires at a lastfailed cache path that does NOT exist."""
-    missing = tmp_path / ".pytest_cache" / "v" / "cache" / "lastfailed"
-    monkeypatch.setattr(wires_mod, "_LASTFAILED_CACHE", missing, raising=False)
-    return missing
-
-
-@pytest.fixture
-def _failed_lastfailed(tmp_path, monkeypatch):
-    """A lastfailed cache that exists and names the given test."""
-    cache = tmp_path / "lastfailed"
-    cache.write_text('{"tests/audit/x.py::test_audit_synth_invariants": true}')
-    monkeypatch.setattr(wires_mod, "_LASTFAILED_CACHE", cache, raising=False)
-    return cache
-
-
-@pytest.fixture
-def _passing_lastfailed(tmp_path, monkeypatch):
-    """A lastfailed cache that exists but names no W-wire test ⇒ pass."""
-    cache = tmp_path / "lastfailed"
-    cache.write_text('{"tests/unrelated.py::test_other": true}')
-    monkeypatch.setattr(wires_mod, "_LASTFAILED_CACHE", cache, raising=False)
-    return cache
-
-
-@pytest.mark.parametrize(
-    "wire_fn",
-    [
-        wire_w1_synth_invariants,
-        wire_w3_results_roundtrip,
-        wire_w4_api_schema,
-        wire_w6_gate_state_parity,
-    ],
-)
-@pytest.mark.usefixtures("_absent_lastfailed")
-def test_wire_skipped_when_cache_absent(wire_fn):
-    """No pass-by-absence: when the cache never ran, the wire is 'skipped'."""
-    assert wire_fn()[0].status == "skipped"
-
-
-@pytest.mark.usefixtures("_absent_lastfailed")
-def test_w1_skipped_when_cache_absent():
-    assert wire_w1_synth_invariants()[0].status == "skipped"
-
-
-@pytest.mark.usefixtures("_failed_lastfailed")
-def test_w1_fail_when_cache_records_failure():
-    assert wire_w1_synth_invariants()[0].status == "fail"
-
-
-@pytest.mark.usefixtures("_passing_lastfailed")
-def test_w1_pass_when_cache_present_and_clean():
-    assert wire_w1_synth_invariants()[0].status == "pass"
-
-
-# ---------------------------------------------------------------------------
-# W3 — must reflect the CURRENT run, not stale cross-run pytest cache (Track-0 ②)
-# ---------------------------------------------------------------------------
-
-_ROUNDTRIP_NODE = (
-    "tests/audit/test_audit_results_roundtrip.py::"
-    "test_results_json_canonical_roundtrip[benchmark/{run}]"
-)
-
-
-def test_w3_ignores_other_runs_roundtrip_failures(tmp_path, monkeypatch):
-    """A stale roundtrip failure for an OLDER run must not pin the current run red.
-
-    The roundtrip test is parametrized per run; on live run_031 the wire went
-    red only because old runs 029/030 were in the lastfailed cache while
-    run_031 itself passed. Scoping to the current run id fixes the conflation.
-    """
-    cache = tmp_path / "lastfailed"
-    cache.write_text(
-        json.dumps({_ROUNDTRIP_NODE.format(run="2026-06-18_run_029"): True}),
-    )
-    monkeypatch.setattr(wires_mod, "_LASTFAILED_CACHE", cache, raising=False)
-    out = wire_w3_results_roundtrip(current_run_id="benchmark/2026-06-18_run_031")
-    assert out[0].status == "pass"
-
-
-def test_w3_fails_when_current_run_roundtrip_failed(tmp_path, monkeypatch):
-    """If the CURRENT run's own roundtrip failed, W3 must still fail."""
-    cache = tmp_path / "lastfailed"
-    cache.write_text(
-        json.dumps({_ROUNDTRIP_NODE.format(run="2026-06-18_run_031"): True}),
-    )
-    monkeypatch.setattr(wires_mod, "_LASTFAILED_CACHE", cache, raising=False)
-    out = wire_w3_results_roundtrip(current_run_id="benchmark/2026-06-18_run_031")
-    assert out[0].status == "fail"
 
 
 def test_run_audit_consumes_sidecar(tmp_path: Path, no_runtime_l3):

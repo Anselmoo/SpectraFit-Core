@@ -1,4 +1,4 @@
-"""Phase 8 — test_models.py
+"""Tests of the models.
 
 Tests for Gaussian and Lorentzian model kernels evaluated at known points
 via the _core extension module.

@@ -1,14 +1,6 @@
 /**
  * Table — fit-result / benchmark data table, mono type throughout since it's
- * overwhelmingly numeric. Ported from the DesignSync handbook's
- * components/data/Table.jsx, adapted onto this repo's tokens.css names.
- *
- * Token mapping notes (handbook name -> tokens.css name):
- *   --text-xs -> no named type-scale token exists in tokens.css; sized
- *                directly in kind with the other hardcoded rem sizes there
- *                (e.g. .wire-evidence at 0.78rem).
- * All other tokens (--border-strong, --border-subtle, --text-tertiary,
- * --text-primary, --font-mono) already exist under the same names.
+ * overwhelmingly numeric.
  */
 import type { ReactNode } from "react";
 

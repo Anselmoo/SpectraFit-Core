@@ -88,7 +88,11 @@ def test_every_registered_peak_model_appears_in_a_case() -> None:
         "constant",
         "linear",
         "quadratic",
+        "polynomial2",
         "tanh_step",
+        # Backgrounds like the ones above: a drift and an oscillation under a signal.
+        "logarithmic",
+        "sinusoid",
     }
     missing = registered - used
     assert not missing, f"registered models with no case: {sorted(missing)}"

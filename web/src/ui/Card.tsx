@@ -2,15 +2,13 @@
  * Card — general-purpose content container (dashboard metric tiles, docs
  * content blocks, settings groups).
  *
- * Ported from the design handbook's components/core/Card.jsx (+ Card.d.ts):
- * an optional title/subtitle header, a body slot, and an optional footer
+ * An optional title/subtitle header, a body slot, and an optional footer
  * separated by a hairline — never more than these three regions. `padding`
  * scales all three uniformly.
  *
- * EXTENSION over the handbook source: forwards `ref` to the body wrapper div.
- * The handbook's own Card.jsx does not forward refs at all — this repo needs
- * it because web/src/panels/chrome.tsx's PanelCard hands that ref straight to
- * ExportButton's `containerRef`, which `querySelector("svg")`s inside it to
+ * Forwards `ref` to the body wrapper div: web/src/panels/chrome.tsx's PanelCard
+ * hands that ref straight to ExportButton's `containerRef`, which
+ * `querySelector("svg")`s inside it to
  * find a chart to export. The ref intentionally targets the *body* div, not
  * the outer card shell, so the query stays scoped to rendered content.
  */

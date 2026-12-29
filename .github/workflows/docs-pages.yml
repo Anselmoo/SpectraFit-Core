@@ -80,7 +80,7 @@ jobs:
           python-version: "3.13"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           enable-cache: true
 
@@ -104,9 +104,6 @@ jobs:
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable  # rolling ref by design: tracks latest stable Rust toolchain, do not SHA-pin
-
-      - name: Install LAPACK (for varpro on Linux)
-        run: sudo apt-get install -y liblapack-dev libopenblas-dev
 
       - name: Sync dependencies
         # "docs" is a [dependency-groups] entry, not a [project.optional-dependencies]
@@ -135,7 +132,7 @@ jobs:
         # every run.
         run: uv run maturin develop --release
 
-      # Mirrors .gitlab/65-docs.yml's missing_docs hard gate. 7 of 11 crates
+      # Mirrors .gitlab/65-docs.yml's missing_docs hard gate. 8 of 12 crates
       # enforce #![warn(missing_docs)] and the trust-region family was brought
       # to the same bar, so a new pub item landing without a doc comment must
       # fail here rather than silently ship an incomplete rustdoc page. grep for
@@ -196,10 +193,12 @@ jobs:
           # --status=completed + an explicit conclusion filter (rather than
           # --status=success) so a run that partially failed but still
           # uploaded benchmark-report-latest isn't silently skipped;
-          # --branch main keeps PR-dispatched runs out of the pickup.
+          # --branch main alone is not enough: a pull request from a fork whose
+          # branch is called main matches it too. So only runs that the schedule
+          # or a start by hand made on this repository count.
           RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow=benchmark.yml \
-            --branch main --status=completed --limit=20 --json databaseId,conclusion \
-            --jq '[.[] | select(.conclusion=="success")][0].databaseId')
+            --branch main --status=completed --limit=20 --json databaseId,conclusion,event \
+            --jq '[.[] | select(.conclusion=="success" and (.event=="schedule" or .event=="workflow_dispatch"))][0].databaseId')
 
           # Even with the workflow_run listener gated to success-only (see the
           # `build` job's `if:` above), a genuinely NEW push can still land
@@ -215,13 +214,14 @@ jobs:
           # success()` -> `gh workflow run docs-pages.yml` step (benchmark.yml)
           # will trigger a fresh, successful docs-pages.yml run once it finishes.
           INFLIGHT_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow=benchmark.yml \
-            --branch main --limit=5 --json databaseId,status \
-            --jq '[.[] | select(.status=="in_progress" or .status=="queued")][0].databaseId')
+            --branch main --limit=5 --json databaseId,status,event \
+            --jq '[.[] | select((.status=="in_progress" or .status=="queued") and (.event=="schedule" or .event=="workflow_dispatch"))][0].databaseId')
 
           if [ -z "$RUN_ID" ] && [ -n "$INFLIGHT_ID" ]; then
             echo "benchmark.yml run $INFLIGHT_ID is already in flight — not dispatching a duplicate (it would cancel this one via the shared concurrency group). Continuing without fresh data; its own success will trigger a fresh docs-pages.yml run."
           elif [ -z "$RUN_ID" ]; then
             echo "No successful benchmark.yml run found on main — dispatching a fast (reps=1, mc=4) one now."
+            export DISPATCH_TIME
             DISPATCH_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             # mc=4 matters as much as reps=1 here: if benchmark.yml's Monte-Carlo
             # count were hardcoded independent of the reps input, this "fast"
@@ -244,11 +244,10 @@ jobs:
               sleep 15
               NEW_RUN_ID=""
               for _ in $(seq 1 40); do
-                # shellcheck disable=SC2016  # $since is a jq --arg variable, not a shell one — single-quoting is intentional
+                # `gh --jq` takes no --arg; the expression reads the variable from the environment.
                 NEW_RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow=benchmark.yml \
-                  --branch main --limit=5 --json databaseId,createdAt \
-                  --jq --arg since "$DISPATCH_TIME" \
-                  '[.[] | select(.createdAt >= $since)] | sort_by(.createdAt) | .[0].databaseId')
+                  --branch main --event workflow_dispatch --limit=5 --json databaseId,createdAt \
+                  --jq '[.[] | select(.createdAt >= env.DISPATCH_TIME)] | sort_by(.createdAt) | .[0].databaseId')
                 [ -n "$NEW_RUN_ID" ] && break
                 sleep 15
               done
@@ -281,8 +280,8 @@ jobs:
           # downstream step assuming the flat path would silently render the
           # "no data yet" placeholder and skip the report.html copy on EVERY
           # run, successful download or not.
-          # Resolved dynamically via `find`, matching the coverage-atlas/
-          # web-bundle fetch step further down, which already gets this right.
+          # Resolved dynamically via `find`, matching the coverage-atlas
+          # fetch step further down, which already gets this right.
           REPORT_HTML=$(find /tmp/benchmark-report -name report.html 2>/dev/null | head -1)
           MANIFEST_JSON=$(find /tmp/benchmark-report -name manifest.json 2>/dev/null | head -1)
           if [ -n "$REPORT_HTML" ]; then
@@ -297,34 +296,36 @@ jobs:
           fi
           exit 0
 
-      # GitHub builds the coverage atlas and web bundle but never publishes them,
-      # while GitLab publishes both. Fetch them from the latest CI run and carry
-      # forward into the Pages site (matching .gitlab/60-pages.yml behavior).
-      - name: Fetch the latest CI coverage atlas + web bundle
+      # GitHub builds the coverage atlas but never publishes it, while GitLab does.
+      # Fetch it from the latest CI run and carry it forward into the Pages site
+      # (matching .gitlab/60-pages.yml behavior).
+      - name: Fetch the latest CI coverage atlas
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e
           mkdir -p /tmp/ci-artifacts
-          # Deliberately NOT filtered on `--status=success`. These two artifacts are
-          # produced by the `web` and `coverage-atlas-fused` jobs, which can both
+          # Deliberately NOT filtered on `--status=success`. The artifact is
+          # produced by the `coverage-atlas-fused` job, which can
           # succeed inside a run whose overall conclusion is `failure` because some
           # OTHER job was red (e.g. every other job green, only `lint` failing on
           # a stale architecture.md tree). A run-level success filter would then
-          # discard a complete, unexpired `web-report-*` bundle and
-          # `coverage-atlas-fused-*` artifact that are sitting in the artifact
-          # store, so /web/ and /reports/coverage-atlas.html would serve 404 on
-          # the published site even though the artifacts they need exist.
+          # discard a complete, unexpired `coverage-atlas-fused-*` artifact, so
+          # /reports/coverage-atlas.html would serve 404 on the published site
+          # even though the artifact it needs exists.
+          #
+          # Only runs of a push to main count, and only this one artifact is
+          # fetched: a run of a pull request, also one from a fork, could bring
+          # a page of its own, which would then be published here.
           #
           # Walk the recent runs newest-first and take the first that actually
-          # carries either artifact. The `find` probes below still soft-skip, so a
+          # carries it. The `find` probes below still soft-skip, so a
           # genuinely artifact-less history degrades exactly as before.
           for RUN_ID in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow=ci.yml \
-            --limit=10 --json databaseId --jq '.[].databaseId'); do
+            --branch main --event push --limit=10 --json databaseId --jq '.[].databaseId'); do
             gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
-              --dir /tmp/ci-artifacts >/dev/null 2>&1
-            if [ -n "$(find /tmp/ci-artifacts -name coverage-atlas-fused.html 2>/dev/null)" ] \
-               || [ -n "$(find /tmp/ci-artifacts -maxdepth 1 -type d -name 'web-report-*' 2>/dev/null)" ]; then
+              --pattern 'coverage-atlas-fused-*' --dir /tmp/ci-artifacts >/dev/null 2>&1
+            if [ -n "$(find /tmp/ci-artifacts -name coverage-atlas-fused.html 2>/dev/null)" ]; then
               echo "Using CI artifacts from ci.yml run $RUN_ID"
               break
             fi
@@ -335,8 +336,6 @@ jobs:
           # multi-match one makes `[` fail with "too many arguments".
           [ -n "$(find /tmp/ci-artifacts -name coverage-atlas-fused.html 2>/dev/null)" ] \
             || echo "No coverage atlas available yet — skipping (site builds without it)"
-          [ -n "$(find /tmp/ci-artifacts -maxdepth 1 -type d -name 'web-report-*' 2>/dev/null)" ] \
-            || echo "No web bundle available yet — skipping (site builds without it)"
           exit 0
 
       - name: Render the current-performance docs page
@@ -354,6 +353,8 @@ jobs:
         run: |
           uv run python docs/_render_nist_tables.py
           uv run python docs/_render_model_formulas.py
+          uv run python docs/_render_catalogue.py
+          uv run python docs/_render_examples.py
           uv run python docs/_render_tags.py
           uv run python docs/_render_abbr_map.py
 
@@ -363,9 +364,16 @@ jobs:
           # than rendered from an external source, so this script only needs
           # the snapshot that is already here.
           uv run python docs/_render_references.py
+          uv run python docs/_render_status.py
 
       - name: Build docs site (Zensical)
         run: uv run zensical build --clean
+
+      # A browser may keep an old style sheet and show the new pages with it, so
+      # every reference carries the hash of its file. Same step as in
+      # .gitlab/65-docs.yml, before the link gate.
+      - name: Give changed style sheets and scripts new addresses
+        run: uv run python scripts/version_site_assets.py site
 
       # Mirrors the same gate in .gitlab/65-docs.yml. It has to live in a job
       # that builds site/ — the test skips when site/ is absent, and ci.yml's
@@ -392,14 +400,14 @@ jobs:
           cp -r target/doc/. site/rust-api/
           echo "Copied rustdoc -> site/rust-api/ ($(find site/rust-api -type f | wc -l) files)"
 
-      # Copy coverage atlas + web bundle from CI artifacts into the site.
+      # Copy the coverage atlas from the CI artifacts into the site.
       # Must run after the Zensical build (which wipes site/), same as report.html.
       # Mirrors .gitlab/60-pages.yml's publish pattern: coverage atlas goes to
-      # site/reports/coverage-atlas.html, web bundle to site/web/.
-      - name: Copy coverage atlas + web bundle into the site
+      # site/reports/coverage-atlas.html.
+      - name: Copy coverage atlas into the site
         run: |
           set +e
-          mkdir -p site/reports site/web
+          mkdir -p site/reports
           ATLAS=$(find /tmp/ci-artifacts -name "coverage-atlas-fused.html" 2>/dev/null | head -1)
           if [ -n "$ATLAS" ] && [ -f "$ATLAS" ]; then
             cp "$ATLAS" site/reports/coverage-atlas.html
@@ -407,27 +415,13 @@ jobs:
           else
             echo "No coverage atlas available — skipping"
           fi
-          # ci.yml uploads this as `path: web/dist`, and upload-artifact stores
-          # files relative to the least-common-ancestor of `path` — so the
-          # artifact's ROOT *is* web/dist's contents; there is no nested
-          # `web/dist` directory inside it. Locate by artifact-directory name.
-          # (A `-path "*/web/dist"` probe matches nothing here and would make
-          # this step print a tidy "skipping" forever while publishing nothing.)
-          WEB_DIST=$(find /tmp/ci-artifacts -maxdepth 1 -type d -name 'web-report-*' 2>/dev/null | head -1)
-          if [ -n "$WEB_DIST" ] && [ -d "$WEB_DIST" ]; then
-            cp -r "$WEB_DIST"/. site/web/
-            echo "Copied web bundle -> site/web/ ($(find site/web -type f | wc -l) files)"
-          else
-            echo "No web bundle available — skipping"
-          fi
           exit 0
 
-      # The four CI-assembled prefixes (rust-api/, reports/, web/, report.html) are
+      # The three CI-assembled prefixes (rust-api/, reports/, report.html) are
       # exempt from tests/audit/test_audit_built_site_links.py by design: the docs
       # build runs before those artifacts exist, so the link gate cannot resolve
       # them. The consequence is that a docs page linking to a surface that was
-      # never assembled ships a dead link that NO test can see — which is exactly
-      # how /web/ came to 404 while contributor-guide/web-dashboard.md linked it.
+      # never assembled ships a dead link that NO test can see.
       #
       # This closes that gap from the other end: after assembly, check whether any
       # built page links a CI-assembled surface that is not present.
@@ -442,7 +436,7 @@ jobs:
         run: |
           set +e
           missing=0
-          for surface in web reports; do
+          for surface in reports; do
             if grep -rlq "\.\./\{1,3\}${surface}/" site --include='*.html' 2>/dev/null; then
               if [ -z "$(find "site/${surface}" -type f 2>/dev/null | head -1)" ]; then
                 echo "::warning::site/${surface}/ is linked from a built page but was never assembled — that link will 404"

@@ -1,21 +1,21 @@
 [workspace]
 members = ["crates/*"]
-resolver = "2"
+resolver = "3"
 
 # Fields every crate inherits via `<field> = { workspace = true }`, following the
 # same layout astral-sh/uv uses across its own crate tree. Declaring them once
-# here rather than eleven times is what keeps them from drifting apart — before
+# here rather than twelve times is what keeps them from drifting apart — before
 # this table existed, no crate manifest declared a license at all, so the Rust
 # half of the project was legally unlabelled even though both the repo LICENSE
 # and pyproject.toml said MIT.
 #
 # One deliberate divergence from uv: `version` IS inherited here. uv versions its
-# internal crates independently, but all eleven spectrafit crates move in
+# internal crates independently, but all twelve spectrafit crates move in
 # lockstep, so a single inherited version gives `rrt` exactly one Cargo-side
 # target to pin (see `[[tool.rrt.version_targets]]` in pyproject.toml) instead of
-# eleven that can silently disagree.
+# twelve that can silently disagree.
 [workspace.package]
-version = "0.1.3"
+version = "0.2.0-alpha.1"
 edition = "2021"
 # MSRV. A *derived* floor, not an independently bisected one: it is the highest
 # `rust-version` declared by any crate in the resolved dependency graph
@@ -34,31 +34,35 @@ categories = ["science", "mathematics"]
 
 [workspace.dependencies]
 # Python bindings
-pyo3 = { version = "0.29", features = ["extension-module"] }
-numpy = { version = "0.29" }
+pyo3 = { version = "0.30.1", features = ["extension-module"] }
+numpy = { version = "0.30.0" }
 
 # Linear algebra + LM solver
-nalgebra = "0.34"
-levenberg-marquardt = "0.15"
+nalgebra = "0.34.2"
+levenberg-marquardt = "0.15.0"
 # Pure-Rust SIMD linear algebra (no BLAS/C dep) — backs the faer-native
 # trust-region core in crates/spectrafit-trust-region.
-faer = "0.24"
+faer = "0.24.4"
 
 # Parallelism
-rayon = "1.10"
+crossbeam-epoch = "0.9.18"
+rayon = "1.12.0"
+
+# Fourier transform of real data, for long convolution kernels (spectrafit-graph only)
+realfft = "3.5.1"
 
 # Serialisation
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
 # Error handling
-thiserror = "1"
+thiserror = "2.0.17"
 
 # Math functions (erfc, etc.)
-libm = "0.2"
+libm = "0.2.16"
 
 # Dev / float comparison
-approx = "0.5"
+approx = "0.5.1"
 
 # Internal path dependencies
 spectrafit-types = { path = "crates/spectrafit-types" }
@@ -70,17 +74,31 @@ spectrafit-trust-region = { path = "crates/spectrafit-trust-region" }
 spectrafit-levenberg-marquardt = { path = "crates/spectrafit-levenberg-marquardt" }
 spectrafit-dogleg = { path = "crates/spectrafit-dogleg" }
 spectrafit-newton-cg = { path = "crates/spectrafit-newton-cg" }
+spectrafit-ode = { path = "crates/spectrafit-ode" }
 
-# Variable Projection (separable NLS) — features applied per-platform in crates/spectrafit-varpro
-varpro = { version = "0.14" }
+# Variable Projection (separable NLS); no LAPACK feature (pure-Rust SVD path)
+varpro = { version = "0.14.0" }
+
+# Stiff ODE solver with forward sensitivities. Only spectrafit-ode uses it, and
+# spectrafit-core links that crate only with its feature `ode` (off by default).
+# 0.14 is the last line on nalgebra 0.34, the version of this workspace: 0.15.1 and
+# later need 0.35, which would be a second copy.
+diffsol = { version = "0.14.2", default-features = false, features = ["faer", "nalgebra"] }
 
 # Workspace-wide lint policy. `deny` rather than `forbid` so the one legitimate
-# FFI site can opt out locally with `#[allow(unsafe_code)]` + a SAFETY comment —
+# FFI site, and a counting allocator compiled for tests only, can opt out locally
+# with `#[allow(unsafe_code)]` + a SAFETY comment —
 # `forbid` cannot be overridden at all. Crates opt in via `[lints] workspace =
 # true` in their own manifest; a crate that omits that stanza is NOT covered.
 # `spectrafit-builder` additionally keeps its own stricter `#![forbid(unsafe_code)]`.
 [workspace.lints.rust]
 unsafe_code = "deny"
+
+# The solver tests run hundreds of fits; unoptimised code takes over ten times as
+# long. Overflow checks and debug assertions stay on. Set here and inherited by
+# `test`, so that the coverage jobs build each crate once for both profiles.
+[profile.dev]
+opt-level = 1
 
 [profile.release]
 lto = true

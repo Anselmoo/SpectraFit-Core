@@ -1,4 +1,4 @@
-"""The Jacobian-ablation backend variant ``spectrafit_fd`` (#93).
+"""The Jacobian-ablation backend variant ``spectrafit_fd``.
 
 ``spectrafit_fd`` is the subject backend with ``FitOptions.jacobian =
 "finite_difference"``: the same graph, data, solver hint and iteration budget,

@@ -4,11 +4,11 @@ VarPro (``solver="varpro"``) solves each node's linear amplitude coefficient
 analytically at every step, so its outer optimizer only ever sees the
 nonlinear shape parameters (``center``, ``sigma``) — a smaller, often
 better-conditioned parameter space than LM's, which optimizes amplitude and
-shape together. This holds exactly when VarPro's preconditions hold: no tied
-parameters, and no bound constraints on the nonlinear parameters. The graph
-below (two bare Gaussian peaks, no background node) is built without any
-``min``/``max`` on ``center``/``sigma`` and without any ``ExprEdge``, so it
-stays squarely inside those preconditions.
+shape together. This needs a separable graph. VarPro also takes bounds and a
+shape parameter that equals another one, and refuses every other tie. The graph
+below (two bare Gaussian peaks, no background node) is the plain case, without any
+``min``/``max`` and without any ``ExprEdge``, which ``solver="auto"`` gives to
+VarPro too.
 
 This script reports **measured** wall-clock time for both solvers on one
 small demo problem — it is not a general performance claim. Whether VarPro

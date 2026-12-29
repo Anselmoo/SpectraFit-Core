@@ -5,18 +5,28 @@ destructive git-remote operations (rrt git publish-snapshot). None of that
 can be meaningfully unit-tested without either hitting the real network or
 mocking so heavily the test would verify nothing but "the mock was called".
 
-These tests are deliberately limited to what's genuinely checkable without a
-network call. Actual end-to-end behavior can only be verified by triggering
+Most tests are deliberately limited to what's genuinely checkable without a
+network call. The last ones run the script in a throwaway repository, with
+stand-ins for ``curl``, for ``uvx`` (which pushes to a local bare repository
+as rrt does) and for the purge of the Actions runs. Actual end-to-end behavior can only be verified by triggering
 the manual publish:github job in a real GitLab pipeline — see the design
 spec's testing plan.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+import check_export as ce
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "publish_snapshot.sh"
 
@@ -93,3 +103,140 @@ def test_remote_add_calls_are_idempotent() -> None:
     for line in text.splitlines():
         if line.strip().startswith("git remote add"):
             assert "|| true" in line, f"expected idempotent remote-add, got: {line}"
+
+
+_SETTINGS = """
+identity = "spectrafit-core-sync[bot] <334580965+spectrafit-core-sync[bot]@users.noreply.github.com>"
+[patterns]
+host = ['bigbox']
+reference = ['CASE-']
+repository = ['hidden-project']
+program = ['SpectroPro']
+"""
+_RRT = """#!/usr/bin/env bash
+set -e
+while [ "$1" != --message ]; do shift; done
+git checkout -q --orphan snapshot
+git add -u
+git commit -q -m "$2"
+git push -q --force "$MIRROR" snapshot:main
+"""
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _reset(
+    tmp_path: Path,
+    files: dict[str, str],
+    later: dict[str, str] | None = None,
+    staged: bool = False,
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the script on a repository; return its result and the bare mirror.
+
+    ``files`` are in the commit. ``later`` is written after it and not committed.
+    """
+    repo, mirror, programs = tmp_path / "repo", tmp_path / "mirror.git", tmp_path / "bin"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(mirror))
+    _git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    (repo / "scripts").mkdir()
+    programs.mkdir()
+    for name in (
+        "publish_snapshot.sh",
+        "publish_hold.py",
+        "publish_remove_excluded.py",
+        "publish_exclusions.py",
+        "publish_sync.py",
+        "check_export.py",
+    ):
+        shutil.copy2(_SCRIPT.parent / name, repo / "scripts" / name)
+    (repo / "scripts" / "purge_github_actions_runs.py").write_text("print('no purge in a test')\n")
+    for name, text in {"curl": "#!/bin/sh\nprintf 200\n", "uvx": _RRT}.items():
+        (programs / name).write_text(text)
+        (programs / name).chmod(0o755)
+    approved = {
+        f"scripts/{path.name}": ce.digest(path.read_bytes())
+        for path in (repo / "scripts").iterdir()
+    }
+    approved["README.md"] = ce.digest(files.get("README.md", "x\n").encode())
+    private = {
+        ce.SETTINGS_FILE: _SETTINGS,
+        ce.LIST_FILE: ce.write_list(ce.FileList(approved, frozenset(), None)),
+        "vibe-sessions/a.txt": "private\n",  # publish-excluded-ok: made in a scratch repository
+    }
+    for name, text in {"README.md": "x\n", **private, **files}.items():
+        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=A", "-c", "user.email=a@example.org", "commit", "-q", "-m", "x")
+    for name, text in (later or {}).items():
+        (repo / name).write_text(text)
+    if staged:
+        _git(repo, "add", "-A")
+    result = subprocess.run(
+        ["bash", "scripts/publish_snapshot.sh"],
+        cwd=repo,
+        env={
+            **os.environ,
+            "PATH": f"{programs}:{os.environ['PATH']}",
+            "GITHUB_TOKEN": "none",
+            "CI_REPOSITORY_URL": str(mirror),
+            "CI_COMMIT_SHA": _git(repo, "rev-parse", "HEAD"),
+            "MIRROR": str(mirror),
+            "GIT_ALLOW_PROTOCOL": "file",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result, mirror
+
+
+def test_the_reset_sends_a_clean_export(tmp_path: Path) -> None:
+    result, mirror = _reset(tmp_path, {})
+    assert result.returncode == 0, result.stdout + result.stderr
+    sent = _git(mirror, "ls-tree", "-r", "--name-only", "main").splitlines()
+    assert "README.md" in sent
+    assert {name.split("/")[0] for name in sent} == {"README.md", "scripts"}
+
+
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("name", ["README.md", "scripts/check_export.py"])
+def test_the_reset_sends_no_change_that_is_not_committed(
+    tmp_path: Path,
+    name: str,
+    staged: bool,
+) -> None:
+    text = "" if name == "README.md" else (_SCRIPT.parent / "check_export.py").read_text()
+    result, mirror = _reset(tmp_path, {}, {name: text + "# later\n"}, staged)
+    assert result.returncode != 0
+    assert "not the state of the commit" in result.stdout + result.stderr
+    assert _git(mirror, "for-each-ref") == ""
+
+
+@pytest.mark.parametrize(
+    ("files", "reported"),
+    [
+        ({"README.md": "x\nran on bigbox\n"}, "host: README.md:2"),
+        ({"docs/run.log": "x\n"}, "log: docs/run.log"),
+        ({"docs/b.md": "x\n"}, "unlisted: docs/b.md"),
+        ({ce.SETTINGS_FILE: ""}, "patterns.host is missing"),
+    ],
+)
+def test_the_reset_sends_nothing_when_the_export_is_refused(
+    tmp_path: Path,
+    files: dict[str, str],
+    reported: str,
+) -> None:
+    result, mirror = _reset(tmp_path, files)
+    assert result.returncode != 0
+    assert reported in result.stdout + result.stderr
+    assert "bigbox" not in result.stdout + result.stderr
+    assert _git(mirror, "for-each-ref") == ""

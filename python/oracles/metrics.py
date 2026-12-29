@@ -39,6 +39,7 @@ __all__ = [
     "chi2_red_of",
     "cov_to_corr",
     "ecdf",
+    "iter_valid_pulls",
     "pcts",
     "pulls_from_mc",
     "r2_of",
@@ -190,7 +191,7 @@ class _PullSample(NamedTuple):
     pull: float
 
 
-def _iter_valid_pulls(
+def iter_valid_pulls(
     estimates: list[dict[str, float]],
     stderrs: list[dict[str, float | None]],
     true_params: dict[str, float],
@@ -228,7 +229,7 @@ def pulls_from_mc(
 
     Pull = $(\mathrm{estimate}-\mathrm{truth})/\sigma$; coverage = fraction with |pull| < 1.
     Skips MC samples where $\sigma$ is ``None``, $\le$ 0, or the estimate key is absent
-    (see :func:`_iter_valid_pulls` for the skip rules).
+    (see :func:`iter_valid_pulls` for the skip rules).
 
     The returned ``sigma`` vector is the **last-seen** $\sigma$ per parameter — each MC
     iteration that contributes a sample overwrites the previous $\sigma$ for that key,
@@ -238,7 +239,7 @@ def pulls_from_mc(
     repetitions themselves. The "last" choice is preserved verbatim from the
     pre-refactor implementation so existing report-payload tests pin the same
     value; revisiting whether this should instead be ``mean(sigma)`` or
-    ``median(sigma)`` is tracked as a separate Plan C3 concern and is
+    ``median(sigma)`` is a separate question and
     intentionally out of scope here.
 
     Args:
@@ -261,7 +262,7 @@ def pulls_from_mc(
         Downstream consumers (audit W2b, web renders) must treat ``None`` as
         "$\sigma$ not reported" rather than "0% coverage".
     """
-    samples = list(_iter_valid_pulls(estimates, stderrs, true_params))
+    samples = list(iter_valid_pulls(estimates, stderrs, true_params))
     pulls = [s.pull for s in samples]
     last_sigma = {s.key: s.sigma for s in samples}
     coverage: float | None = sum(1 for p in pulls if abs(p) < 1.0) / len(pulls) if pulls else None

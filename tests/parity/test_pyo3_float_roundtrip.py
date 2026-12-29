@@ -1,8 +1,9 @@
 r"""Floats must survive the PyO3 JSON boundary bit-identically — or fail loudly.
 
-Every ``#[pyfunction]`` in this repo returns a JSON string (the
-``pre-merge-pyO3`` hook enforces it), so every number crossing the Rust <->
-Python boundary is serialised to text and re-parsed. This module pins two
+Every ``#[pyfunction]`` in this repo returns a JSON string, except the two
+allowlisted array paths (``fit_arrays_numpy`` and ``kernel_jacobian``, whose
+return types the ``pre-merge-pyO3`` hook pins), so every other number crossing
+the Rust <-> Python boundary is serialised to text and re-parsed. This module pins two
 properties of that seam:
 
 1. A finite ``f64`` survives bit-for-bit (no precision truncation from a
@@ -127,7 +128,7 @@ def test_known_large_magnitude_value_loses_one_ulp_on_parse() -> None:
     ids=["neg_zero", "float_max", "float_min_normal", "smallest_subnormal"],
 )
 def test_finite_edge_values_survive_bit_identically(value: float) -> None:
-    """Explicit edge cases called out in the V&V hardening plan (Task 5).
+    """Explicit edge cases.
 
     ``-0.0`` in particular: verified separately that it survives Python's own
     ``json.dumps``/``json.loads`` perfectly on its own, and that
@@ -166,8 +167,8 @@ def test_non_finite_kernel_output_collapses_to_null_not_zero() -> None:
     value that becomes non-finite *inside* the Rust computation is not caught
     by any parse-time guard: ``serde_json`` serialises a non-finite ``f64``
     as JSON ``null``. This is *not* the ``0.0``-substitution guard documented
-    in ``crates/spectrafit-solver/src/postfit.rs`` (``apply_finiteness_guards``,
-    "EF-RUST-02") — that guard is scoped to the derived scalars
+    in ``crates/spectrafit-solver/src/postfit.rs`` (``apply_finiteness_guards``)
+    — that guard is scoped to the derived scalars
     ``chi2``/``r_squared``/``reduced_chi2``/``aic``/``bic`` assembled by
     ``fit()``, not to raw model output from ``evaluate``/``evaluate_components``.
 

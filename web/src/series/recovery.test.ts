@@ -25,7 +25,7 @@ describe("recoveryRows", () => {
     expect(recoveryRows(f as any, ["ghost"])).toEqual([]);
   });
 
-  // EF-PLOTS-07: params of disparate magnitude must share one fair x-axis.
+  // Params of disparate magnitude must share one fair x-axis.
   // Each param is normalized to a signed deviation relative to its own scale
   // (truth maps to 0), so a 10³ amplitude and a 10⁻¹ width no longer collapse.
   it("normalizes each param to a relative deviation from truth (truth → 0, magnitude-fair)", () => {

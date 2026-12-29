@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 
 def _run_self_heal(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     script = Path(__file__).resolve().parents[2] / "scripts" / "self_heal_automation.py"
@@ -27,15 +29,17 @@ def _latest_report_dir(base: Path) -> Path:
     return runs[-1]
 
 
-def test_fix_safe_makes_hook_executable_and_emits_report(tmp_path: Path) -> None:
+@pytest.mark.parametrize("folder", [".claude/hooks", "scripts/checks"])
+def test_fix_safe_makes_hook_executable_and_emits_report(tmp_path: Path, folder: str) -> None:
     """Fix-safe mode should chmod hook scripts and record the applied fix."""
-    hooks_dir = tmp_path / ".claude/hooks"
+    hooks_dir = tmp_path / folder
     hooks_dir.mkdir(parents=True)
     hook_path = hooks_dir / "pre-merge-pyO3.sh"
     hook_path.write_text("#!/bin/bash\necho ok\n", encoding="utf-8")
     hook_path.chmod(stat.S_IRUSR | stat.S_IWUSR)
 
     settings_path = tmp_path / ".claude/settings.json"
+    settings_path.parent.mkdir(exist_ok=True)
     settings_path.write_text(
         json.dumps(
             {
@@ -44,7 +48,7 @@ def test_fix_safe_makes_hook_executable_and_emits_report(tmp_path: Path) -> None
                         "event": "PreToolUse",
                         "matcher": "Bash",
                         "type": "command",
-                        "command": "bash .claude/hooks/pre-merge-pyO3.sh",
+                        "command": f"bash {folder}/pre-merge-pyO3.sh",
                     },
                 ],
             },
@@ -56,7 +60,7 @@ def test_fix_safe_makes_hook_executable_and_emits_report(tmp_path: Path) -> None
         tmp_path,
         "--mode",
         "fix-safe",
-        ".claude/hooks/pre-merge-pyO3.sh",
+        f"{folder}/pre-merge-pyO3.sh",
         ".claude/settings.json",
     )
 
@@ -106,8 +110,8 @@ def test_instruction_dead_applies_to_glob_is_warning(tmp_path: Path) -> None:
 
     Instruction files live at `.claude/instructions/*.md` (not the retired
     `.github/instructions/*.instructions.md`) and declare scope via a
-    `> Applies to: <glob>` blockquote line, not YAML frontmatter — see
-    GOV-03/GOV-05. A dead glob segment (the repo path it names was moved or
+    `> Applies to: <glob>` blockquote line, not YAML frontmatter.
+    A dead glob segment (the repo path it names was moved or
     renamed) is a warning, not a hard error, so it doesn't block commits.
     """
     inst_dir = tmp_path / ".claude/instructions"
@@ -164,7 +168,7 @@ def test_instruction_missing_applies_to_line_is_warning(tmp_path: Path) -> None:
 def test_skill_discovery_targets_claude_skills_not_github(tmp_path: Path) -> None:
     """Discovery/dispatch must target `.claude/skills/`, not the retired `.github/skills/`.
 
-    Regression guard for GOV-03: the guard was blind to `.claude/skills/` and
+    Regression guard: the self-heal check was blind to `.claude/skills/` and
     `.claude/instructions/` because TARGET_PREFIXES/discovery/dispatch all
     still pointed at `.github/skills/` and `.github/instructions/`, which were
     deleted in the `.github` -> `.claude` migration.

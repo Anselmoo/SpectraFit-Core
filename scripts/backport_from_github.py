@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Find commits made directly on the GitHub mirror and land them on GitLab.
 
-Helper for the GitHub-mirror-to-GitLab back-merge recipe (see
-docs/contributor-guide/github-mirror-workflow.md).
+Helper for the GitHub-mirror-to-GitLab back-merge recipe.
 
 GitHub `main` is a history-free, periodically force-pushed snapshot of GitLab
 `main` (see scripts/publish_snapshot.sh): every snapshot's commit message
 carries a trailer, ``GitLab-Commit: <full gitlab sha>`` (shared contract —
-``SYNC_TRAILER`` / ``parse_sync_trailer`` — defined in scripts/publish_sync.py
+``SYNC_TRAILER`` / ``sync_source`` — defined in scripts/publish_sync.py
 and imported from there, never redefined here). Because GitLab and GitHub
 histories are otherwise UNRELATED after that rewrite, "commits reachable from
 github/main but not from local main" is meaningless: it lists every commit
 GitHub has ever had, snapshot included. The only trustworthy boundary is the
-newest first-parent commit on github/main that itself carries the trailer —
+newest first-parent commit on github/main that is itself a sync (the trailer,
+the committer of the sync, and no file that the named commit does not have) —
 everything after it, in first-parent order, is either a Dependabot merge or
 an outside PR merged straight into the mirror ("GitHub-native work"), which is
 exactly what this script hunts for.
@@ -40,10 +40,16 @@ The merge request is opened with ``squash: false`` so GitLab does not undo
 that on merge either.
 
 --open-mr additionally cherry-picks the candidates onto a fresh
-``backport/github-<YYYYMMDD>`` branch created from ``gitlab/main``, pushes it,
-and opens a GitLab merge request via the REST API. Without --open-mr the
+``backport/github-<YYYYMMDD>`` branch created from ``gitlab/develop``, pushes it,
+and opens a DRAFT merge request into ``develop`` via the REST API. It never merges:
+a person takes the draft state away after the review. Without --open-mr the
 script only lists commits and prints the cherry-pick/squash recipe for a
 human to run; --open-mr is the scheduled-automation exception to it (see .gitlab/75-backport.yml).
+
+--check REF changes nothing and answers one question: is every commit that was made on the
+mirror's ``main`` also in REF? The job ``guard:backport`` asks it before ``develop`` is merged into
+``main``, because the sync that follows sends the tree of ``main`` and would revert what is missing.
+It exits 1 if a commit is missing, and also if it cannot tell.
 
 The ``github`` remote is fetched over HTTPS; against a private mirror that
 fetch needs ``GITHUB_TOKEN``, which the CI job injects as an
@@ -55,7 +61,7 @@ variables (never the remote URL or ``.git/config``) — see
 from __future__ import annotations
 
 import argparse
-import datetime
+import datetime as dt
 import json
 import os
 import re
@@ -69,10 +75,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from publish_sync import SYNC_TRAILER, parse_sync_trailer
+from publish_sync import SYNC_TRAILER, sync_source
 
 DEFAULT_GITHUB_REMOTE_URL = "https://github.com/Anselmoo/SpectraFit-Core.git"
-DEFAULT_GITLAB_HOST = "https://gitlab.mpcdf.mpg.de"
 DEFAULT_GITLAB_PROJECT = "anhahn/spectrafit-core"
 BACKPORT_BRANCH_PREFIX = "backport/github-"
 
@@ -134,9 +139,9 @@ def commit_subject(message: str) -> str:
 
 
 def find_sync_boundary(remote_ref: str) -> str | None:
-    """Return the newest first-parent commit on `remote_ref` carrying SYNC_TRAILER.
+    """Return the newest first-parent commit on `remote_ref` that is a sync.
 
-    None if none of them do (mirror not yet on trailer-based sync — see
+    None if none of them is (mirror not yet on trailer-based sync — see
     module docstring).
     """
     raw_shas = _run("git", "rev-list", "--first-parent", remote_ref).splitlines()
@@ -144,7 +149,7 @@ def find_sync_boundary(remote_ref: str) -> str | None:
         sha = raw_sha.strip()
         if not sha:
             continue
-        if parse_sync_trailer(commit_message(sha)) is not None:
+        if sync_source(Path.cwd(), sha) is not None:
             return sha
     return None
 
@@ -189,8 +194,9 @@ def candidates_after_boundary(remote_ref: str, boundary_sha: str) -> list[tuple[
     GitHub-native work pending backport, up to `remote_ref`: the first-parent
     commits strictly after the boundary, with every merge among them expanded
     into its PR's individual commits (see `expand_merge`). Defensively skips
-    any commit that itself carries SYNC_TRAILER (a second snapshot republish
-    should never be treated as something to cherry-pick).
+    a sync (a second snapshot republish should never be treated as something
+    to cherry-pick), but only on the first-parent line, where syncs land:
+    a commit that a merge brought along is work on the mirror, whatever it says.
     """
     raw_shas = _run(
         "git",
@@ -205,10 +211,9 @@ def candidates_after_boundary(remote_ref: str, boundary_sha: str) -> list[tuple[
         if not first_parent_sha:
             continue
         for sha in expand_merge(first_parent_sha):
-            message = commit_message(sha)
-            if parse_sync_trailer(message) is not None:
+            if sha == first_parent_sha and sync_source(Path.cwd(), sha) is not None:
                 continue
-            candidates.append((sha, commit_subject(message)))
+            candidates.append((sha, commit_subject(commit_message(sha))))
     return candidates
 
 
@@ -230,10 +235,7 @@ def candidates_on_feature_branch(remote_ref: str, github_main_ref: str) -> list[
         sha = raw_sha.strip()
         if not sha:
             continue
-        message = commit_message(sha)
-        if parse_sync_trailer(message) is not None:
-            continue
-        candidates.append((sha, commit_subject(message)))
+        candidates.append((sha, commit_subject(commit_message(sha))))
     return candidates
 
 
@@ -416,13 +418,13 @@ def open_backport_mr_exists(host: str, project: str, token: str) -> bool:
     )
 
 
-def next_backport_branch_name(gitlab_remote_name: str, today: datetime.date | None = None) -> str:
+def next_backport_branch_name(gitlab_remote_name: str, today: dt.date | None = None) -> str:
     """Return `backport/github-<YYYYMMDD>`, or that name suffixed -2, -3, ....
 
     The suffix is added if that name (or an earlier suffix of it) already
     exists as a branch on `gitlab_remote_name`.
     """
-    stamp = (today or datetime.datetime.now(tz=datetime.UTC).date()).strftime("%Y%m%d")
+    stamp = (today or dt.datetime.now(tz=dt.UTC).date()).strftime("%Y%m%d")
     base = f"{BACKPORT_BRANCH_PREFIX}{stamp}"
     existing_output = _run("git", "ls-remote", "--heads", gitlab_remote_name)
     existing_refs = {
@@ -522,7 +524,7 @@ def open_merge_request(
     target_branch: str,
     candidates: list[tuple[str, str]],
 ) -> dict[str, object]:
-    """POST the merge request; returns the API's merge-request object."""
+    """POST the merge request, a draft; returns the API's merge-request object."""
     body_lines = [
         (
             "Automated backport of GitHub-native work onto GitLab, cherry-picked "
@@ -535,7 +537,8 @@ def open_merge_request(
     payload: dict[str, object] = {
         "source_branch": source_branch,
         "target_branch": target_branch,
-        "title": f"Backport GitHub main @ {source_branch.removeprefix(BACKPORT_BRANCH_PREFIX)}",
+        # A draft cannot be merged, by hand or automatically, until a person ends that state.
+        "title": f"Draft: Backport GitHub main @ {source_branch.removeprefix(BACKPORT_BRANCH_PREFIX)}",
         "description": "\n".join(body_lines),
         "remove_source_branch": True,
         # History-preserving direction: each GitHub commit must land on
@@ -577,7 +580,7 @@ def run_open_mr(
     candidates: list[tuple[str, str]],
     boundary_gitlab_sha: str | None = None,
 ) -> int:
-    """Cherry-pick `candidates` onto a fresh backport branch off gitlab/main, then push and open the MR.
+    """Cherry-pick `candidates` onto a fresh branch off the target branch, then push and open the MR.
 
     `remote_main_ref` (e.g. "github/main") is only used in log/print output,
     not for git plumbing — the caller already resolved `candidates` from it.
@@ -588,7 +591,12 @@ def run_open_mr(
     patch-id scan; see that function's docstring for why the filter runs at
     all.
     """
-    host = args.mr_host or os.environ.get("CI_SERVER_URL") or DEFAULT_GITLAB_HOST
+    host = args.mr_host or os.environ.get("CI_SERVER_URL")
+    if not host:
+        print(
+            "backport_from_github: --open-mr needs the GitLab server: give --mr-host or CI_SERVER_URL.",
+        )
+        return 1
     project = args.mr_project or os.environ.get("CI_PROJECT_ID") or DEFAULT_GITLAB_PROJECT
     token = os.environ.get("BACKPORT_TOKEN")
     if not token:
@@ -690,11 +698,50 @@ def run_open_mr(
     return 0
 
 
+def check_backported(
+    ref: str,
+    remote_ref: str,
+    candidates: list[tuple[str, str]],
+    boundary_gitlab_sha: str | None,
+) -> int:
+    """Say whether every commit made on the mirror is in `ref`; changes nothing.
+
+    Args:
+        ref (str): The commit of GitLab that has to hold them.
+        remote_ref (str): The branch of the mirror, for the messages.
+        candidates (list[tuple[str, str]]): The commits after the last sync.
+        boundary_gitlab_sha (str | None): The GitLab commit of the last sync.
+
+    Returns:
+        int: 0 if none is missing, 1 if one is or if this clone cannot tell.
+    """
+    for needed in (ref, boundary_gitlab_sha or ""):
+        if _run_ok("git", "rev-parse", "--verify", "--quiet", f"{needed}^{{commit}}").returncode:
+            print(
+                f"backport_from_github: this clone does not have the commit {needed!r}, so the "
+                "check cannot tell what is missing (it needs the full history).",
+            )
+            return 1
+    missing = filter_already_applied(candidates, ref, boundary_gitlab_sha)
+    if not missing:
+        print(f"backport_from_github: every commit made on {remote_ref} is in {ref}.")
+        return 0
+    print(f"backport_from_github: {len(missing)} commit(s) made on {remote_ref} are not in {ref}:")
+    for sha, subject in missing:
+        print(f"  {sha[:10]}  {subject}")
+    print(
+        "Run backport:github on develop and merge its merge request first. A backport made by hand "
+        "is recognised when it was picked with `git cherry-pick -x`.",
+    )
+    return 1
+
+
 def main() -> int:
     """Parse CLI args and either print the pending-backport recipe or act on it.
 
     With --open-mr, cherry-pick the candidates and open the GitLab merge
-    request instead of just printing the recipe.
+    request instead of just printing the recipe. With --check, only say
+    whether a commit is missing.
     """
     parser = argparse.ArgumentParser(
         description=(
@@ -716,7 +763,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--local-ref",
-        default="main",
+        default="develop",
         help="local branch named in the printed recipe's `git checkout -b` line",
     )
     parser.add_argument(
@@ -733,9 +780,14 @@ def main() -> int:
         action="store_true",
         help=(
             "Cherry-pick the candidates onto a fresh backport/github-<date> "
-            "branch off gitlab/main, push it, and open a GitLab merge request. "
+            "branch off the target branch, push it, and open a draft merge request. "
             "Requires BACKPORT_TOKEN. See .gitlab/75-backport.yml."
         ),
+    )
+    parser.add_argument(
+        "--check",
+        metavar="REF",
+        help="Only say whether REF holds every commit made on GitHub main; exit 1 if one is missing.",
     )
     parser.add_argument("--gitlab-remote-name", default="gitlab")
     parser.add_argument(
@@ -743,11 +795,11 @@ def main() -> int:
         default=os.environ.get("CI_REPOSITORY_URL"),
         help="only needed if the 'gitlab' remote isn't already configured",
     )
-    parser.add_argument("--target-branch", default="main", help="GitLab branch to base/target")
+    parser.add_argument("--target-branch", default="develop", help="GitLab branch to base/target")
     parser.add_argument(
         "--mr-host",
         default=None,
-        help=f"GitLab host (default: $CI_SERVER_URL or {DEFAULT_GITLAB_HOST})",
+        help="address of the GitLab server (default: $CI_SERVER_URL)",
     )
     parser.add_argument(
         "--mr-project",
@@ -758,6 +810,8 @@ def main() -> int:
 
     if args.squash and args.open_mr:
         parser.error("--squash and --open-mr are mutually exclusive")
+    if args.check is not None and (args.squash or args.open_mr or args.github_branch != "main"):
+        parser.error("--check looks at GitHub main and excludes --squash and --open-mr")
 
     try:
         fetch_branch(args.remote_name, args.remote_url, args.github_branch)
@@ -772,8 +826,8 @@ def main() -> int:
         boundary_sha = find_sync_boundary(remote_ref)
         if boundary_sha is None:
             print(
-                f"backport_from_github: refusing — no commit on {remote_ref} carries "
-                f"a '{SYNC_TRAILER}:' trailer yet (mirror not yet on trailer-based "
+                f"backport_from_github: refusing — no commit on {remote_ref} is a sync with "
+                f"a '{SYNC_TRAILER}:' trailer (mirror not yet on trailer-based "
                 "sync). Listing 'everything' would be meaningless: GitLab and "
                 "GitHub histories are unrelated after the orphan-snapshot rewrite.",
             )
@@ -782,7 +836,7 @@ def main() -> int:
         # The GitLab sha the boundary commit's sync trailer names — the range
         # start `filter_already_applied` scans from when --open-mr runs (see
         # its docstring for why the boundary can go stale after a backport).
-        boundary_gitlab_sha = parse_sync_trailer(commit_message(boundary_sha))
+        boundary_gitlab_sha = sync_source(Path.cwd(), boundary_sha)
     else:
         try:
             fetch_branch(args.remote_name, args.remote_url, "main")
@@ -793,6 +847,9 @@ def main() -> int:
             return 1
         github_main_ref = f"{args.remote_name}/main"
         candidates = candidates_on_feature_branch(remote_ref, github_main_ref)
+
+    if args.check is not None:
+        return check_backported(args.check, remote_ref, candidates, boundary_gitlab_sha)
 
     if not candidates:
         print(

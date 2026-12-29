@@ -1,4 +1,4 @@
-"""Phase 8 — test_graph_hypothesis.py
+"""Property tests of ``FitGraph``.
 
 Hypothesis-based property tests for FitGraph._validate_graph cycle detection,
 plus deterministic edge-case tests covering self-loops, multi-node cycles,
@@ -44,14 +44,14 @@ def test_duplicate_node_ids_rejected() -> None:
 
 
 def test_self_loop_rejected() -> None:
-    """Self-loop (node references itself) is rejected."""
+    """Self-loop (a parameter tied to itself) is rejected."""
     with pytest.raises(ValidationError):
         FitGraph(
             nodes=[_node("g")],
             expr_edges=[
                 ExprEdge(
                     target_node="g",
-                    target_param="amplitude",
+                    target_param="sigma",
                     expression="g.sigma",
                 ),
             ],
@@ -59,19 +59,19 @@ def test_self_loop_rejected() -> None:
 
 
 def test_two_node_cycle_rejected() -> None:
-    """Two-node cycle (A → B → A) is rejected."""
+    """Cycle of one parameter across two nodes (A → B → A) is rejected."""
     with pytest.raises(ValidationError):
         FitGraph(
             nodes=[_node("a"), _node("b")],
             expr_edges=[
                 ExprEdge(
                     target_node="b",
-                    target_param="amplitude",
+                    target_param="sigma",
                     expression="a.sigma",
                 ),
                 ExprEdge(
                     target_node="a",
-                    target_param="amplitude",
+                    target_param="sigma",
                     expression="b.sigma",
                 ),
             ],
@@ -79,24 +79,24 @@ def test_two_node_cycle_rejected() -> None:
 
 
 def test_three_node_cycle_rejected() -> None:
-    """Three-node cycle (A → B → C → A) is rejected."""
+    """Cycle of one parameter across three nodes (A → B → C → A) is rejected."""
     with pytest.raises(ValidationError):
         FitGraph(
             nodes=[_node("a"), _node("b"), _node("c")],
             expr_edges=[
                 ExprEdge(
                     target_node="b",
-                    target_param="amplitude",
+                    target_param="sigma",
                     expression="a.sigma",
                 ),
                 ExprEdge(
                     target_node="c",
-                    target_param="amplitude",
+                    target_param="sigma",
                     expression="b.sigma",
                 ),
                 ExprEdge(
                     target_node="a",
-                    target_param="amplitude",
+                    target_param="sigma",
                     expression="c.sigma",
                 ),
             ],
@@ -194,7 +194,7 @@ def test_back_edge_always_creates_cycle(n: int) -> None:
     edges.append(
         ExprEdge(
             target_node="n0",
-            target_param="amplitude",
+            target_param="sigma",
             expression=f"n{n - 1}.sigma",
         ),
     )

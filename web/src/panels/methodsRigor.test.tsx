@@ -1,7 +1,7 @@
 /**
  * Methods rigor cards — the "we don't cherry-pick" story + reproduce affordance.
  *
- * The audit destination was removed (Unit 5). These body functions remain
+ * The audit destination was removed. These body functions remain
  * importable from bodies/methods; they're tested directly here.
  */
 import { render, cleanup } from "@testing-library/react";

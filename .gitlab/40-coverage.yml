@@ -26,7 +26,7 @@ coverage:rust-lcov:
       }
       echo "Rust lcov OK: $(wc -l < target/llvm-cov/lcov.info) lines, $(du -h target/llvm-cov/lcov.info | cut -f1)"
   artifacts:
-    expire_in: 14 days
+    expire_in: 1 week
     paths:
       - target/llvm-cov/lcov.info
 
@@ -65,14 +65,14 @@ coverage:atlas:
       guard target/llvm-cov/lcov.info     coverage:rust-lcov
       guard web/coverage/lcov.info        test:web
       # `--no-sync` so uv doesn't re-install the local spectrafit-core editable
-      # wheel (triggers maturin + cmake). The Atlas script is pure Python.
+      # wheel (triggers a maturin compile). The Atlas script is pure Python.
       UV_CACHE_DIR=.uv-cache uv run --no-sync python scripts/coverage_atlas.py \
         --python coverage.xml \
         --rust target/llvm-cov/lcov.info \
         --web web/coverage/lcov.info \
         --out coverage-atlas.html
   artifacts:
-    expire_in: 14 days
+    expire_in: 1 week
     when: always
     paths:
       - coverage-atlas.html

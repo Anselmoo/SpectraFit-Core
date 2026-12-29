@@ -1,5 +1,5 @@
 /**
- * R3: Edge tick labels on #case plots must not overflow the SVG right edge.
+ * Edge tick labels on #case plots must not overflow the SVG right edge.
  *
  * Observable Plot renders tick labels centered on the tick position. When the
  * rightmost tick sits at the domain boundary, half the label extends beyond the
@@ -70,12 +70,12 @@ const pullEntries = [
 ];
 
 // ---------------------------------------------------------------------------
-// R3 assertions: marginRight ≥ 24 on the three affected #case plots
+// Assertions: marginRight ≥ 24 on the three affected #case plots
 // ---------------------------------------------------------------------------
 
 const MIN_RIGHT_MARGIN = 24;
 
-describe("R3 edge-tick clip — #case plots must have marginRight ≥ 24", () => {
+describe("edge-tick clip — #case plots must have marginRight ≥ 24", () => {
   it("residualQQPlot: right margin ≥ 24 px (edge ticks seat within SVG)", () => {
     const svg = residualQQPlot(qqSeries, { colors: { spectrafit: "#0cf" }, width: WIDTH });
     const rm = rightMarginFromSvg(svg);

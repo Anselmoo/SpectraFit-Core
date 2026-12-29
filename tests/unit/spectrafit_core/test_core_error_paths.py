@@ -14,7 +14,7 @@ These tests exercise the explicit error branches in
   the same dataset-size contract — see ``lib.rs`` ``split_array_datasets``).
 
 Each test is intentionally scoped to a single error branch so coverage maps
-1-to-1 with the binding shim's uncovered lines (Task #85 follow-up).
+1-to-1 with the binding shim's uncovered lines.
 """
 
 from __future__ import annotations
@@ -23,7 +23,9 @@ import json
 
 import numpy as np
 import pytest
-from spectrafit_core import _core
+from spectrafit_core import ExprEdge, FitOptions, MeasurementData, _core, fit
+from spectrafit_core.compose import compose, gaussian
+from spectrafit_core.exceptions import SpecError
 
 # ---------------------------------------------------------------------------
 # Local helpers (duplicated from ``test_evaluate.py`` — three tiny builders
@@ -282,7 +284,7 @@ def test_fit_arrays_rejects_zero_n_dims() -> None:
 
 
 # ---------------------------------------------------------------------------
-# A2 follow-up — typed GraphError / SolverError variants reach the PyO3
+# Typed GraphError / SolverError variants reach the PyO3
 # boundary as PyValueError (CoreError → PyValueError mapping in
 # ``crates/spectrafit-core/src/lib.rs``).
 #
@@ -406,8 +408,9 @@ def _varpro_with_expr_edge_graph_json() -> str:
 
 
 def test_fit_varpro_rejects_expr_edges() -> None:
-    """``solver='varpro'`` with ``expr_edges`` raises a typed
-    ``SolverError::VarproExprEdgesUnsupported`` that maps to ``ValueError``."""
+    """``solver='varpro'`` with a tied amplitude raises a typed
+    ``SolverError::VarproTiesUnsupported`` that maps to ``ValueError`` and names the
+    tied parameter."""
     graph_j = _varpro_with_expr_edge_graph_json()
     options_j = json.dumps(
         {
@@ -418,9 +421,44 @@ def test_fit_varpro_rejects_expr_edges() -> None:
         },
     )
     data_j = _data_json([0.0, 1.0, 2.0])
-    # T5 broadened the message to cover both tie surfaces (expr_edges + Parameter.expr).
-    with pytest.raises(ValueError, match=r"varpro.*does not support tied parameters"):
+    # The message covers both tie surfaces (expr_edges + Parameter.expr).
+    with pytest.raises(
+        ValueError,
+        match=r"varpro.*supports only tied parameters that equal another.*'g1\.amplitude' is tied",
+    ):
         _core.fit(graph_j, data_j, options_j)
+
+
+@pytest.mark.parametrize(
+    ("expression", "refused"),
+    [("a.sigma", False), ("2 * a.sigma", True), ("a.amplitude", True)],
+)
+def test_varpro_follows_an_equal_width_and_names_any_other_tied_one(
+    expression: str,
+    refused: bool,
+) -> None:
+    peaks = [
+        gaussian("a", amplitude=1.8, center=-1.0, sigma=0.7),
+        gaussian("b", amplitude=1.0, center=1.0, sigma=0.7),
+    ]
+    edge = ExprEdge(target_node="b", target_param="sigma", expression=expression)
+    graph = compose(peaks).build().model_copy(update={"expr_edges": [edge]})
+    x = np.linspace(-4.0, 4.0, 120)
+    y = 2.0 * np.exp(-(((x + 0.9) / 0.6) ** 2) / 2) + 1.2 * np.exp(-(((x - 1.1) / 0.6) ** 2) / 2)
+    data = MeasurementData(x=x.tolist(), y=(y + 0.01 * np.sin(9.0 * x)).tolist())
+    if refused:
+        with pytest.raises(SpecError, match=r"'b\.sigma' is tied") as info:
+            fit(graph, data, FitOptions(solver="varpro"))
+        assert (info.value.kind, info.value.node, info.value.param) == (
+            "unsupported_by_solver",
+            "b",
+            "sigma",
+        )
+        return
+    projected, joint = (fit(graph, data, FitOptions(solver=s)) for s in ("varpro", "lm"))
+    assert projected.success
+    for key, parameter in joint.parameters.items():
+        assert projected.parameters[key].value == pytest.approx(parameter.value, abs=1e-6), key
 
 
 def test_evaluate_rejects_unknown_model_type() -> None:

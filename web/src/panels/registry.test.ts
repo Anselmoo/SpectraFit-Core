@@ -7,7 +7,7 @@ describe("panel registry", () => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const p of PANELS) expect(typeof p.make).toBe("function");
   });
-  it("each destination has at least one panel (audit removed — Unit 5)", () => {
+  it("each destination has at least one panel (audit removed)", () => {
     for (const d of ["standing", "evidence"] as const)
       expect(PANELS.some((p) => p.dest === d)).toBe(true);
     // Audit destination removed; verify no audit panels remain in the registry.

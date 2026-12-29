@@ -1,11 +1,11 @@
 r"""One function per wire. Each returns a list of WireResult records.
 
-W1/W3/W4/W6 read the pytest lastfailed cache for their status via a TRI-STATE
-helper: an absent cache means the test never ran, so the wire reports "skipped"
-(no pass-by-absence) rather than inflating the rung with an unbacked "pass".
+W1/W2d/W3/W4/W6 rest on tests of the repository. They read the record the test
+session leaves (``oracles.audit.outcomes``) and report "pass" only if those tests ran
+and passed on the commit of the benchmark run and after it; otherwise "skipped".
 W2a/W2b/W2c accept an optional ``audit_records`` parameter; when present they
 RECOMPUTE from the full undecimated arrays in the audit.json sidecar instead of
-relying on a stale cache entry. When ``audit_records`` is None they return
+relying on a test result. When ``audit_records`` is None they return
 "skipped" so the rung is not inflated.
 
 Note:
@@ -18,16 +18,17 @@ Note:
 from __future__ import annotations
 
 import math
-from enum import Enum
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from oracles.audit.outcomes import state_of, why_not_usable
+from oracles.evidence import calibration_contradiction, speed_contradiction, too_few_values
 from oracles.metrics import chi2_red_of, pulls_from_mc, r2_of, rmse_of
 from oracles.trust_ledger import WireResult, WireStatus
 
 if TYPE_CHECKING:
+    from oracles.audit.outcomes import AuditTestRecord, BenchmarkRun
     from oracles.bench_contract import (
         CalibrationResult,
         NestedAdequacy,
@@ -40,69 +41,50 @@ _AuditRecord = dict[str, Any]
     Type alias — each record is a plain dict as loaded from audit.json.
 """
 
-_LASTFAILED_CACHE = Path(".pytest_cache/v/cache/lastfailed")
-"""Info:
-    Canonical pytest lastfailed cache path. Module-level so tests can monkeypatch
-    it without depending on the process CWD.
-"""
 
+def _from_tests(
+    fragment: str,
+    says: str,
+    record: AuditTestRecord | None,
+    run: BenchmarkRun | None,
+    *,
+    run_id: str | None = None,
+) -> tuple[WireStatus, str]:
+    """Status and evidence of a wire that rests on the tests whose id contains ``fragment``.
 
-class _TestState(Enum):
-    """Tri-state outcome of consulting the pytest lastfailed cache.
-
-    UNKNOWN means the cache file is absent — the test never ran, so we MUST NOT
-    report "pass" (no pass-by-absence). The wire maps UNKNOWN → "skipped".
+    ``run_id`` is given by the wires whose tests read the newest run of the category
+    ``benchmark``; they say nothing about a run of another category.
     """
-
-    PASSED = "passed"
-    FAILED = "failed"
-    UNKNOWN = "unknown"
-
-
-def _test_state(
-    test_name_fragment: str,
-    cache_path: Path | None = None,
-) -> _TestState:
-    """Tri-state read of the lastfailed cache.
-
-    - cache absent          → UNKNOWN (test never ran; do not claim pass)
-    - cache names this test  → FAILED
-    - cache present, no match → PASSED
-    """
-    path = cache_path if cache_path is not None else _LASTFAILED_CACHE
-    if not path.exists():
-        return _TestState.UNKNOWN
-    try:
-        text = path.read_text()
-    except OSError:
-        return _TestState.UNKNOWN
-    return _TestState.FAILED if test_name_fragment in text else _TestState.PASSED
+    if run_id is not None and not run_id.startswith("benchmark/"):
+        return "skipped", "not asserted: the test reads runs of the category benchmark only"
+    if (reason := why_not_usable(record, run)) is not None or record is None:
+        return "skipped", f"not asserted: {reason}"
+    match state_of(record, fragment):
+        case "passed":
+            return "pass", says
+        case "failed":
+            return "fail", f"a test failed that should show: {says}"
+        case "unknown":
+            return "skipped", f"not asserted: {fragment} did not run in full"
 
 
-def _status_for(state: _TestState) -> WireStatus:
-    """Map a tri-state test outcome onto a WireResult status literal."""
-    match state:
-        case _TestState.UNKNOWN:
-            return "skipped"
-        case _TestState.FAILED:
-            return "fail"
-        case _TestState.PASSED:
-            return "pass"
-
-
-def wire_w1_synth_invariants() -> list[WireResult]:
+def wire_w1_synth_invariants(
+    test_record: AuditTestRecord | None = None,
+    benchmark_run: BenchmarkRun | None = None,
+) -> list[WireResult]:
     """Wire W1: hypothesis-driven invariants on the synthetic data generator."""
-    status = _status_for(_test_state("test_audit_synth_invariants"))
+    status, evidence = _from_tests(
+        "test_audit_synth_invariants",
+        "hypothesis-driven invariants on synth._g and noise moments",
+        test_record,
+        benchmark_run,
+    )
     return [
         WireResult(
             wire_id="W1",
             name="synth_invariants",
             status=status,
-            evidence=(
-                "hypothesis-driven invariants on synth._g and noise moments"
-                if status != "skipped"
-                else "synth-invariants test never ran (no lastfailed cache); not asserted"
-            ),
+            evidence=evidence,
         ),
     ]
 
@@ -123,8 +105,8 @@ def wire_w2a_metric_identity(
         reduced-$\chi^2$ UNWEIGHTED (SSR/dof), so the identity recompute is
         unweighted too — passing the sidecar's $\sigma$ here re-weighted it
         by $1/\sigma^2$, which diverged ~$1/\sigma^2$ on every noisy case
-        and went to $\infty$ for the noiseless ($\sigma=0$) optfn landscapes
-        (the Track-0 root cause). The $\sigma$-weighted "true" reduced-$\chi^2$
+        and went to $\infty$ for the noiseless ($\sigma=0$) optfn landscapes.
+        The $\sigma$-weighted "true" reduced-$\chi^2$
         is a separate, additive metric — not this identity oracle.
     """
     if not audit_records:
@@ -305,7 +287,10 @@ def wire_w2c_jacobian_kappa(
     return [_w2c_subject_capability(audit_records, n_absent_all)]
 
 
-def wire_w2d_solver_output_oracle() -> list[WireResult]:
+def wire_w2d_solver_output_oracle(
+    test_record: AuditTestRecord | None = None,
+    benchmark_run: BenchmarkRun | None = None,
+) -> list[WireResult]:
     r"""Wire W2d: spectrafit's solver output matches an independent oracle.
 
     Fitted parameters AND covariance agree with ``scipy.optimize.least_squares``
@@ -316,70 +301,75 @@ def wire_w2d_solver_output_oracle() -> list[WireResult]:
     of the LM solve (params + per-parameter $\sigma$ from the covariance) is verified
     against a second, independent LM implementation on the same data.
 
-    Status is read from the pytest ``lastfailed`` cache (the shared pattern with
-    W1/W3/W4/W6): a "pass" means the audit suite ran and this test was not among
-    the failures. It therefore reports "pass" only when the suite actually ran;
-    a fresh checkout with no cache reports "skipped" (non-capping), never a
-    false pass from an absent cache.
+    "pass" needs a record of that test passing on the commit of the run; without
+    one the wire reports "skipped", which caps the rung.
     """
-    status = _status_for(_test_state("test_audit_solver_output_oracle"))
+    status, evidence = _from_tests(
+        "test_audit_solver_output_oracle",
+        "one Gaussian case: fitted values and σ (within 10 %) agree with scipy.optimize.least_squares",
+        test_record,
+        benchmark_run,
+    )
     return [
         WireResult(
             wire_id="W2d",
             name="solver_output_oracle",
             status=status,
-            evidence=(
-                "fitted params + covariance σ agree with scipy.optimize.least_squares"
-                if status != "skipped"
-                else "solver-output-oracle test never ran (no lastfailed cache); not asserted"
-            ),
+            evidence=evidence,
         ),
     ]
 
 
-def wire_w3_results_roundtrip(current_run_id: str | None = None) -> list[WireResult]:
+def wire_w3_results_roundtrip(
+    current_run_id: str | None = None,
+    test_record: AuditTestRecord | None = None,
+    benchmark_run: BenchmarkRun | None = None,
+) -> list[WireResult]:
     """Wire W3: results.json parses and re-emits to canonical form.
 
-    The roundtrip test is parametrized per run, so its ``lastfailed`` entries are
-    run-specific (``…canonical_roundtrip[benchmark/<run>]``). Scope to the CURRENT
-    run id so a stale failure for an OLDER run on disk cannot pin the current
-    run's trust red — the Track-0 ② conflation where run_031 passed but the wire
-    went red on runs 029/030. When no run id is supplied (legacy callers), fall
-    back to the file-level fragment.
+    The roundtrip test has one instance per run on disk. Only the instance of the
+    CURRENT run counts, so a failure of an older run does not mark this one.
     """
     fragment = (
         f"canonical_roundtrip[{current_run_id}]"
         if current_run_id
         else "test_audit_results_roundtrip"
     )
-    status = _status_for(_test_state(fragment))
+    status, evidence = _from_tests(
+        fragment,
+        "results.json is unchanged by parsing and writing it again (order of keys aside)",
+        test_record,
+        benchmark_run,
+    )
     return [
         WireResult(
             wire_id="W3",
             name="results_roundtrip",
             status=status,
-            evidence=(
-                "results.json parses + re-emits to canonical form bytewise"
-                if status != "skipped"
-                else "results-roundtrip test never ran (no lastfailed cache); not asserted"
-            ),
+            evidence=evidence,
         ),
     ]
 
 
-def wire_w4_api_schema() -> list[WireResult]:
-    """Wire W4: every /api response validates against the BenchReport contract."""
-    status = _status_for(_test_state("test_audit_api_schema"))
+def wire_w4_api_schema(
+    current_run_id: str | None = None,
+    test_record: AuditTestRecord | None = None,
+    benchmark_run: BenchmarkRun | None = None,
+) -> list[WireResult]:
+    """Wire W4: the report and the list of runs from the API have the form of the contract."""
+    status, evidence = _from_tests(
+        "test_audit_api_schema",
+        "/api/report, one report by id and /api/runs answer in the form of the contract",
+        test_record,
+        benchmark_run,
+        run_id=current_run_id,
+    )
     return [
         WireResult(
             wire_id="W4",
             name="api_schema",
             status=status,
-            evidence=(
-                "every /api response validates against BenchReport contract"
-                if status != "skipped"
-                else "api-schema test never ran (no lastfailed cache); not asserted"
-            ),
+            evidence=evidence,
         ),
     ]
 
@@ -389,7 +379,7 @@ def wire_w5_render_fidelity() -> list[WireResult]:
 
     W5 is a Playwright e2e test; controller-side it is "skipped" unless we
     invoke Playwright from here. Conservative: mark "skipped" so it does not
-    inflate the rung — Task 15's poe task / CI job will provide ground truth.
+    inflate the rung; the CI job provides the ground truth.
     """
     return [
         WireResult(
@@ -401,19 +391,25 @@ def wire_w5_render_fidelity() -> list[WireResult]:
     ]
 
 
-def wire_w6_gate_state_parity() -> list[WireResult]:
+def wire_w6_gate_state_parity(
+    current_run_id: str | None = None,
+    test_record: AuditTestRecord | None = None,
+    benchmark_run: BenchmarkRun | None = None,
+) -> list[WireResult]:
     """Wire W6: gate_state is a closed Literal and manifest carries it."""
-    status = _status_for(_test_state("test_audit_gate_state_parity"))
+    status, evidence = _from_tests(
+        "test_audit_gate_state_parity",
+        "gate_state is a closed Literal + manifest carries it",
+        test_record,
+        benchmark_run,
+        run_id=current_run_id,
+    )
     return [
         WireResult(
             wire_id="W6",
             name="gate_state_parity",
             status=status,
-            evidence=(
-                "gate_state is a closed Literal + manifest carries it; vitest source-scan green"
-                if status != "skipped"
-                else "gate-state-parity test never ran (no lastfailed cache); not asserted"
-            ),
+            evidence=evidence,
         ),
     ]
 
@@ -658,6 +654,16 @@ def wire_w9_nested_adequacy(
     return [_w9_result_from_adequacy(nested_adequacy)]
 
 
+def _broken_record(wire_id: str, name: str, wrong: str) -> WireResult:
+    """Fail a wire whose record cannot be read or contradicts itself."""
+    return WireResult(
+        wire_id=wire_id,
+        name=name,
+        status="fail",
+        evidence=f"the record is broken: {wrong}",
+    )
+
+
 def _w10_result_from_calibration(calibration: CalibrationResult) -> WireResult:
     """Build the W10 pass/fail WireResult from an already-computed calibration block."""
     # Pre-registered equivalence margin (contract field default = 0.03).
@@ -671,6 +677,13 @@ def _w10_result_from_calibration(calibration: CalibrationResult) -> WireResult:
         f"({'< α — strict diagnostic triggered' if calibration.binomial_p < calibration.alpha else '> α'})"
     )
 
+    # What the coverage does not speak about; absent in records from before it was counted.
+    scope_note = ""
+    if calibration.cases_without_noise:
+        scope_note += f"; {calibration.cases_without_noise} cases without noise left out"
+    if silent := sum(calibration.fits_without_errors.values()):
+        scope_note += f"; {silent} fits without any standard error are not part of it"
+
     match calibration.passed:
         case True:
             status: WireStatus = "pass"
@@ -680,7 +693,13 @@ def _w10_result_from_calibration(calibration: CalibrationResult) -> WireResult:
                 f"CI=[{calibration.coverage_ci_lo:.4f}, {calibration.coverage_ci_hi:.4f}] "
                 f"within ±{margin:.2f} band [{band_lo:.4f}, {band_hi:.4f}]; "
                 f"{strict_note}; "
-                f"KS p={calibration.ks_p:.3g} (secondary diagnostic)"
+                f"KS p={calibration.ks_p:.3g} (secondary diagnostic){scope_note}"
+            )
+        case False if too_few_values(calibration):
+            status = "fail"
+            evidence = (
+                f"σ-calibration FAIL: only {calibration.n} values came with a standard error, "
+                f"too few to form a share{scope_note}"
             )
         case False:
             status = "fail"
@@ -690,7 +709,7 @@ def _w10_result_from_calibration(calibration: CalibrationResult) -> WireResult:
                 f"CI=[{calibration.coverage_ci_lo:.4f}, {calibration.coverage_ci_hi:.4f}] "
                 f"outside ±{margin:.2f} band [{band_lo:.4f}, {band_hi:.4f}]; "
                 f"{strict_note}; "
-                f"KS p={calibration.ks_p:.3g} (secondary diagnostic)"
+                f"KS p={calibration.ks_p:.3g} (secondary diagnostic){scope_note}"
             )
 
     return WireResult(
@@ -716,6 +735,7 @@ def _w10_result_from_calibration(calibration: CalibrationResult) -> WireResult:
 
 def wire_w10_sigma_calibration(
     calibration: CalibrationResult | None = None,
+    unreadable: str | None = None,
 ) -> list[WireResult]:
     r"""W10: $\sigma$-calibration quality — practical-equivalence gate on pull coverage.
 
@@ -724,7 +744,7 @@ def wire_w10_sigma_calibration(
     to the nominal 68.27 % coverage.
 
     Gate criterion (A2 fix — CI-inclusion TOST for a proportion):
-      passed iff the Clopper–Pearson CI of empirical coverage lies entirely
+      passed iff the interval of the empirical coverage lies entirely
       within $[\mathrm{nominal} - \mathrm{margin}, \mathrm{nominal} + \mathrm{margin}]$ (default margin = 0.03 = $\pm 3$ pp).
       This replaces the old point-null binomial gate that had extreme power at
       large n and rejected a practically-negligible 1.5 pp deviation.
@@ -745,6 +765,9 @@ def wire_w10_sigma_calibration(
     pre-computed it from ``results.json``), the wire derives its status from
     that block.  Pass ``None`` (the default) to return ``skipped`` immediately.
     """
+    wrong = unreadable or (None if calibration is None else calibration_contradiction(calibration))
+    if wrong:
+        return [_broken_record("W10", "sigma_calibration", wrong)]
     if calibration is None or calibration.skipped:
         return [
             WireResult(
@@ -800,6 +823,7 @@ def _w11_result_from_inference(speed_inference: SpeedInferenceResult) -> WireRes
 
 def wire_w11_speed_inference(
     speed_inference: SpeedInferenceResult | None = None,
+    unreadable: str | None = None,
 ) -> list[WireResult]:
     """W11: speed inference — bootstrap CI on geomean speedup vs baseline.
 
@@ -819,6 +843,11 @@ def wire_w11_speed_inference(
     pre-computed it from ``results.json``), the wire derives its status from
     that block.  Pass ``None`` (the default) to return ``skipped`` immediately.
     """
+    wrong = unreadable or (
+        None if speed_inference is None else speed_contradiction(speed_inference)
+    )
+    if wrong:
+        return [_broken_record("W11", "speed_inference", wrong)]
     if speed_inference is None or speed_inference.skipped:
         return [
             WireResult(

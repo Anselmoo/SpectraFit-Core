@@ -5,7 +5,7 @@ import { FAILURE_MODES } from "./taxonomy";
 
 describe("failure mode taxonomy", () => {
   it("each failure mode has before/fix/guard text", () => {
-    // Wave B2: 2 Track-0 self-catches + 4 render-defect catches = 6 total.
+    // 2 engine self-catches + 4 render-defect catches = 6 total.
     expect(FAILURE_MODES.length).toBe(6);
     for (const m of FAILURE_MODES) {
       expect(m.before.length).toBeGreaterThan(0);

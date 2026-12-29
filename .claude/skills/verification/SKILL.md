@@ -9,7 +9,7 @@ description: |
   closing the oracle gap, auditing benchmark trustworthiness, running
   NIST StRD harnesses, generating realistic benchmark scenarios, or
   checking the Rust crate DAG for cycles. Composes with
-  superpowers:verification-before-completion. Locate before editing code.
+  agent verifier. Locate before editing code.
 license: MIT
 ---
 
@@ -29,7 +29,7 @@ three-pillar RIGOR axis if the oracle is biased or missing.
 
 **Hooks that will fire:**
 - `protect-nist-fixtures.sh` — **BLOCKING (exit 2)**: guards
-  `tests/fixtures/nist_strd/`. Only update via the absorbed nist
+  `python/oracles/nist_strd/`. Only update via the absorbed nist
   workflow + a fresh `itl.nist.gov` fetch.
 - `pre-merge-dag.sh` — pre-merge gate that the crate DAG has no cycles
   and no invalid cross-dependencies.
@@ -55,7 +55,7 @@ Grep/Glob drives the initial location pass before any edit.
 | Subject | Reference |
 |---------|-----------|
 | Manufactured solutions, metamorphic relations, significant-digit checks, differential tests, uncertainty quantification, claim-to-evidence map | `references/ground-truth.md` |
-| NIST StRD fixtures, certified-data fitting harness, `tests/fixtures/nist_strd/` | `references/nist.md` |
+| NIST StRD fixtures, certified-data fitting harness, `python/oracles/nist_strd/` | `references/nist.md` |
 | Generating realistic benchmark scenarios (YAML), outlier injection, multi-solver comparisons | `references/scenario-gen.md` |
 | Rust crate dependency DAG validation, cycle detection, visualization | `references/dag.md` |
 
@@ -63,9 +63,9 @@ Grep/Glob drives the initial location pass before any edit.
 
 1. The stream that owns the code under test (`crates-stream`,
    `python-stream`, or `web-stream`).
-2. `superpowers:verification-before-completion` — never claim "done"
+2. Agent `verifier` — never claim "done"
    without an oracle reading.
-3. `superpowers:systematic-debugging` when a verification failure is
+3. `loom:debug` (numerics: agent `mechanism-first`) when a verification failure is
    confusing (the oracle disagrees but the path isn't obvious).
 4. If stuck: `andon-loop/references/stuck-mode.md`.
 
@@ -83,7 +83,7 @@ crosscut subagent **after** the per-stream sub-loops report green but
 **before** the cycle is marked converged. The subagent runs:
 
 1. The NIST StRD harness (if any test path under
-   `tests/fixtures/nist_strd/` was touched in this cycle).
+   `python/oracles/nist_strd/` was touched in this cycle).
 2. The DAG validator (if any `Cargo.toml` was edited).
 3. The benchmark gate (`uv run spc-bench gate`) — geomean speedup +
    max |Δr²| against the baseline solver.

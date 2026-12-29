@@ -1,5 +1,5 @@
 /**
- * LivenessBanner — warn when the dev stack is unreachable or a newer run exists (G13).
+ * LivenessBanner — warn when the dev stack is unreachable or a newer run exists.
  *
  * A dead dev-stack (Vite up, FastAPI down) leaves the SPA frozen on stale data,
  * indistinguishable from a live feed. This banner surfaces the difference.

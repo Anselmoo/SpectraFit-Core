@@ -27,6 +27,12 @@ build:ext:release:
     # build:ci-image runs; everything else stays out of that pipeline.
     - if: '$CI_IMAGE_REBUILD == "true"'
       when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
     - !reference [.rules_full_only, rules]
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
     - if: '$CI_PIPELINE_SOURCE == "web"'
@@ -41,7 +47,7 @@ build:ext:release:
     - if: '$CI_PIPELINE_SOURCE == "api"'
   stage: ext
   # ci-job-timeout-declaration: --release compiles the whole workspace
-  # (~7 min warm, pipeline 363865). Same 2h headroom as every other
+  # (~7 min warm). Same 2h headroom as every other
   # compiling job (test:python:rust-cov, benchmark:deep, build:report_html*).
   timeout: 2h
   needs:
@@ -72,15 +78,17 @@ build:ext:release:
     paths:
       - python/spectrafit_core/_core*.so
 
-# Same shape as build:ext:release above, dev profile (`maturin develop`, no
-# `--release`). Consumers are test:python:pytest (.gitlab/30-test.yml) and
-# build:docs (.gitlab/65-docs.yml), both already `.rules_full_only` — no rules
-# widening needed here, unlike build:ext:release's schedule/web/api consumer.
+# Same shape as build:ext:release above, but `maturin develop --release` with
+# the test-only probe feature, not a wheel. Its one consumer is
+# test:python:pytest (.gitlab/30-test.yml); the rules match that job's:
+# `.rules_full_only` plus every develop pipeline.
 build:ext:dev:
-  rules: !reference [.rules_full_only, rules]
+  rules:
+    - !reference [.rules_full_only, rules]
+    - if: '$CI_COMMIT_BRANCH == "develop"'
   stage: ext
-  # ci-job-timeout-declaration: dev-profile compile (~5 min warm, pipeline
-  # 363865). Same 2h headroom as build:ext:release above and every other
+  # ci-job-timeout-declaration: dev-profile compile (~5 min warm).
+  # Same 2h headroom as build:ext:release above and every other
   # compiling job in this pipeline.
   timeout: 2h
   needs:
@@ -100,7 +108,10 @@ build:ext:dev:
       policy: pull
   script:
     - |
-      UV_CACHE_DIR=.uv-cache uv run --no-sync maturin develop
+      # `panic-probe` arms the test-only panic of the PyO3 boundary tests
+      # (crates/spectrafit-core/Cargo.toml); this .so feeds test:python:pytest only.
+      # --release: the full suite runs on this .so, about 35x slower unoptimised.
+      UV_CACHE_DIR=.uv-cache uv run --no-sync maturin develop --release --features pyo3/extension-module,panic-probe
       test -f python/spectrafit_core/_core*.so || {
         echo "ERROR python/spectrafit_core/_core*.so missing — maturin develop did not emit it."
         exit 1
@@ -110,6 +121,102 @@ build:ext:dev:
     expire_in: 1 day
     paths:
       - python/spectrafit_core/_core*.so
+
+# The one Linux abi3 wheel, installed into a fresh virtual environment of every
+# CPython version that the classifiers name (tests/meta/test_classifiers_match_ci.py),
+# with tests/parity run against each. uv fetches an interpreter the image lacks.
+test:wheel-abi3:
+  rules: !reference [.rules_full_only, rules]
+  stage: build
+  # ci-job-timeout-declaration: one cold `maturin build --release` (no target/
+  # cache), two environments and two runs of tests/parity; 2h as for test:rust.
+  timeout: 2h
+  needs:
+    - job: setup
+      artifacts: true
+  cache:
+    - key: "rust-$CI_COMMIT_REF_SLUG"
+      fallback_keys:
+        - "rust-$CI_DEFAULT_BRANCH"
+      paths:
+        - .cargo/
+      policy: pull
+    - key: "static-${CI_COMMIT_REF_SLUG}"
+      paths:
+        - .uv-cache/
+        - .venv/
+      policy: pull
+  variables:
+    ABI3_PYTHONS: "3.13 3.14"
+  script:
+    - |
+      UV_CACHE_DIR=.uv-cache uv run --no-sync maturin build --release --locked --out dist
+      UV_CACHE_DIR=.uv-cache bash scripts/test_abi3_wheel.sh dist
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - dist/
+
+# A wheel for the free-threaded CPython 3.14. It has no stable ABI, so it is a
+# wheel of its own (cp314-cp314t) beside the abi3 wheel. It may fail: free-threaded
+# support is not promised.
+build:wheel-cp314t:
+  rules: !reference [.rules_full_only, rules]
+  stage: build
+  allow_failure: true
+  # ci-job-timeout-declaration: one cold `maturin build --release` (no target/ cache).
+  timeout: 2h
+  needs:
+    - job: setup
+      artifacts: true
+  cache:
+    - key: "rust-$CI_COMMIT_REF_SLUG"
+      fallback_keys:
+        - "rust-$CI_DEFAULT_BRANCH"
+      paths:
+        - .cargo/
+      policy: pull
+    - key: "static-${CI_COMMIT_REF_SLUG}"
+      paths:
+        - .uv-cache/
+        - .venv/
+      policy: pull
+  script:
+    - |
+      UV_CACHE_DIR=.uv-cache uv python install 3.14t
+      UV_CACHE_DIR=.uv-cache uv run --no-sync maturin build --release --locked \
+        --interpreter "$(uv python find 3.14t)" --out dist-cp314t
+      ls dist-cp314t/*-cp314-cp314t-*.whl
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - dist-cp314t/
+
+# The workspace builds from Rust and a C compiler alone. A stock image of the Rust
+# project has neither a Fortran compiler nor CMake, and the script fails when it
+# finds one. pyo3 needs no interpreter here: the extension targets the stable ABI,
+# and the image's Python is older than it.
+build:no-fortran:
+  rules: !reference [.rules_full_only, rules]
+  stage: build
+  image: rust:1.96.0-bookworm
+  needs: []
+  # ci-job-timeout-declaration: compiles the whole workspace, as test:rust does.
+  timeout: 2h
+  # The defaults' before_script checks tools of the CI image, and their RUSTFLAGS
+  # name mold; this image has neither.
+  before_script: []
+  variables:
+    RUSTFLAGS: ""
+    PYO3_NO_PYTHON: "1"
+  cache:
+    - key: "rust-$CI_COMMIT_REF_SLUG"
+      paths:
+        - .cargo/
+      policy: pull
+  script:
+    - |
+      bash scripts/build_without_fortran.sh
 
 build:web:
   rules: !reference [.rules_full_only, rules]
@@ -132,13 +239,13 @@ build:web:
     - |
       cd web && npm run build
   artifacts:
-    expire_in: 30 days
+    expire_in: 1 week
     paths:
       - web/dist/
 
 # Benchmark regression gate — runs a REAL benchmark via
-# `python -m oracles.cli run --reps 1 --mc 4` (low-rep / low-mc so it lands
-# inside the GWDG runner budget) and BLOCKS the pipeline on regression
+# `python -m oracles.cli run --reps 6 --mc 4` (low-rep / low-mc so it lands
+# inside the job's 2h budget) and BLOCKS the pipeline on regression
 # (speed/accuracy/self-perf vs. baseline). This is the correctness gate and
 # stays on every MR/push pipeline unchanged. The HTML bundling + Playwright
 # walk lives in a separate job (`build:report_html:bundle`, below
@@ -152,7 +259,7 @@ build:report_html:
   # pulled in via `needs:` above). Does not bundle report.html or run the
   # Playwright walk (that lives in build:report_html:bundle below, which
   # reuses this job's results via `needs:` instead of re-running the
-  # benchmark). The benchmark run itself (oracles.cli run --reps 1 --mc 4,
+  # benchmark). The benchmark run itself (oracles.cli run --reps 6 --mc 4,
   # nested-adequacy fitting across the full case catalog) can exceed 1h on
   # its own, hence the 2h budget rather than a tighter one.
   timeout: 2h
@@ -181,7 +288,15 @@ build:report_html:
         exit 1
       }
       echo "python/spectrafit_core/_core*.so OK: $(du -h python/spectrafit_core/_core*.so | cut -f1)"
-      PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync python -m oracles.cli run --reps 1 --mc 4
+      export RAYON_NUM_THREADS=1  # one thread: the comparators are single-threaded
+      # The speed axis takes the median of reps // 2 = 3 timed fits per case and backend.
+      PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync python -m oracles.cli run --reps 6 --mc 4
+      # Some checks of the audit rest on tests, and those count only when they ran on
+      # this commit and after this run. A failing test fails the job, but only at its end,
+      # after the artifacts and the gate; not every audit test belongs to a check.
+      audit_tests=0
+      PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync pytest tests/audit -q || audit_tests=$?
+      PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync python -m oracles.cli audit
       # Collect artifacts BEFORE the blocking gate below: the gate call aborts
       # the script (set -e) on a non-zero exit, and without capturing
       # results/manifest first, a red gate would upload nothing despite
@@ -196,8 +311,12 @@ build:report_html:
       # slower-than-baseline run reds the pipeline here instead of shipping a green
       # build with a broken headline. Mirrors GitHub ci.yml `regression-gate`.
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync python -m oracles.cli gate
+      test "$audit_tests" -eq 0 || {
+        echo "ERROR the audit tests failed on this run (exit code $audit_tests), see above."
+        exit "$audit_tests"
+      }
   artifacts:
-    expire_in: 30 days
+    expire_in: 1 week
     paths:
       - artifacts/results.json
       - artifacts/manifest.json
@@ -250,6 +369,7 @@ build:report_html:solo:
         exit 1
       }
       echo "python/spectrafit_core/_core*.so OK: $(du -h python/spectrafit_core/_core*.so | cut -f1)"
+      export RAYON_NUM_THREADS=1  # one thread: the comparators are single-threaded
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync python -m oracles.cli run \
         --backends spectrafit --reps 1 --mc 4 --category spectrafit_solo
       # Collect the run's artifacts BEFORE the blocking gate below: the gate call
@@ -263,14 +383,15 @@ build:report_html:solo:
       ls -lh artifacts-solo/
       # BLOCKING: absolute correctness gate. No baseline comparison exists for
       # a single-backend run, so this reduces to the regressions axis (did
-      # spectrafit fail to converge on any case) — the speed/accuracy axes
+      # spectrafit fail to converge on any case) and the check of the standard
+      # errors — the speed/accuracy axes
       # trivially pass (baseline_solver_id defaults to "spectrafit" itself:
       # speedup=1.0, |Δr²|=0 by construction — see
       # oracles.cli._resolve_run_backends).
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync python -m oracles.cli gate \
         --category spectrafit_solo
   artifacts:
-    expire_in: 30 days
+    expire_in: 1 week
     paths:
       - artifacts-solo/results.json
       - artifacts-solo/manifest.json
@@ -365,7 +486,7 @@ build:report_html:bundle:
       # solver missing — is the only way this step goes red.
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync poe report_e2e
   artifacts:
-    expire_in: 30 days
+    expire_in: 1 week
     paths:
       - artifacts/report.html
       - artifacts/results.json

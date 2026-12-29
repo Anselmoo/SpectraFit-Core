@@ -1,12 +1,16 @@
-"""Phase 8 — test_graph.py
+"""Tests of ``FitGraph``.
 
 Tests for single-node and multi-node DAG compilation and evaluation.
 """
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from pydantic import ValidationError
 from spectrafit_core import (
     FitGraph,
@@ -220,3 +224,82 @@ def test_fitgraph_json_round_trip() -> None:
     j = g.model_dump_json()
     g2 = FitGraph.model_validate_json(j)
     assert g == g2
+
+
+_BAD_IDS = ["a-b", "1a", "a b", "", "a.b", "peák", "a\n"]
+
+
+def _gaussian_params() -> dict[str, Parameter]:
+    return {name: Parameter(value=1.0) for name in ("amplitude", "center", "sigma")}
+
+
+def _message(info: pytest.ExceptionInfo[ValidationError]) -> str:
+    """The text of the only error, without the input that pydantic prints beside it."""
+    (error,) = info.value.errors()
+    return error["msg"]
+
+
+@pytest.mark.parametrize("bad", _BAD_IDS)
+def test_invalid_identifier_rejected(bad: str) -> None:
+    """Node ids, parameter names and edge targets follow ^[A-Za-z_][A-Za-z0-9_]*$."""
+    with pytest.raises(ValidationError, match="invalid identifier") as node_id:
+        ModelNodeSpec(id=bad, model_type="gaussian", parameters=_gaussian_params())
+    assert f"invalid identifier '{bad}'" in _message(node_id)
+
+    with pytest.raises(ValidationError, match="invalid identifier") as param_name:
+        ModelNodeSpec(
+            id="g",
+            model_type="gaussian",
+            parameters={**_gaussian_params(), bad: Parameter(value=1.0)},
+        )
+    assert f"invalid identifier '{bad}'" in _message(param_name)
+
+    for field in ("target_node", "target_param"):
+        edge = {"target_node": "g", "target_param": "sigma", "expression": "h.sigma", field: bad}
+        with pytest.raises(ValidationError, match="invalid identifier") as target:
+            ExprEdge(**edge)
+        assert f"invalid identifier '{bad}'" in _message(target), field
+
+
+@given(st.text(alphabet="aZ_09.- é$", max_size=6))
+@settings(max_examples=1000, deadline=None, derandomize=True)
+def test_invalid_identifier_random_ids_never_raise_anything_else(node_id: str) -> None:
+    """1000 generated ids: a valid one constructs, any other is a ValidationError naming it."""
+    valid = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", node_id) is not None
+    try:
+        ModelNodeSpec(id=node_id, model_type="gaussian", parameters=_gaussian_params())
+    except ValidationError as exc:
+        assert not valid, exc
+        assert "invalid identifier" in str(exc)
+    else:
+        assert valid
+
+
+def test_errors_of_a_parameter_keep_their_type_and_location() -> None:
+    """Naming the node in a refused value leaves every other error as pydantic reports it."""
+    parameters = {"amplitude": {"value": 1.0, "colour": "red"}, "sigma": {"value": 1.0, "scale": 0}}
+    node = {"id": "g", "model_type": "gaussian", "parameters": parameters}
+    with pytest.raises(ValidationError) as info:
+        ModelNodeSpec.model_validate(node)
+    extra, scale = info.value.errors()
+    assert (extra["type"], extra["loc"]) == (
+        "extra_forbidden",
+        ("parameters", "amplitude", "colour"),
+    )
+    assert (scale["type"], scale["loc"]) == ("value_error", ("parameters", "sigma"))
+    assert "'g.sigma'" in scale["msg"]
+
+
+def test_a_bad_node_id_and_a_bad_parameter_are_both_reported() -> None:
+    parameters = {"sigma": {"value": 1.0, "scale": 0}}
+    node = {"id": "a-b", "model_type": "gaussian", "parameters": parameters}
+    with pytest.raises(ValidationError) as info:
+        ModelNodeSpec.model_validate(node)
+    assert [error["loc"] for error in info.value.errors()] == [("id",), ("parameters", "sigma")]
+
+
+def test_an_expression_the_engine_cannot_read_is_refused() -> None:
+    """A lone surrogate is no valid JSON text, so the engine refuses the request as a whole."""
+    edge = ExprEdge.model_construct(target_node="g", target_param="sigma", expression="\ud800")
+    with pytest.raises(ValidationError, match="JSON parse error"):
+        FitGraph(nodes=[_gaussian_node("g")], expr_edges=[edge])

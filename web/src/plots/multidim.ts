@@ -1,5 +1,5 @@
 /**
- * Multidim showcase plot (G18) — the fitted N-D surface's axis-pair projection
+ * Multidim showcase plot — the fitted N-D surface's axis-pair projection
  * rendered as a matrix heatmap (`Plot.cell`, same primitive as the saturation
  * map). The contract's `Projection` carries only `labels` + `matrix` (no axis
  * coordinate arrays), so the axes are honest grid indices; the projected axis

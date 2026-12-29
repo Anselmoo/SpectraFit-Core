@@ -1,4 +1,7 @@
 {#-
+  From Zensical, copyright (c) 2025-2026 Zensical and contributors, MIT licence, with changes;
+  the text is in THIRD_PARTY_NOTICES.
+
   Footer override, at overrides/partials/footer.html — same custom_dir search
   path overrides/main.html / overrides/home.html / overrides/partials/tabs-item.html
   already use (see their own header comments).
@@ -7,9 +10,9 @@
   `partials/copyright.html` + `partials/social.html`), with a new
   `.sf-footer-columns` sitemap block inserted above them.
 
-  cupertino-council pass, 2026-08-02, round 2. Round 1 added a single flat
-  link row (GitHub / Release Notes / Security / License) — rejected on
-  review: every one of those is already a top-nav tab or the header's repo
+  An earlier version had a single flat
+  link row (GitHub / Release Notes / Security / License). It was dropped:
+  every one of those is already a top-nav tab or the header's repo
   icon, so it was pure duplication, not new information. Redesigned as a
   real multi-column footer, Apple-pattern: columns group DEEPER links than
   the top nav exposes (e.g. "Getting Started" the tab vs. Installation/
@@ -87,7 +90,7 @@
       </div>
       <div class="sf-footer-column">
         <span class="sf-footer-column__title">Reference</span>
-        <a href="{{ 'reference/models/' | url }}">Model Formulas</a>
+        <a href="{{ 'reference/models/' | url }}">Function catalogue</a>
         <a href="{{ 'reference/python/core-api/' | url }}">Python API</a>
         <a href="{{ 'reference/rust/overview/' | url }}">Rust Crate Overview</a>
         <a href="{{ 'how-to/choosing-a-solver/' | url }}">Choosing a Solver</a>

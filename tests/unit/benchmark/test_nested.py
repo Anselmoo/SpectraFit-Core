@@ -17,7 +17,7 @@ def test_no_improvement_does_not_prefer_full():
     assert s.d_aic > 0  # AIC prefers the reduced (fewer params)
 
 
-# ── Task 4.2: nested_adequacy tests ──────────────────────────────────────────
+# ── nested_adequacy tests ────────────────────────────────────────────────────
 
 
 def _sharp_plateau_fit_order(order: int) -> tuple[float, int]:

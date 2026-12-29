@@ -1,5 +1,5 @@
 ---
-icon: lucide/square
+icon: core/bounded-fitting
 description: A likely-active one-sided physical bound (amplitude >= 0). trf scales steps only for parameters with two finite bounds, so here lm and trf take the same steps and both stay bound-compliant.
 tags:
   - Solvers

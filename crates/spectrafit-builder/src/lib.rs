@@ -20,16 +20,18 @@
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
-use spectrafit_models::{model_from_str, Model};
-use spectrafit_types::types::{ExprEdge, FitGraphSpec, ModelNodeSpec, ModelTypeStr, ParameterSpec};
+use spectrafit_models::kinetic_ode::{Network, Reaction};
+use spectrafit_models::{kernel, kinetic_species::Scheme, KernelArgs};
+use spectrafit_types::types::{
+    ExprEdge, FitGraphSpec, ModelNodeSpec, ModelTypeStr, ParameterSpec, TableSpec,
+};
 
 /// Canonical schema version embedded in every builder-produced `FitGraphSpec`.
 ///
-/// Mirrors the string Python writes when emitting a fresh spec; lives in one
-/// place so any future bump is a single edit.
-pub const SCHEMA_VERSION: &str = "0.1";
+/// Mirrors the string Python writes when emitting a fresh spec.
+pub const SCHEMA_VERSION: &str = spectrafit_types::INPUT_SCHEMA_VERSION;
 
 /// Fluent builder for a [`FitGraphSpec`].
 ///
@@ -83,8 +85,14 @@ impl FitGraphBuilder {
 
     /// Finish building and return the underlying [`FitGraphSpec`].
     pub fn build(self) -> FitGraphSpec {
+        let tables = self.nodes.iter().any(|node| node.table.is_some());
+        let version = if tables { "0.2" } else { SCHEMA_VERSION };
         FitGraphSpec {
-            schema_version: SCHEMA_VERSION.to_string(),
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
+            schema_version: version.to_string(),
             nodes: self.nodes,
             expr_edges: self.expr_edges,
         }
@@ -181,6 +189,43 @@ impl FitGraphBuilder {
     /// Add a quadratic bowl: `amplitude · (x − center)² + offset`.
     pub fn add_quadratic(self, id: &str, amplitude: f64, center: f64, offset: f64) -> Self {
         self.add_node(id, ModelTypeStr::Quadratic, &[amplitude, center, offset])
+    }
+
+    /// Add a quadratic background in coefficient form:
+    /// `c0 + c1·(x − x0) + c2·(x − x0)²`. `x0` is fixed, as every fit requires.
+    pub fn add_polynomial2(self, id: &str, c0: f64, c1: f64, c2: f64, x0: f64) -> Self {
+        self.add_node(id, ModelTypeStr::Polynomial2, &[c0, c1, c2, x0])
+    }
+
+    /// Add a Chebyshev series on the fixed domain `x_min..x_max`, one term per coefficient.
+    pub fn add_chebyshev(self, id: &str, coefficients: &[f64], x_min: f64, x_max: f64) -> Self {
+        let args = KernelArgs::with_terms(coefficients.len());
+        let values = [coefficients, &[x_min, x_max]].concat();
+        self.add_shaped(id, ModelTypeStr::Chebyshev, &args, &values)
+    }
+
+    /// Add a cubic spline with the fixed `knots`, at least two and increasing. It takes two
+    /// `coefficients` more than there are knots.
+    pub fn add_bspline(self, id: &str, coefficients: &[f64], knots: &[f64]) -> Self {
+        let args = KernelArgs::with_terms(knots.len());
+        let values = [coefficients, knots].concat();
+        self.add_shaped(id, ModelTypeStr::BSpline, &args, &values)
+    }
+
+    /// Add a cubic polynomial surface in Chebyshev polynomials on the fixed rectangle from
+    /// `x.0` to `x.1` and from `y.0` to `y.1`.
+    ///
+    /// `coefficients` are those of `1, T₁(u), T₁(v), T₂(u), T₁(u)T₁(v), T₂(v), T₃(u), T₂(u)T₁(v),
+    /// T₁(u)T₂(v), T₃(v)`.
+    pub fn add_poly2d(
+        self,
+        id: &str,
+        coefficients: &[f64; 10],
+        x: (f64, f64),
+        y: (f64, f64),
+    ) -> Self {
+        let values = [&coefficients[..], &[x.0, x.1, y.0, y.1]].concat();
+        self.add_node(id, ModelTypeStr::Poly2D, &values)
     }
 
     /// Add an arctangent step.
@@ -488,22 +533,263 @@ impl FitGraphBuilder {
         self.add_node(id, ModelTypeStr::Kww, &[amplitude, tau, beta])
     }
 
+    /// Add a line after post-collision interaction.
+    ///
+    /// Parameters (in order): `amplitude`, `center`, `sigma`, `asymmetry`.
+    pub fn add_pci_approx(
+        self,
+        id: &str,
+        amplitude: f64,
+        center: f64,
+        sigma: f64,
+        asymmetry: f64,
+    ) -> Self {
+        self.add_node(
+            id,
+            ModelTypeStr::PciApprox,
+            &[amplitude, center, sigma, asymmetry],
+        )
+    }
+
+    /// Add two convolved exponential decays.
+    ///
+    /// Parameters (in order): `amplitude`, `center`, `lam1`, `lam2`.
+    pub fn add_exp_conv_exp(
+        self,
+        id: &str,
+        amplitude: f64,
+        center: f64,
+        lam1: f64,
+        lam2: f64,
+    ) -> Self {
+        self.add_node(
+            id,
+            ModelTypeStr::ExpConvExp,
+            &[amplitude, center, lam1, lam2],
+        )
+    }
+
+    /// Add an exponentially-modified Gaussian with its tail to low `x`.
+    ///
+    /// Parameters (in order): `amplitude`, `center`, `sigma`, `gamma`.
+    pub fn add_exp_gaussian_left(
+        self,
+        id: &str,
+        amplitude: f64,
+        center: f64,
+        sigma: f64,
+        gamma: f64,
+    ) -> Self {
+        self.add_node(
+            id,
+            ModelTypeStr::ExpGaussianLeft,
+            &[amplitude, center, sigma, gamma],
+        )
+    }
+
+    /// Add an exponential decay convolved with a Gaussian instrument response.
+    ///
+    /// Parameters (in order): `amplitude`, `center`, `sigma`, `tau`.
+    pub fn add_irf_exp(self, id: &str, amplitude: f64, center: f64, sigma: f64, tau: f64) -> Self {
+        let values = [amplitude, center, sigma, tau];
+        self.add_node(id, ModelTypeStr::IrfExp, &values)
+    }
+
+    /// Add species that turn into each other by first-order steps, behind a Gaussian instrument response.
+    ///
+    /// `species` holds the amplitude and the starting population of each, `steps` the species a step
+    /// starts from, the one it leads to, or `None` for out of the scheme, and its rate. The
+    /// populations are fixed.
+    ///
+    /// # Panics
+    /// When a step starts from or leads to a species that is not there.
+    pub fn add_kinetic_species(
+        mut self,
+        id: &str,
+        species: &[(f64, f64)],
+        steps: &[(usize, Option<usize>, f64)],
+        center: f64,
+        sigma: f64,
+    ) -> Self {
+        let mut steps = steps.to_vec();
+        steps.sort_by_key(|(from, to, _)| (*from, *to));
+        let scheme = Scheme::new(
+            species.len(),
+            steps.iter().map(|(from, to, _)| (*from, *to)).collect(),
+        );
+        let mut values: Vec<f64> = species.iter().map(|(amplitude, _)| *amplitude).collect();
+        values.extend(steps.iter().map(|(_, _, rate)| *rate));
+        values.extend(species.iter().map(|(_, population)| *population));
+        values.extend([center, sigma]);
+        let args = KernelArgs::with_scheme(scheme);
+        self = self.add_shaped(id, ModelTypeStr::KineticSpecies, &args, &values);
+        let node = self.nodes.last_mut();
+        for (name, parameter) in node.into_iter().flat_map(|n| &mut n.parameters) {
+            if name.starts_with("population_") {
+                parameter.vary = false;
+            }
+        }
+        self
+    }
+
+    /// Add species that react with each other in steps of any order, from the numerical solution of their
+    /// rate equations.
+    ///
+    /// `species` holds the amplitude and the starting population of each, `reactions` what each reaction
+    /// takes, what it gives, and its rate constant. The populations are fixed, and so are the
+    /// tolerances `rtol` and `atol` of the solver, the second in units of a population. A fit
+    /// needs a build with the cargo feature `ode`.
+    ///
+    /// # Panics
+    /// When a reaction names a species that is not there, has more than three on a side, takes
+    /// none, or changes nothing, or when two reactions are the same.
+    pub fn add_kinetic_ode(
+        mut self,
+        id: &str,
+        species: &[(f64, f64)],
+        reactions: &[(&[usize], &[usize], f64)],
+        center: f64,
+        (rtol, atol): (f64, f64),
+    ) -> Self {
+        let mut rated: Vec<(Reaction, f64)> = reactions
+            .iter()
+            .map(|(from, to, rate)| (Reaction::new(from.to_vec(), to.to_vec()), *rate))
+            .collect();
+        rated.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let stated = rated.iter().map(|(reaction, _)| reaction.clone()).collect();
+        let network = Network::new(species.len(), stated);
+        assert_eq!(
+            network.reactions().len(),
+            rated.len(),
+            "node {id:?}: a reaction that cannot be used, or one stated twice"
+        );
+        let args = KernelArgs::with_network(network);
+        let mut values: Vec<f64> = species.iter().map(|(amplitude, _)| *amplitude).collect();
+        values.extend(rated.iter().map(|(_, rate)| *rate));
+        values.extend(species.iter().map(|(_, population)| *population));
+        values.extend([center, rtol, atol]);
+        self = self.add_shaped(id, ModelTypeStr::KineticOde, &args, &values);
+        let node = self.nodes.last_mut();
+        for (name, parameter) in node.into_iter().flat_map(|n| &mut n.parameters) {
+            if name.starts_with("population_") {
+                parameter.vary = false;
+            }
+        }
+        self
+    }
+
+    /// Add the integral of two convolved exponential decays.
+    ///
+    /// Parameters (in order): `amplitude`, `center`, `lam1`, `lam2`.
+    pub fn add_exp_conv_exp_step(
+        self,
+        id: &str,
+        amplitude: f64,
+        center: f64,
+        lam1: f64,
+        lam2: f64,
+    ) -> Self {
+        self.add_node(
+            id,
+            ModelTypeStr::ExpConvExpStep,
+            &[amplitude, center, lam1, lam2],
+        )
+    }
+
+    /// Add the integral of an exponentially-modified Gaussian.
+    ///
+    /// Parameters (in order): `amplitude`, `center`, `sigma`, `gamma`.
+    pub fn add_exp_gaussian_step(
+        self,
+        id: &str,
+        amplitude: f64,
+        center: f64,
+        sigma: f64,
+        gamma: f64,
+    ) -> Self {
+        self.add_node(
+            id,
+            ModelTypeStr::ExpGaussianStep,
+            &[amplitude, center, sigma, gamma],
+        )
+    }
+
+    /// Add a Hill curve.
+    ///
+    /// Parameters (in order): `amplitude`, `x_half`, `n`.
+    pub fn add_hill(self, id: &str, amplitude: f64, x_half: f64, n: f64) -> Self {
+        self.add_node(id, ModelTypeStr::Hill, &[amplitude, x_half, n])
+    }
+
+    /// Add a shifted natural logarithm.
+    ///
+    /// Parameters (in order): `amplitude`, `x_off`.
+    pub fn add_logarithmic(self, id: &str, amplitude: f64, x_off: f64) -> Self {
+        self.add_node(id, ModelTypeStr::Logarithmic, &[amplitude, x_off])
+    }
+
+    /// Add a measured reference curve, known at the points of `table`, scaled and moved.
+    ///
+    /// Parameters (in order): `amplitude`, `shift`. The graph is written with the schema
+    /// version `"0.2"`, the first one with a table.
+    pub fn add_reference(self, id: &str, table: TableSpec, amplitude: f64, shift: f64) -> Self {
+        let mut builder = self.add_node(id, ModelTypeStr::Reference, &[amplitude, shift]);
+        if let Some(node) = builder.nodes.last_mut() {
+            node.table = Some(table);
+        }
+        builder
+    }
+
+    /// Add a sine wave.
+    ///
+    /// Parameters (in order): `amplitude`, `omega`, `phase`.
+    pub fn add_sinusoid(self, id: &str, amplitude: f64, omega: f64, phase: f64) -> Self {
+        self.add_node(id, ModelTypeStr::Sinusoid, &[amplitude, omega, phase])
+    }
+
+    /// Add a 2-D Gaussian peak with correlated axes.
+    ///
+    /// Parameters (in order): `amplitude`, `center_x`, `center_y`, `sigma_x`, `sigma_y`, `rho`.
+    ///
+    /// `rho` is unbounded here, as every parameter is. Values of 1 or more in size give NaN.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_gaussian2d_corr(
+        self,
+        id: &str,
+        amplitude: f64,
+        center_x: f64,
+        center_y: f64,
+        sigma_x: f64,
+        sigma_y: f64,
+        rho: f64,
+    ) -> Self {
+        self.add_node(
+            id,
+            ModelTypeStr::Gaussian2DCorr,
+            &[amplitude, center_x, center_y, sigma_x, sigma_y, rho],
+        )
+    }
+
     // -----------------------------------------------------------------------
     // Internal: build a `ModelNodeSpec` by looking up the kernel's declared
     // parameter names and zipping them with positional values.
     // -----------------------------------------------------------------------
-    fn add_node(mut self, id: &str, model_type: ModelTypeStr, values: &[f64]) -> Self {
+    fn add_node(self, id: &str, model_type: ModelTypeStr, values: &[f64]) -> Self {
+        self.add_shaped(id, model_type, &KernelArgs::with_dims(Some(1)), values)
+    }
+
+    /// [`add_node`](Self::add_node) for a kernel whose parameters depend on `args`.
+    fn add_shaped(
+        mut self,
+        id: &str,
+        model_type: ModelTypeStr,
+        args: &KernelArgs,
+        values: &[f64],
+    ) -> Self {
         let wire = model_type.as_str();
-        let kernel: Box<dyn Model> = model_from_str(wire).unwrap_or_else(|| {
-            // Unreachable by construction — every variant is wired into
-            // `model_from_str`, and the `available_models_matches_model_from_str`
-            // test pins this — but explicit panic beats silent UB if a future
-            // contributor adds a variant without registering the kernel.
-            panic!(
-                "spectrafit-builder: model_from_str({wire:?}) returned None — \
-                 add the kernel registration in spectrafit-models::model_from_str"
-            )
-        });
+        // Every caller gives the arguments its kernel needs, so there is no error to report.
+        let kernel = kernel(&model_type, args)
+            .unwrap_or_else(|e| panic!("spectrafit-builder: no kernel {wire:?}: {e}"));
         let names = kernel.param_names();
         debug_assert_eq!(
             names.len(),
@@ -512,15 +798,19 @@ impl FitGraphBuilder {
             names.len(),
             values.len()
         );
-        let mut parameters: HashMap<String, ParameterSpec> = HashMap::with_capacity(names.len());
+        let mut parameters: BTreeMap<String, ParameterSpec> = BTreeMap::new();
         for (name, value) in names.iter().zip(values.iter()) {
-            parameters.insert((*name).to_string(), default_parameter(*value));
+            let mut parameter = default_parameter(*value);
+            parameter.vary = !model_type.is_constant(name);
+            parameters.insert((*name).to_string(), parameter);
         }
         self.nodes.push(ModelNodeSpec {
+            shared: Default::default(),
             id: id.to_string(),
             model_type,
             parameters,
             dataset_index: None,
+            table: None,
         });
         self
     }
@@ -551,6 +841,10 @@ const ALL_MODELS: &[ModelTypeStr] = &[
     ModelTypeStr::Constant,
     ModelTypeStr::Linear,
     ModelTypeStr::Quadratic,
+    ModelTypeStr::Polynomial2,
+    ModelTypeStr::Chebyshev,
+    ModelTypeStr::BSpline,
+    ModelTypeStr::Poly2D,
     ModelTypeStr::ArctanStep,
     ModelTypeStr::TanhStep,
     ModelTypeStr::ErfcStep,
@@ -580,11 +874,25 @@ const ALL_MODELS: &[ModelTypeStr] = &[
     ModelTypeStr::RationalCubic,
     ModelTypeStr::GeneralisedLogistic,
     ModelTypeStr::ExpOverLinear,
+    ModelTypeStr::PciApprox,
+    ModelTypeStr::ExpConvExp,
+    ModelTypeStr::ExpGaussianLeft,
+    ModelTypeStr::IrfExp,
+    ModelTypeStr::KineticSpecies,
+    ModelTypeStr::KineticOde,
+    ModelTypeStr::ExpConvExpStep,
+    ModelTypeStr::ExpGaussianStep,
+    ModelTypeStr::Hill,
+    ModelTypeStr::Logarithmic,
+    ModelTypeStr::Reference,
+    ModelTypeStr::Sinusoid,
+    ModelTypeStr::Gaussian2DCorr,
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use spectrafit_models::model_from_str;
 
     /// `available_models()` must enumerate every variant `model_from_str` knows
     /// — otherwise a builder caller would see a model the kernel cannot
@@ -629,6 +937,10 @@ mod tests {
             ModelTypeStr::Constant,
             ModelTypeStr::Linear,
             ModelTypeStr::Quadratic,
+            ModelTypeStr::Polynomial2,
+            ModelTypeStr::Chebyshev,
+            ModelTypeStr::BSpline,
+            ModelTypeStr::Poly2D,
             ModelTypeStr::ArctanStep,
             ModelTypeStr::TanhStep,
             ModelTypeStr::ErfcStep,
@@ -658,6 +970,19 @@ mod tests {
             ModelTypeStr::RationalCubic,
             ModelTypeStr::GeneralisedLogistic,
             ModelTypeStr::ExpOverLinear,
+            ModelTypeStr::PciApprox,
+            ModelTypeStr::ExpConvExp,
+            ModelTypeStr::ExpGaussianLeft,
+            ModelTypeStr::IrfExp,
+            ModelTypeStr::KineticSpecies,
+            ModelTypeStr::KineticOde,
+            ModelTypeStr::ExpConvExpStep,
+            ModelTypeStr::ExpGaussianStep,
+            ModelTypeStr::Hill,
+            ModelTypeStr::Logarithmic,
+            ModelTypeStr::Reference,
+            ModelTypeStr::Sinusoid,
+            ModelTypeStr::Gaussian2DCorr,
         ];
         // The `match` below is the compile-time gate: a new `ModelTypeStr`
         // variant is a non-exhaustive-patterns error here, forcing the
@@ -674,6 +999,10 @@ mod tests {
                 | ModelTypeStr::Constant
                 | ModelTypeStr::Linear
                 | ModelTypeStr::Quadratic
+                | ModelTypeStr::Polynomial2
+                | ModelTypeStr::Chebyshev
+                | ModelTypeStr::BSpline
+                | ModelTypeStr::Poly2D
                 | ModelTypeStr::ArctanStep
                 | ModelTypeStr::TanhStep
                 | ModelTypeStr::ErfcStep
@@ -702,7 +1031,20 @@ mod tests {
                 | ModelTypeStr::Mgh09Rational
                 | ModelTypeStr::RationalCubic
                 | ModelTypeStr::GeneralisedLogistic
-                | ModelTypeStr::ExpOverLinear => (),
+                | ModelTypeStr::ExpOverLinear
+                | ModelTypeStr::PciApprox
+                | ModelTypeStr::ExpConvExp
+                | ModelTypeStr::ExpGaussianLeft
+                | ModelTypeStr::IrfExp
+                | ModelTypeStr::KineticSpecies
+                | ModelTypeStr::KineticOde
+                | ModelTypeStr::ExpConvExpStep
+                | ModelTypeStr::ExpGaussianStep
+                | ModelTypeStr::Hill
+                | ModelTypeStr::Logarithmic
+                | ModelTypeStr::Reference
+                | ModelTypeStr::Sinusoid
+                | ModelTypeStr::Gaussian2DCorr => (),
             };
             assert!(
                 covered(v),

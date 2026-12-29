@@ -226,8 +226,8 @@ def _global_fit() -> GlobalFit:
         obs_slices,
         amp0,
         amp1,
-        p["p0_s0.center"],
-        p["p0_s0.sigma"],
-        p["p1_s0.center"],
-        p["p1_s0.sigma"],
+        p["p0_center"],
+        p["p0_sigma"],
+        p["p1_center"],
+        p["p1_sigma"],
     )

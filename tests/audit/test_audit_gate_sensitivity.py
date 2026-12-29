@@ -6,10 +6,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
+from oracles import synth
 from oracles.bench_contract import GATE_RANK, GATE_STATES, GateState
-from oracles.reports import REPORTS_ROOT
+from oracles.known_failures import KNOWN_FAILURES
+from oracles.reports import REPORTS_ROOT, _headline
 
 
 def evaluate_gate(
@@ -61,149 +64,97 @@ def _latest_manifest() -> Path | None:
     return runs[0] if runs else None
 
 
-@pytest.mark.skipif(_latest_manifest() is None, reason="no run on disk")
-def test_gate_robust_to_speed_threshold_perturbation():
-    """Gate verdict must not flip when speed threshold moves by ±10%."""
-    path = _latest_manifest()
-    assert path is not None
-    manifest = json.loads(path.read_text())
+SHIFTS = (0.9, 1.0, 1.1)
+"""Factors on a threshold: 10 % down, unchanged, 10 % up."""
 
-    baseline_verdict = manifest.get("gate_state")
+
+def _assert_verdict_holds(
+    manifest: dict[str, Any],
+    speed_factors: tuple[float, ...],
+    r2_factors: tuple[float, ...],
+) -> None:
+    """Recompute the verdict of a manifest, then shift the thresholds.
+
+    The regressions are the count in ``regressions``, which the gate uses too.
+    ``regression_case_ids`` also names the known failures, which do not count.
+    """
+    recorded = manifest.get("gate_state")
     geomean = manifest.get("geomean_speedup_vs_baseline") or manifest.get(
         "geomean_speedup_vs_lmfit",
     )
     max_dr2 = manifest.get("max_abs_delta_r2")
-    reg_ids = list(manifest.get("regression_case_ids") or [])
-
-    if baseline_verdict is None:
+    if recorded is None:
         pytest.skip("manifest does not carry gate_state yet")
     if geomean is None or max_dr2 is None:
         pytest.skip("manifest missing geomean / max_dr2")
+    regressions = manifest["regressions"]
 
-    # Compute the baseline verdict with default thresholds
-    baseline = evaluate_gate(
-        geomean_speedup=geomean,
-        max_abs_delta_r2=max_dr2,
-        regression_count=len(reg_ids),
-        speed_threshold=1.0,
-        r2_threshold=1e-3,
-        regression_threshold=0,
+    baseline = evaluate_gate(geomean, max_dr2, regressions)
+    assert baseline == recorded, (
+        f"baseline evaluation mismatch: expected {recorded}, got {baseline}"
     )
-    assert baseline == baseline_verdict, (
-        f"baseline evaluation mismatch: expected {baseline_verdict}, got {baseline}"
-    )
+    for speed_factor in speed_factors:
+        for r2_factor in r2_factors:
+            verdict = evaluate_gate(
+                geomean,
+                max_dr2,
+                regressions,
+                speed_threshold=1.0 * speed_factor,
+                r2_threshold=1e-3 * r2_factor,
+            )
+            assert verdict == recorded, (
+                f"gate fragile: speed_factor={speed_factor}, "
+                f"r2_factor={r2_factor} flipped {recorded} → {verdict}"
+            )
 
-    # Test ±10% perturbations on speed threshold
-    for factor in (0.9, 1.0, 1.1):
-        perturbed_threshold = 1.0 * factor
-        verdict = evaluate_gate(
-            geomean_speedup=geomean,
-            max_abs_delta_r2=max_dr2,
-            regression_count=len(reg_ids),
-            speed_threshold=perturbed_threshold,
-            r2_threshold=1e-3,
-            regression_threshold=0,
-        )
-        assert verdict == baseline_verdict, (
-            f"gate fragile on speed: threshold * {factor} (={perturbed_threshold:.3f}) "
-            f"flipped {baseline_verdict} → {verdict}"
-        )
+
+def _manifest_on_disk() -> dict[str, Any]:
+    """Read the most recent manifest."""
+    path = _latest_manifest()
+    assert path is not None
+    return json.loads(path.read_text())
+
+
+@pytest.mark.skipif(_latest_manifest() is None, reason="no run on disk")
+def test_gate_robust_to_speed_threshold_perturbation():
+    """Gate verdict must not flip when speed threshold moves by ±10%."""
+    _assert_verdict_holds(_manifest_on_disk(), SHIFTS, (1.0,))
 
 
 @pytest.mark.skipif(_latest_manifest() is None, reason="no run on disk")
 def test_gate_robust_to_r2_threshold_perturbation():
     """Gate verdict must not flip when R² threshold moves by ±10%."""
-    path = _latest_manifest()
-    assert path is not None
-    manifest = json.loads(path.read_text())
-
-    baseline_verdict = manifest.get("gate_state")
-    geomean = manifest.get("geomean_speedup_vs_baseline") or manifest.get(
-        "geomean_speedup_vs_lmfit",
-    )
-    max_dr2 = manifest.get("max_abs_delta_r2")
-    reg_ids = list(manifest.get("regression_case_ids") or [])
-
-    if baseline_verdict is None:
-        pytest.skip("manifest does not carry gate_state yet")
-    if geomean is None or max_dr2 is None:
-        pytest.skip("manifest missing geomean / max_dr2")
-
-    # Compute the baseline verdict with default thresholds
-    baseline = evaluate_gate(
-        geomean_speedup=geomean,
-        max_abs_delta_r2=max_dr2,
-        regression_count=len(reg_ids),
-        speed_threshold=1.0,
-        r2_threshold=1e-3,
-        regression_threshold=0,
-    )
-    assert baseline == baseline_verdict, (
-        f"baseline evaluation mismatch: expected {baseline_verdict}, got {baseline}"
-    )
-
-    # Test ±10% perturbations on R² threshold
-    base_r2_threshold = 1e-3
-    for factor in (0.9, 1.0, 1.1):
-        perturbed_threshold = base_r2_threshold * factor
-        verdict = evaluate_gate(
-            geomean_speedup=geomean,
-            max_abs_delta_r2=max_dr2,
-            regression_count=len(reg_ids),
-            speed_threshold=1.0,
-            r2_threshold=perturbed_threshold,
-            regression_threshold=0,
-        )
-        assert verdict == baseline_verdict, (
-            f"gate fragile on R²: threshold * {factor} (={perturbed_threshold:.2e}) "
-            f"flipped {baseline_verdict} → {verdict}"
-        )
+    _assert_verdict_holds(_manifest_on_disk(), (1.0,), SHIFTS)
 
 
 @pytest.mark.skipif(_latest_manifest() is None, reason="no run on disk")
 def test_gate_robust_to_both_thresholds():
     """Gate verdict must be robust when both speed and R² thresholds move by ±10%."""
-    path = _latest_manifest()
-    assert path is not None
-    manifest = json.loads(path.read_text())
+    _assert_verdict_holds(_manifest_on_disk(), SHIFTS, SHIFTS)
 
-    baseline_verdict = manifest.get("gate_state")
-    geomean = manifest.get("geomean_speedup_vs_baseline") or manifest.get(
-        "geomean_speedup_vs_lmfit",
-    )
-    max_dr2 = manifest.get("max_abs_delta_r2")
-    reg_ids = list(manifest.get("regression_case_ids") or [])
 
-    if baseline_verdict is None:
-        pytest.skip("manifest does not carry gate_state yet")
-    if geomean is None or max_dr2 is None:
-        pytest.skip("manifest missing geomean / max_dr2")
+@pytest.mark.parametrize(
+    ("failed_case", "verdict"),
+    [
+        pytest.param(KNOWN_FAILURES[0].case_id, "pass", id="known failure"),
+        pytest.param("EZ-001", "fail", id="new failure"),
+    ],
+)
+def test_a_known_failure_does_not_change_the_verdict(failed_case: str, verdict: str):
+    """The checks above hold for a manifest with one failed case, without a run on disk.
 
-    # Compute the baseline verdict with default thresholds
-    baseline = evaluate_gate(
-        geomean_speedup=geomean,
-        max_abs_delta_r2=max_dr2,
-        regression_count=len(reg_ids),
-        speed_threshold=1.0,
-        r2_threshold=1e-3,
-        regression_threshold=0,
-    )
-    assert baseline == baseline_verdict, (
-        f"baseline evaluation mismatch: expected {baseline_verdict}, got {baseline}"
-    )
+    The manifest is written by the code that writes the one of a real run. Every
+    case is fast and exact, so only the failed case can decide the verdict.
+    """
+    report = synth.build_report()
+    suite = []
+    for case in report.suite:
+        same = case.m[report.baseline_solver_id]
+        metrics = case.m | {"spectrafit": same.model_copy(update={"speedup": 5.0})}
+        failed = case.id == failed_case
+        suite.append(case.model_copy(update={"m": metrics, "regression": failed}))
+    manifest = _headline(report.model_copy(update={"suite": suite}))
 
-    # Test combined ±10% perturbations
-    for speed_factor in (0.9, 1.0, 1.1):
-        for r2_factor in (0.9, 1.0, 1.1):
-            verdict = evaluate_gate(
-                geomean_speedup=geomean,
-                max_abs_delta_r2=max_dr2,
-                regression_count=len(reg_ids),
-                speed_threshold=1.0 * speed_factor,
-                r2_threshold=1e-3 * r2_factor,
-                regression_threshold=0,
-            )
-            assert verdict == baseline_verdict, (
-                f"gate fragile on combined: speed_factor={speed_factor}, "
-                f"r2_factor={r2_factor} flipped {baseline_verdict} → {verdict}"
-            )
+    assert manifest["regression_case_ids"] == [failed_case]
+    assert manifest["gate_state"] == verdict
+    _assert_verdict_holds(manifest, SHIFTS, SHIFTS)

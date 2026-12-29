@@ -1,4 +1,4 @@
-"""Phase 8 — test_evaluate.py
+"""Tests of ``evaluate`` and ``evaluate_components``.
 
 Tests for standalone evaluate() and evaluate_components() — exercising both
 the FitGraph Python wrapper and the _core boundary layer directly.

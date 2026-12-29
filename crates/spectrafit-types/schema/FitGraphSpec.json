@@ -1,0 +1,435 @@
+{
+  "$defs": {
+    "ExprEdge": {
+      "additionalProperties": false,
+      "properties": {
+        "expression": {
+          "type": "string"
+        },
+        "target_node": {
+          "type": "string"
+        },
+        "target_param": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expression",
+        "target_node",
+        "target_param"
+      ],
+      "title": "ExprEdge",
+      "type": "object"
+    },
+    "ModelNodeSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "dataset_index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "type": "string"
+        },
+        "model_type": {
+          "enum": [
+            "gaussian",
+            "gaussian2d",
+            "gaussian_nd",
+            "lorentzian",
+            "voigt",
+            "constant",
+            "linear",
+            "quadratic",
+            "polynomial2",
+            "chebyshev",
+            "bspline",
+            "poly2d",
+            "arctan_step",
+            "tanh_step",
+            "erfc_step",
+            "pseudo_voigt",
+            "fano",
+            "double_exponential",
+            "true_voigt",
+            "skewed_gaussian",
+            "exp_gaussian",
+            "doniach_sunjic",
+            "log_normal",
+            "pearson7",
+            "split_gaussian",
+            "moffat",
+            "students_t",
+            "split_pearson7",
+            "breit_wigner",
+            "asym_ir",
+            "harmonic_ir",
+            "tauc",
+            "cauchy_dispersion",
+            "kww",
+            "saturating_exponential",
+            "power_saturation",
+            "power_law_offset",
+            "mgh09_rational",
+            "rational_cubic",
+            "generalised_logistic",
+            "exp_over_linear",
+            "pci_approx",
+            "exp_conv_exp",
+            "exp_gaussian_left",
+            "irf_exp",
+            "kinetic_species",
+            "kinetic_ode",
+            "exp_conv_exp_step",
+            "exp_gaussian_step",
+            "hill",
+            "logarithmic",
+            "reference",
+            "sinusoid",
+            "gaussian2d_corr"
+          ],
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ParameterSpec"
+          },
+          "type": "object"
+        },
+        "shared": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "table": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TableSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "model_type",
+        "parameters"
+      ],
+      "title": "ModelNodeSpec",
+      "type": "object"
+    },
+    "OperatorSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "energy_axis": {
+          "anyOf": [
+            {
+              "enum": [
+                "kinetic",
+                "binding"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kernel": {
+          "anyOf": [
+            {
+              "enum": [
+                "gaussian",
+                "lorentzian",
+                "voigt",
+                "tabulated"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "enum": [
+            "broaden",
+            "shirley",
+            "tougaard"
+          ],
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ParameterSpec"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "shared": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "table": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "table_step": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "window": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "inputs",
+        "kind"
+      ],
+      "title": "OperatorSpec",
+      "type": "object"
+    },
+    "ParameterSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "expr": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "value": {
+          "type": "number"
+        },
+        "vary": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "max",
+        "min",
+        "value",
+        "vary"
+      ],
+      "title": "ParameterSpec",
+      "type": "object"
+    },
+    "RelationSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "gap",
+            "ratio"
+          ],
+          "type": "string"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parameter": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "max",
+        "min",
+        "parameter",
+        "reference"
+      ],
+      "title": "RelationSpec",
+      "type": "object"
+    },
+    "TableSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "extrapolate": {
+          "default": false,
+          "type": "boolean"
+        },
+        "x": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "y": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "title": "TableSpec",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "derived": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "type": "object"
+    },
+    "expr_edges": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ExprEdge"
+      },
+      "type": "array"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/ModelNodeSpec"
+      },
+      "type": "array"
+    },
+    "operators": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/OperatorSpec"
+      },
+      "type": "array"
+    },
+    "parameters": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ParameterSpec"
+      },
+      "default": {},
+      "type": "object"
+    },
+    "relations": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/RelationSpec"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "nodes",
+    "schema_version"
+  ],
+  "title": "FitGraphSpec",
+  "type": "object"
+}

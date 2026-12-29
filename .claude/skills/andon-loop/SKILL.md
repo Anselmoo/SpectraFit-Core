@@ -170,8 +170,8 @@ detected stream:
 2. **Snapshot the anchor slice** — `anchors.claude_md_sections` (CLAUDE.md
    headers the stream must respect) and `anchors.hooks` (hook files whose
    contract the stream owes).
-3. **Record `composes_with`** — the process skills (TDD,
-   verification-before-completion, …) the sub-loop will invoke alongside the
+3. **Record `composes_with`** — the process steps (failing test
+   first, agent verifier, …) the sub-loop will invoke alongside the
    domain skill.
 4. **Honor the Grep-first mandate** — the sub-loop's first executable step
    on any code-touching action must be a `Grep`/`Glob` call to locate the

@@ -32,6 +32,11 @@ alongside rather than patching the manifest schema, which is contract-guarded.
 
 Usage:
     python scripts/bench_ladder.py --out DIR [--ladder 2,4,10,25,50,100] [--mc 8]
+    python scripts/bench_ladder.py --out DIR --convolution [--points 10000]
+
+The second form times one case of its own: the fit of a spectrum with a convolution of known width
+against the fit of the same spectrum without one. It writes ``convolution.json``. The target of a
+ratio of at most 3 holds for 10 000 points on an idle machine.
 """
 
 from __future__ import annotations
@@ -43,8 +48,10 @@ import os
 import platform
 import re
 import shutil
+import statistics
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -77,11 +84,11 @@ DEFAULT_LADDER = "2,4,10,25,50,100"
 # runs at its stock defaults, exactly as a user would get it, and this script's
 # job is to RECORD the limit and the headroom rather than to guess at flags.
 #
-# RAYON_NUM_THREADS / OMP_NUM_THREADS are still deliberately not set. They also
-# stopped the crash — by making the run slower and thread-poorer, so it reached
-# the mapping cap later — but rayon is what spectrafit-core's own Rust core uses,
-# so pinning it would throttle the subject and break comparability with every
-# previously recorded run.
+# OMP_NUM_THREADS is still deliberately not set. RAYON_NUM_THREADS=1 is set by
+# the benchmark jobs and poe tasks themselves, not to stop the crash: the global
+# solver refines its candidates in parallel, and every comparator runs on one
+# thread, so the speed ratio is measured on one thread too. Runs recorded before
+# that change used the full rayon pool and are not comparable on speed.
 
 
 def _sh(*cmd: str, cwd: Path | None = None) -> str:
@@ -284,13 +291,113 @@ def one_rung(reps: int, mc: int, out: Path, env: dict) -> dict:
     return record
 
 
+def convolution(points: int, reps: int, env: dict) -> dict:
+    """Time a fit with a Gaussian convolution of known width against the fit without it.
+
+    Three Lorentzian lines and a constant are fitted from the same start values with the same solver.
+    The kernel reaches eight standard deviations to each side, a tenth of the data in all, so it goes
+    through the Fourier transform. The data of the plain fit are the lines without the convolution, so
+    both models are right and the two fits do the same work apart from the operator. The calls
+    alternate, after one of each that is not counted.
+
+    Args:
+        points (int): The number of points.
+        reps (int): The number of timed fits of each kind; the medians are compared.
+        env (dict): What :func:`environment` returned.
+
+    Returns:
+        dict: The record written to ``convolution.json``.
+    """
+    import numpy as np
+    from spectrafit_core import (
+        FitGraph,
+        FitOptions,
+        MeasurementData,
+        ModelNodeSpec,
+        Operator,
+        Parameter,
+        fit,
+    )
+
+    x = np.linspace(0.0, 100.0, points)
+    sigma = 100.0 / 160.0
+    truth = {"a": (3.0, 30.0, 1.5), "b": (2.0, 48.0, 2.0), "c": (4.0, 66.0, 1.2)}
+
+    def graph(shift: float, *, broadened: bool) -> FitGraph:
+        nodes = [
+            ModelNodeSpec(
+                id=name,
+                model_type="lorentzian",
+                parameters={
+                    "amplitude": Parameter(value=height * (1 + shift)),
+                    "center": Parameter(value=center + shift),
+                    "sigma": Parameter(value=width * (1 + shift), min=1e-3),
+                },
+            )
+            for name, (height, center, width) in truth.items()
+        ]
+        offset = Parameter(value=0.5 * (1 + shift))
+        nodes.append(ModelNodeSpec(id="offset", model_type="constant", parameters={"c": offset}))
+        resolution = Operator(
+            id="resolution",
+            kind="broaden",
+            inputs=list(truth),
+            kernel="gaussian",
+            parameters={"sigma": Parameter(value=sigma, vary=False)},
+        )
+        return FitGraph(nodes=nodes, operators=[resolution] if broadened else [])
+
+    noise = np.random.default_rng(20261223).normal(scale=0.02, size=points)
+    cases = {}
+    for name, broadened in (("plain", False), ("convolved", True)):
+        exact = graph(0.0, broadened=broadened)
+        owners = [*exact.nodes, *exact.operators]
+        values = {f"{o.id}.{key}": p.value for o in owners for key, p in o.parameters.items()}
+        curve = exact.eval(values, MeasurementData(x=x, y=np.zeros_like(x)))
+        cases[name] = (graph(0.1, broadened=broadened), MeasurementData(x=x, y=curve + noise))
+
+    options = FitOptions(solver="trf")
+    seconds: dict[str, list[float]] = {name: [] for name in cases}
+    results = {}
+    for rep in range(reps + 1):
+        for name, (start, data) in cases.items():
+            begin = time.perf_counter()
+            results[name] = fit(start, data, options)
+            if rep:
+                seconds[name].append(time.perf_counter() - begin)
+    medians = {name: statistics.median(times) for name, times in seconds.items()}
+    return {
+        "schema": "spectrafit-core/bench-convolution/1",
+        "generated_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "points": points,
+        "kernel": [run.model_dump() for run in results["convolved"].operators],
+        "success": {name: result.success for name, result in results.items()},
+        "n_iter": {name: result.n_iter for name, result in results.items()},
+        "seconds": seconds,
+        "median_seconds": medians,
+        "ratio": medians["convolved"] / medians["plain"],
+        "environment": env,
+    }
+
+
 def main() -> int:
     """Run every rung, then write the aggregate ladder record."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--ladder", default=DEFAULT_LADDER)
     ap.add_argument("--mc", type=int, default=8)
+    ap.add_argument("--convolution", action="store_true", help="time a convolved fit instead")
+    ap.add_argument("--points", type=int, default=10_000, help="points of --convolution")
+    ap.add_argument("--reps", type=int, default=5, help="timed fits of --convolution")
     args = ap.parse_args()
+
+    if args.convolution:
+        record = convolution(args.points, args.reps, environment())
+        args.out.mkdir(parents=True, exist_ok=True)
+        path = args.out / "convolution.json"
+        path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        print(f"ratio {record['ratio']:.2f} at {args.points} points, wrote {path}")
+        return 0 if all(record["success"].values()) else 1
 
     rungs = [int(x) for x in args.ladder.split(",") if x.strip()]
     args.out.mkdir(parents=True, exist_ok=True)

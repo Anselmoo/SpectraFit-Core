@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Pseudo-Voigt kernel: `A * (fraction * L̃ + (1 - fraction) * G̃)`
 ///
@@ -25,41 +27,8 @@ impl Model for Voigt {
         a * (frac * l_tilde + (1.0 - frac) * g_tilde)
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let (a, c, sigma, frac) = (params[0], params[1], params[2], params[3]);
-        let dx = x[0] - c;
-        let z = -dx * dx / (2.0 * sigma * sigma);
-        let g_tilde = z.exp();
-
-        let d = dx / sigma;
-        let big_d = 1.0 + d * d;
-        let l_tilde = 1.0 / big_d;
-
-        // Unit-amplitude shape derivatives (w.r.t. center, σ)
-        // ∂G̃/∂c  = G̃ * (x₀-c) / σ²    (note: -(∂z/∂c) = +dx/σ²)
-        let dg_dc = g_tilde * dx / (sigma * sigma);
-        // ∂G̃/∂σ  = G̃ * (x₀-c)² / σ³
-        let dg_ds = g_tilde * dx * dx / (sigma * sigma * sigma);
-
-        // ∂L̃/∂c  = 2*(x₀-c) / (σ²*D²)
-        let dl_dc = 2.0 * dx / (sigma * sigma * big_d * big_d);
-        // ∂L̃/∂σ  = 2*(x₀-c)² / (σ³*D²)
-        let dl_ds = 2.0 * dx * dx / (sigma * sigma * sigma * big_d * big_d);
-
-        // ∂/∂amplitude = frac*L̃ + (1-frac)*G̃
-        let da = frac * l_tilde + (1.0 - frac) * g_tilde;
-        // ∂/∂center    = A*(frac*∂L̃/∂c + (1-frac)*∂G̃/∂c)
-        let dc = a * (frac * dl_dc + (1.0 - frac) * dg_dc);
-        // ∂/∂sigma     = A*(frac*∂L̃/∂σ + (1-frac)*∂G̃/∂σ)
-        let ds = a * (frac * dl_ds + (1.0 - frac) * dg_ds);
-        // ∂/∂frac      = A*(L̃ - G̃)
-        let dfrac = a * (l_tilde - g_tilde);
-
-        vec![da, dc, ds, dfrac]
-    }
-
     #[inline]
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let (a, c, sigma, frac) = (params[0], params[1], params[2], params[3]);
         let dx = x[0] - c;
         let s2 = sigma * sigma;
@@ -73,10 +42,28 @@ impl Model for Voigt {
         let dg_ds = g_tilde * dx * dx / (s2 * sigma);
         let dl_dc = 2.0 * dx / (s2 * big_d2);
         let dl_ds = 2.0 * dx * dx / (s2 * sigma * big_d2);
-        out[0] = frac * l_tilde + (1.0 - frac) * g_tilde;
-        out[1] = a * (frac * dl_dc + (1.0 - frac) * dg_dc);
-        out[2] = a * (frac * dl_ds + (1.0 - frac) * dg_ds);
-        out[3] = a * (l_tilde - g_tilde);
+        out.set(0, || frac * l_tilde + (1.0 - frac) * g_tilde);
+        out.set(1, || a * (frac * dl_dc + (1.0 - frac) * dg_dc));
+        out.set(2, || a * (frac * dl_ds + (1.0 - frac) * dg_ds));
+        out.set(3, || a * (l_tilde - g_tilde));
+    }
+
+    /// The curve is linear in `fraction`, which runs from 0 to 1.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma) = (params[0], params[2].abs());
+        vec![size_or(a, 1.0), sigma, sigma, 1.0]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
+    }
+
+    fn varpro_columns(&self) -> Option<Vec<usize>> {
+        Some(vec![0])
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -94,6 +81,7 @@ mod tests {
     use super::*;
     use crate::gaussian::Gaussian;
     use crate::lorentzian::Lorentzian;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     #[test]
@@ -131,11 +119,6 @@ mod tests {
         assert_eq!(j.len(), 4);
     }
 
-    // Central-difference (O(h^2)) sweep over three parameter regimes and
-    // several x-points relative to the centre, replacing the old
-    // single-point forward differences (h=1e-6, epsilon=1e-5). Each test
-    // keeps its name (traceability) but now checks only its own parameter
-    // index across the full regime/x-point grid.
     const VOIGT_REGIMES: [[f64; 4]; 3] = [
         [2.0, 0.0, 1.0, 0.4],   // nominal
         [1e-3, 0.0, 0.05, 0.2], // small amplitude/width
@@ -148,13 +131,8 @@ mod tests {
             let (c, sigma) = (p[1], p[2]);
             for &mult in &[-3.0_f64, -1.0, -0.1, 0.0, 0.1, 1.0, 3.0] {
                 let x = [c + mult * sigma];
-                let j = v.jacobian(&x, &p);
-                let h = 1e-6 * p[idx].abs().max(1.0);
-                let (mut a, mut b) = (p, p);
-                a[idx] += h;
-                b[idx] -= h;
-                let fd = (v.eval(&x, &a) - v.eval(&x, &b)) / (2.0 * h);
-                assert_relative_eq!(j[idx], fd, epsilon = 1e-7, max_relative = 1e-6);
+                let errors = difference_errors(&v, &x, &p);
+                assert!(errors[idx] < 1e-6, "{p:?} at {x:?}: {errors:?}");
             }
         }
     }

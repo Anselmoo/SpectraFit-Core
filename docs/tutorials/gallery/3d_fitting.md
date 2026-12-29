@@ -1,5 +1,5 @@
 ---
-icon: lucide/box
+icon: core/n-dimensional-fitting
 description: A genuinely 3-D Gaussian recovered in one joint solve, viewed through three fixed-axis slice projections.
 tags:
   - Models
@@ -46,7 +46,7 @@ axis at once — not three independent 1-D fits stitched together.
 
 ## Why this works
 
-As of SP-2, spectrafit fits this **natively**: the parametric `gaussian_nd`
+spectrafit fits this **natively**: the parametric `gaussian_nd`
 kernel handles any dimensionality `D`, and the dimensionality is
 **inferred** from the node's indexed `center_<i>` parameters. No
 `MeasurementData3D` class is needed — a D-dimensional point is just a
@@ -107,6 +107,4 @@ lower-dimensional datasets with per-slice free parameters.
 - **Related examples**: [`multi_dataset.md`](multi_dataset.md) (shared-model multi-spectrum
   global fit), [`shared_params.md`](shared_params.md) (tied parameters within one spectrum),
   [`fitting.md`](fitting.md) (single-dataset fit).
-- **Tests**: `tests/unit/spectrafit_core/test_fit_nd.py` (native 3-D `gaussian_nd`
-  round-trip), `tests/unit/spectrafit_core/test_global_fit.py` (GlobalFitGraph).
 - **API docs**: `ModelType.GAUSSIAN_ND`, [`FitGraph`][spectrafit_core.FitGraph], [`GlobalFitGraph`][spectrafit_core.GlobalFitGraph].

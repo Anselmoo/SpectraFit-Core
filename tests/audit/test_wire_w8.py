@@ -1,4 +1,4 @@
-"""A7 — wire W8: NIST StRD certified-value validation.
+"""Wire W8: NIST StRD certified-value validation.
 
 W8 passes iff all four NIST StRD datasets (Gauss1/2/3 + Lanczos1) reproduce the
 certified values to ≥ the sig-fig threshold. It is the independent external-

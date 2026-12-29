@@ -1,4 +1,4 @@
-"""SL-12 regression: a "warn" on a soft-cap value wire must not be invisible to
+"""A "warn" on a soft-cap value wire must not be invisible to
 the rung ladder.
 
 ``_compute_rung`` previously matched only "fail"/"skipped"/"pass"/"gap" — a
@@ -6,8 +6,7 @@ soft-cap wire (W2a/W2b/W2c) with status "warn" (a real, disclosed numerical
 concern the recompute detected, e.g. W2b's sigma-coverage falling outside its
 [0.5, 0.85] target band) contributed to neither pass_count nor unproven_count
 and was not caught by the skip-only soft cap either, so a genuinely
-miscalibrated run could still reach RUNG_5. Confirmed by an independent
-two-judge panel before this fix landed. "warn" must now cap the rung at
+miscalibrated run could still reach RUNG_5. "warn" must cap the rung at
 RUNG_3, exactly like "skipped" does on the same wires.
 """
 

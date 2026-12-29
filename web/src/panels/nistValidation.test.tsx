@@ -2,7 +2,7 @@
  * NIST StRD validation panel — vitest (A7 web half).
  *
  * Exercises `nistValidationBody` via direct import (the audit destination was
- * removed in Unit 5; the body function remains importable from bodies/methods
+ * removed; the body function remains importable from bodies/methods
  * and is re-exported from the registry for claimEvidenceIntegrity.test.ts).
  */
 import { render, cleanup, fireEvent } from "@testing-library/react";

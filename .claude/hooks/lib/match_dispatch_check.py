@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared match/case dispatch-chain detector (GOV-07).
+"""Shared match/case dispatch-chain detector.
 
 Single source of truth for the "if/elif <var>== ... chain instead of match/case"
 check CLAUDE.md's Code Conventions names for ``python/oracles/**``,

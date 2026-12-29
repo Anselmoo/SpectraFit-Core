@@ -1,4 +1,4 @@
-"""EF-PY-06 regression: σ-less backends must emit coverage=None, not 0.0.
+"""σ-less backends must emit coverage=None, not 0.0.
 
 When every stderr entry is None (jax sets ``param_stderr={k: None}``), the
 pulls list is empty and coverage was formerly ``0.0`` — indistinguishable from a

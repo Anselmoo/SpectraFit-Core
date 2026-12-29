@@ -1,5 +1,5 @@
 /**
- * Task 4.6 render-level tests: nested-model adequacy panel body.
+ * Render-level tests: nested-model adequacy panel body.
  *
  * RED-FIRST: these tests fail until the panel body is implemented.
  * W9 drift guard tests live in proseContractDrift.test.ts.

@@ -134,21 +134,19 @@ def report_result(
     sy: float,
     amps_true: list[float],
 ) -> None:
-    """Print success/R², recovered shared shape, per-map amplitudes, and tie drift.
+    """Print success/R², the recovered shared shape and the per-map amplitudes.
 
-    The tie drift for each shared parameter (the max absolute difference from
-    slice 0's value, across the remaining slices) is expected to be 0.0 to
-    machine precision — the engine enforces every ``shared_local_params`` tie
-    as a hard ``ExprEdge`` constraint, not a soft penalty.
+    The fit has one value per shared parameter, so the result holds it once, as
+    ``pk_center_x``; ``shared_parameters`` lists the nodes that use it.
     """
     print(f"Success: {result.success}")
     print(f"R²:      {result.r_squared:.6f}")
     print()
     print("Recovered shared params (all four maps contribute):")
-    print(f"  center_x = {p['pk_s0.center_x']:.4f}  (true {cx})")
-    print(f"  center_y = {p['pk_s0.center_y']:.4f}  (true {cy})")
-    print(f"  sigma_x  = {p['pk_s0.sigma_x']:.4f}  (true {sx})")
-    print(f"  sigma_y  = {p['pk_s0.sigma_y']:.4f}  (true {sy})")
+    print(f"  center_x = {p['pk_center_x']:.4f}  (true {cx})")
+    print(f"  center_y = {p['pk_center_y']:.4f}  (true {cy})")
+    print(f"  sigma_x  = {p['pk_sigma_x']:.4f}  (true {sx})")
+    print(f"  sigma_y  = {p['pk_sigma_y']:.4f}  (true {sy})")
     print()
     print("Per-map amplitudes:")
     for i, a_true in enumerate(amps_true):
@@ -156,12 +154,9 @@ def report_result(
             f"  slice {i}: amplitude = {p[f'pk_s{i}.amplitude']:.4f}  (true {a_true})",
         )
     print()
-    print("Tie drift across slices (must be 0.0):")
-    for param in ["center_x", "center_y", "sigma_x", "sigma_y"]:
-        drift = max(
-            abs(p[f"pk_s{i}.{param}"] - p["pk_s0." + param]) for i in range(1, len(amps_true))
-        )
-        print(f"  {param}: {drift:.2e}")
+    print("Nodes that use each shared parameter:")
+    for name, places in result.shared_parameters.items():
+        print(f"  {name}: {len(places)}")
 
 
 report_result(result, p, cx, cy, sx, sy, amps_true)
@@ -175,7 +170,7 @@ if __name__ == "__main__":
     # `result.dataset_slices` returns flattened in the same row-major order
     # as the input grid).
     assert result.dataset_slices is not None
-    row = int(np.argmin(np.abs(gy - p["pk_s0.center_y"])))
+    row = int(np.argmin(np.abs(gy - p["pk_center_y"])))
 
     fig, axes = plt.subplots(2, 2, figsize=(10.0, 8.0), sharex=True, sharey=True)
     for i, (ds, sl, ax) in enumerate(

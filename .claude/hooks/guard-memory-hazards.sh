@@ -3,20 +3,17 @@ set -euo pipefail
 
 # guard-memory-hazards
 # --------------------
-# PreToolUse hook on Bash + Read. BLOCKING (exit 2). Codifies the recalibrated
-# memory rule after the 2026-06-13 OOM: the hazard is VOLUME, not category.
+# PreToolUse hook on Bash + Read. BLOCKING (exit 2). Codifies the
+# memory rule: the hazard is VOLUME, not category.
 #
-# 2026-06-19 re-architecture (G6/G10): the file guards are now SIZE-BASED, not
-# filename-pattern based. The previous version blocked ANY
-# `.spectrafit_reports/**/{results,audit}.json` by name regardless of size — which
-# false-blocked safe reads (the ~8.4MB audit.json sidecar) and forced MEM_GUARD_OFF
-# for genuinely-safe scoped reads. Now a report artifact is blocked only when it
-# ACTUALLY exceeds THRESHOLD_BYTES (25MB): the ~46MB results.json is blocked, the
+# The file guards are SIZE-BASED, not filename-pattern based: a pattern would also
+# block safe reads (the ~8.4MB audit.json sidecar). A report artifact is blocked only
+# when it ACTUALLY exceeds THRESHOLD_BYTES (25MB): the ~46MB results.json is blocked, the
 # ~8.4MB audit.json is allowed. Streaming tools (grep/wc/du/stat/ls/sed/awk) are
 # never blocked — they don't load the file into memory.
 #
 # What still OOMs / is guarded:
-#   1. workspace-wide `cargo` (compiles all ~11 crates at once)
+#   1. workspace-wide `cargo` (compiles all 12 crates at once)
 #        → scope it: `cargo <cmd> -p <crate>` (e.g. -p spectrafit-solver)
 #   2. loading a >THRESHOLD report artifact into a tool (cat/head/tail/less/jq,
 #      python open(), or the Read tool) — the ~46MB results.json
@@ -105,7 +102,7 @@ if tool == "Bash":
         and not re.search(r"(-p\b|--package\b|--bin\b|--lib\b|--example\b|--manifest-path\b|--test\s)", cmd)
     ):
         block(
-            "workspace-wide 'cargo' compiles all ~11 crates at once (OOM risk). Scope it: "
+            "workspace-wide 'cargo' compiles all 12 crates at once (OOM risk). Scope it: "
             "'cargo <cmd> -p <crate>' (e.g. -p spectrafit-solver). Deliberate full build? "
             "prefix MEM_GUARD_OFF=1."
         )

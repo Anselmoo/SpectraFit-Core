@@ -1,5 +1,9 @@
 """Pin the release maturity metadata so an accidental revert to alpha is caught.
 
+The next series starts with alphas on purpose: ``0.2.0-alpha.1`` is a release like any other. So an
+alpha is allowed now, but only of the series that ``[tool.spectrafit] next_version`` names, and only
+while that series has no final release. Every other alpha is still the accident this file is about.
+
 Design note (changed at the 0.1.0 release). This guard used to assert the exact
 literal ``version == "0.1.0b1"``, deliberately, so that every beta bump required
 a conscious edit here. That trade-off stopped paying at 0.1.0, for two reasons:
@@ -25,22 +29,60 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
 _PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 
-# PEP 440 alpha spellings: 0.1.0a1, 0.1.0alpha1, 0.1.0-a1, 0.1.0.a1 …
-_ALPHA_MARKER = re.compile(r"[-_.]?(?:a|alpha)\d*$", re.IGNORECASE)
+# Every alpha spelling: 0.1.0a1, 0.1.0alpha1, 0.1.0-a1, 0.1.0.a1, 0.1.0-alpha.1 …
+# The lookbehind keeps the last letter of "beta" out.
+_ALPHA_MARKER = re.compile(r"(?<![a-z])[-_.]?(?:a|alpha)[-_.]?\d*$", re.IGNORECASE)
 
 
 def _project() -> dict:
     return tomllib.loads(_PYPROJECT.read_text())["project"]
 
 
-def test_version_is_not_an_alpha_prerelease() -> None:
+def _is_accidental_alpha(version: str, next_version: str, changelog: str) -> bool:
+    """Whether ``version`` is an alpha that nobody announced, or one of a finished series."""
+    marker = _ALPHA_MARKER.search(version)
+    if marker is None:
+        return False
+    series = version[: marker.start()]
+    return series != next_version or f"\n## [{series}]" in changelog
+
+
+def test_an_alpha_belongs_to_the_announced_series() -> None:
     version = _project()["version"]
-    assert not _ALPHA_MARKER.search(version), (
-        f"version {version!r} carries an alpha pre-release marker; "
-        "this project declares beta-or-later maturity"
+    next_version = tomllib.loads(_PYPROJECT.read_text())["tool"]["spectrafit"]["next_version"]
+    changelog = _PYPROJECT.with_name("CHANGELOG.md").read_text(encoding="utf-8")
+    assert not _is_accidental_alpha(version, next_version, changelog), (
+        f"version {version!r} is an alpha, but next_version is {next_version!r} or that version "
+        "is released already; this project declares beta-or-later maturity"
     )
+
+
+@pytest.mark.parametrize(
+    ("version", "accidental"),
+    [
+        ("0.1.3", False),
+        ("0.2.0", False),
+        ("0.2.0-beta", False),
+        ("0.2.0-beta.1", False),
+        ("0.2.0-rc.1", False),
+        ("0.2.0-alpha.1", False),
+        ("0.2.0a1", False),
+        ("0.1.3-alpha.1", True),
+        ("0.1.3a1", True),
+        ("0.1.4-alpha.1", True),
+        ("0.1.4a1", True),
+        ("0.3.0-alpha.1", True),
+        ("0.3.0.a1", True),
+    ],
+)
+def test_which_alpha_is_an_accident(version: str, accidental: bool) -> None:
+    changelog = "\n## [Unreleased]\n\n## [0.2.0-alpha.1] - x\n\n## [0.1.3] - x\n"
+    assert _is_accidental_alpha(version, "0.2.0", changelog) is accidental
+    assert _is_accidental_alpha("0.2.0-alpha.2", "0.2.0", changelog + "\n## [0.2.0] - x\n")
 
 
 def test_version_is_semver_parseable() -> None:

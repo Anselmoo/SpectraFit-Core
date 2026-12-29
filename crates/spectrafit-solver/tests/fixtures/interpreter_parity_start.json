@@ -1,0 +1,42 @@
+{
+  "commit": "1bb93e32d922ddd7f1d1517fa57522524e6abd2a",
+  "host": "x86_64 | AMD EPYC Processor (with IBPB) | avx2,fma",
+  "scenarios": {
+    "bounded": {
+      "residuals": "57751e4e01ecbf43",
+      "jacobian": "5865c7b3bbee7edb"
+    },
+    "gaussian_plus_constant": {
+      "residuals": "ec702132d491f527",
+      "jacobian": "1e1e0a93595d46d6"
+    },
+    "inside_bounds": {
+      "residuals": "73878b7e56261d2f",
+      "jacobian": "29cc1afb87fdc03f"
+    },
+    "many_peaks_svd": {
+      "residuals": "a6d8a3a05fdf4f26",
+      "jacobian": "6a63fc453da768d2"
+    },
+    "sigma_weighted": {
+      "residuals": "4c52a1a5fc3b4e76",
+      "jacobian": "09799f9d2d93692a"
+    },
+    "single_gaussian": {
+      "residuals": "57751e4e01ecbf43",
+      "jacobian": "5865c7b3bbee7edb"
+    },
+    "single_gaussian_other_steps": {
+      "residuals": "57751e4e01ecbf43",
+      "jacobian": "5865c7b3bbee7edb"
+    },
+    "tied_pair": {
+      "residuals": "0b6d388c8ad66561",
+      "jacobian": "5894181617887fae"
+    },
+    "two_gaussians": {
+      "residuals": "f285e25efda758cb",
+      "jacobian": "111518f6e6d6bdc2"
+    }
+  }
+}

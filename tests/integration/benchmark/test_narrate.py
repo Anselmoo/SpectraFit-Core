@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 from oracles import reports as reports_mod
 from oracles.cli import _narrate_from_manifest, app
+from oracles.known_failures import KNOWN_FAILURES
 from typer.testing import CliRunner
 
 _RUNNER = CliRunner()
@@ -47,7 +48,7 @@ def _synthetic_manifest() -> dict:
         "max_abs_delta_r2": 1.3e-04,
         "spectrafit_win_rate": 0.885,
         "regressions": 2,
-        "regression_case_ids": ["CX-017", "OF-005"],
+        "regression_case_ids": ["EZ-007", "OF-005"],
         "artifacts": ["results.json", "manifest.json"],
     }
 
@@ -88,8 +89,7 @@ def test_narrate_prose_contains_every_required_fact() -> None:
     # Baseline solver name.
     assert "lmfit" in prose
     # Every regression id is enumerated, not truncated.
-    assert "CX-017" in prose
-    assert "OF-005" in prose
+    assert "2 regressions: EZ-007, OF-005." in prose
 
 
 def test_narrate_is_deterministic_for_a_fixed_manifest() -> None:
@@ -109,6 +109,16 @@ def test_narrate_zero_regressions_says_so() -> None:
     manifest["regressions"] = 0
     prose = _narrate_from_manifest(manifest)
     assert "No regressions" in prose
+
+
+def test_narrate_does_not_count_a_known_failure() -> None:
+    """A known failure is named, but not as a regression, as in the gate."""
+    manifest = _synthetic_manifest()
+    manifest["regression_case_ids"] = [KNOWN_FAILURES[0].case_id]
+    manifest["regressions"] = 0
+    prose = _narrate_from_manifest(manifest)
+    assert "No regressions." in prose
+    assert f"Known failures, not counted: {KNOWN_FAILURES[0].case_id}." in prose
 
 
 def test_narrate_legacy_geomean_key_still_works() -> None:
@@ -138,7 +148,7 @@ def test_narrate_command_emits_paragraph_for_latest_run(
     assert result.exit_code == 0, result.output
     assert "12.5×" in result.output
     assert "2026-06-06_run_012" in result.output
-    assert "CX-017" in result.output
+    assert "EZ-007" in result.output
 
 
 def test_narrate_command_specific_run_id(

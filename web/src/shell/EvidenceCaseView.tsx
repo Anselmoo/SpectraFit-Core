@@ -107,20 +107,20 @@ export function EvidenceCaseView({
       {/* Model → scenario → constraints header (narrative order, above plots). */}
       <CaseScenario report={report} caseId={selectedId} />
 
-      {/* Dye+Tog: sticky section rail — case view has 3 sections */}
+      {/* Sticky section rail — case view has 3 sections */}
       <nav className="ev-rail" aria-label="Case sections">
         <a href="#sec-fit">The fit</a>
         <a href="#sec-perf">Per-backend performance</a>
         <a href="#sec-repro">Reproducibility &amp; conditioning</a>
       </nav>
 
-      {/* Dye+Jobs: section — "The fit" → Fit, Peak contributions, Parameter recovery, Pull calibration */}
+      {/* Section — "The fit" → Fit, Peak contributions, Parameter recovery, Pull calibration */}
       <section id="sec-fit">
         <h2 className="ev-section">The fit</h2>
         {renderPanels("evidence", report, ctx, "sec-fit")}
       </section>
 
-      {/* Dye+Jobs: section — "Per-backend performance" → Convergence, Timing, Warmup, Scaling */}
+      {/* Section — "Per-backend performance" → Convergence, Timing, Warmup, Scaling */}
       {f != null && (
         <section id="sec-perf">
           <h2 className="ev-section">Per-backend performance</h2>
@@ -128,7 +128,7 @@ export function EvidenceCaseView({
         </section>
       )}
 
-      {/* Dye+Jobs: section — "Reproducibility & conditioning" → Reproducibility, Conditioning */}
+      {/* Section — "Reproducibility & conditioning" → Reproducibility, Conditioning */}
       {f != null && (
         <section id="sec-repro">
           <h2 className="ev-section">Reproducibility &amp; conditioning</h2>

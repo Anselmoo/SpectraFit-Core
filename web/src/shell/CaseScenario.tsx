@@ -1,7 +1,7 @@
 /**
  * CaseScenario — the model → scenario → conditions header for a #case page.
  * Narrative order: equation, scenario, fit conditions/constraints ABOVE the plots.
- * Constraint lines read real contract fields (Invariant 0): fixedParams + exprEdges.
+ * Constraint lines read real contract fields: fixedParams + exprEdges.
  */
 import type { ReactElement } from "react";
 import type { BenchReport } from "../contract";

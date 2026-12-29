@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import ast
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -47,6 +46,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from publish_exclusions import (  # ty: ignore[unresolved-import]
     PRIVATE_ROOTS,
     PUBLISH_INCLUDE,
+    git_paths,
     is_excluded,
 )
 
@@ -193,8 +193,10 @@ def scan_source(source: str, *, filename: str = "<source>") -> list[tuple[int, s
 # file's own source would otherwise flag itself.
 _EXCLUSION_MACHINERY_TESTS = frozenset(
     {
+        "tests/meta/test_check_export.py",
         "tests/meta/test_fast_lane_gate.py",
         "tests/meta/test_guard_public_push.py",
+        "tests/meta/test_publish_approval.py",
         "tests/meta/test_publish_exclusions.py",
         "tests/meta/test_publish_remove_excluded.py",
         "tests/meta/test_publish_sync.py",
@@ -206,13 +208,7 @@ _EXCLUSION_MACHINERY_TESTS = frozenset(
 
 def _shipped_test_files() -> list[Path]:
     """Every git-tracked ``tests/**/*.py`` file that itself ships publicly."""
-    tracked = subprocess.run(
-        ["git", "ls-files", "--", "tests"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
+    tracked = git_paths("ls-files", "-z", "--", "tests", cwd=REPO_ROOT)
     return [
         REPO_ROOT / relpath
         for relpath in tracked

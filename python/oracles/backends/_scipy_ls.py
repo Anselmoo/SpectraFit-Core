@@ -30,7 +30,7 @@ History is `"reconstructed"` because `least_squares(method="lm")` has no
 callback parameter; `trf`/`dogbox` gained one in scipy 1.16+ but wiring it
 through is a future evolutionary slot.
 
-Structure (Plan C2 refactor 4/4): the orchestrator (`build` → `run` →
+Structure: the orchestrator (`build` → `run` →
 `extract`) delegates to typed phase helpers that each own one concern —
 parameter-box assembly, the timed solve, Jacobian conditioning + stderr
 extraction, and flat-vector → contract-keyed param unpacking. The helpers
@@ -575,7 +575,7 @@ def _upgrade_success(raw: Any, r2_quality: float) -> bool:
     (status $\geq 0$, $r^2 \geq 0.9$).
 
     Applies to the scipy comparator backends only. spectrafit-core has no
-    such rule: since #93 ``apply_postfit_guards``
+    such rule: ``apply_postfit_guards``
     (`crates/spectrafit-solver/src/postfit.rs`) never turns a soft stop into
     success on $r^2$, and its success flag needs a stationary end point.
     ``scipy.optimize.least_squares`` reports `success = False` for

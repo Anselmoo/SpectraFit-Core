@@ -1,5 +1,5 @@
 ---
-icon: lucide/weight
+icon: core/sigma-weighted-fitting
 description: Passing known per-point uncertainty as sigma so the fit weights points by their actual reliability instead of treating every point as equally trustworthy.
 tags:
   - Uncertainty
@@ -64,12 +64,14 @@ uncertainty that changes both what the solver minimizes and which of two
 covariance formulas it uses to report `stderr`. [Solver — Post-fit
 statistics](../../explanation/solver-selection.md#post-fit-statistics)
 documents both paths: without `sigma`, $\mathrm{cov} = (J^T J)^{-1} \cdot (\chi^2 / \mathrm{dof})$ — a
-scale-from-residuals estimate assuming uniform reliability; with `sigma`,
+scale-from-residuals estimate assuming uniform reliability ($\chi^2$ is the
+residual sum of squares there); with `sigma`,
 $\mathrm{cov} = (J_w^T J_w)^{-1}$ where $J_w[i, :] = J[i, :] / \sigma_i$ — the Jacobian itself
 is weighted by each point's uncertainty before the covariance is formed.
-Note that the *reported* `chi2` is always the same unweighted sum-of-squares
-either way — `sigma` changes the optimization and the `stderr` formula, not
-how `chi2` is reported. Both covariance formulas are still the same
+The reported `chi2`, `reduced_chi2`, `aic` and `bic` follow `sigma` as well:
+with it each residual is divided by its `sigma`, and `reduced_chi2` near 1 says
+that the residuals are as large as the errors you gave. `rss` is the plain sum
+of squared residuals in both cases. Both covariance formulas are still the same
 Jacobian-based **linear approximation around the fitted optimum** that
 [Confidence Intervals](confidence_intervals.md) flags — weighting by `sigma`
 changes which quadratic form is estimated, not whether it's still only a
@@ -92,10 +94,11 @@ the (weighted) Jacobian is ill-conditioned.
    seeded example, since it correctly discounts the noisier high-signal
    points instead of pulling toward them as if they were equally reliable.
 
-4. **Different `stderr`, same `chi2` reporting convention** — the two fits'
+4. **Different `stderr`, different `chi2`** — the two fits'
    `amplitude.stderr` differ because they come from the two distinct
-   covariance formulas described above; the printed `chi2` for both is the
-   same unweighted sum-of-squares convention regardless of `sigma`.
+   covariance formulas described above. Their `chi2` are not comparable
+   either: the weighted one is in units of the errors, the other in units of
+   `y` squared.
 
 ## See also
 

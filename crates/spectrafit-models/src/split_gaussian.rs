@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{Break, DerivativeRule, Model};
 
 /// Split (asymmetric) Gaussian: a Gaussian with a different width on each side of
 /// the center. Covers both "asymmetric split-σ Gaussian" and "bi-Gaussian".
@@ -24,21 +26,41 @@ impl Model for SplitGaussian {
         a * (-(dx * dx) / (2.0 * sigma * sigma)).exp()
     }
 
-    /// Central finite-difference Jacobian (the side-selecting branch makes the
-    /// analytic derivative piecewise; numerical is simpler and matches `log_normal`).
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let mut p = params.to_vec();
-        (0..params.len())
-            .map(|i| {
-                let h = 1e-7_f64 * params[i].abs().max(1e-7);
-                p[i] = params[i] + h;
-                let f_plus = self.eval(x, &p);
-                p[i] = params[i] - h;
-                let f_minus = self.eval(x, &p);
-                p[i] = params[i];
-                (f_plus - f_minus) / (2.0 * h)
-            })
-            .collect()
+    /// The derivatives of a Gaussian with the width of the side `x` lies on, the right
+    /// one at `x = c` as in `eval`. The column of the other width is 0.
+    #[inline]
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
+        let (a, c) = (params[0], params[1]);
+        let left = x[0] < c;
+        let (used, other) = if left { (2, 3) } else { (3, 2) };
+        let sigma = params[used];
+        let z = (x[0] - c) / sigma;
+        let g = (-0.5 * z * z).exp();
+        let dc = a * g * z / sigma;
+        out.set(0, || g);
+        out.set(1, || dc);
+        out.set(used, || dc * z);
+        out.set(other, || 0.0);
+    }
+
+    /// The narrower side sets the length of `center`.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (left, right) = (params[2].abs(), params[3].abs());
+        vec![size_or(params[0], 1.0), left.min(right), left, right]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None]
+    }
+
+    /// The two sides have the same slope at `center`, but not the same curvature.
+    fn breaks(&self, params: &[f64], moves: &[bool]) -> Vec<Break> {
+        let center = moves[1].then(|| Break::plain(params[1]));
+        center.into_iter().collect()
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -117,5 +139,15 @@ mod tests {
                 epsilon = 1e-12
             );
         }
+    }
+
+    #[test]
+    fn each_side_has_its_own_width_column_and_the_centre_is_right() {
+        let p = [3.0, 0.5, 0.6, 1.2];
+        let left = SplitGaussian.jacobian(&[0.2], &p);
+        assert!(left[2] > 0.0 && left[3] == 0.0, "{left:?}");
+        let right = SplitGaussian.jacobian(&[0.9], &p);
+        assert!(right[3] > 0.0 && right[2] == 0.0, "{right:?}");
+        assert_eq!(SplitGaussian.jacobian(&[0.5], &p), [1.0, 0.0, 0.0, 0.0]);
     }
 }

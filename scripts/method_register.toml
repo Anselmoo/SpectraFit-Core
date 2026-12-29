@@ -1,0 +1,2275 @@
+# Register of the numerical methods of spectrafit-core, checked by
+# scripts/check_method_register.py.
+#
+# One [[method]] entry per numerical method:
+#
+#   id                lower-case slug, unique
+#   title             what the method is
+#   reference         literature reference in full
+#   doi               DOI of the reference; empty unless reference_status is
+#                     "verified"
+#   reference_status  "verified":   the record of the DOI was fetched, and its
+#                                   title, authors, year and, where it has them,
+#                                   journal, volume and pages match. That does
+#                                   not say that the text was read for this entry.
+#                     "unverified": there is a reference, but it was not checked
+#                                   against a record
+#                     "no-doi":     there is no literature reference with a DOI
+#   implementation    path::name of the code that does the method
+#   oracle_test       path::name of the test against an independent answer: a
+#                     closed form, certified values, another program, or a
+#                     calculation in high precision. Where there is none, notes
+#                     says so.
+#   licence           licence of the implementation, and what is ported
+#   oracle_licence    licence of the test and of what it compares with
+#   notes             scope and caveats
+#   extra_files       optional: more files that belong to the method
+#   variants          optional: the variants of Solver and WeightFn that select it
+#
+# A new source file under crates/*/src or python/spectrafit_core, and a new
+# variant of Solver or WeightFn, needs an entry. A file without a numerical method
+# goes to the [[exempt]] table with a one-line reason. A closed-form line shape is
+# a model and no numerical method; one that is approximated or switches between
+# formulas needs an entry.
+#
+# Limits. A new method inside of a file that is already registered is not
+# detected: add its entry by hand. The same holds for an enum or a function that
+# is replaced by another one of the same name. The check cannot judge whether an
+# oracle is independent or a reference is the right one. Out of scope are
+# python/oracles, the benchmark, Rust crates outside of crates/, and code in other
+# languages. The project uses no code from Numerical Recipes; the check finds the
+# name of the book and of its authors, not code that was copied without naming
+# them.
+
+[[method]]
+id = "levenberg-marquardt"
+title = "Levenberg-Marquardt with column scaling and Nielsen damping"
+reference = """
+J. J. Moré, "The Levenberg-Marquardt algorithm: Implementation and theory", in Numerical \
+Analysis, Lecture Notes in Mathematics 630, 105-116 (1978)"""
+doi = "10.1007/BFb0067700"
+reference_status = "verified"
+implementation = "crates/spectrafit-levenberg-marquardt/src/driver.rs::minimize"
+oracle_test = "tests/parity/test_scale_free_gtol_scipy.py::test_default_fit_matches_minpack_at_every_data_scale"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with SciPy (BSD-3-Clause)."
+notes = """
+The method itself is due to Levenberg (1944, doi:10.1090/qam/10666) and Marquardt (1963, \
+doi:10.1137/0111030). From Moré come the running maxima of the column norms as scaling. The \
+damping parameter follows the gain ratio by the rule of H. B. Nielsen (report, Technical \
+University of Denmark, 1999), not Moré's search for the damping parameter. The record of the DOI \
+gives no volume number. The oracle is MINPACK through SciPy. The driver has two other scalings of \
+the damping, IsotropicRms and Hybrid, which no solver selects. The solver works in units of the \
+scale that the caller may give for a parameter."""
+extra_files = [
+    "crates/spectrafit-levenberg-marquardt/src/lib.rs",
+    "crates/spectrafit-levenberg-marquardt/src/problem.rs",
+]
+variants = ["Solver::Lm"]
+
+[[method]]
+id = "lm-damped-step"
+title = "Damped step from the normal equations or from an SVD"
+reference = "Å. Björck, Numerical Methods for Least Squares Problems, SIAM (1996)"
+doi = "10.1137/1.9781611971484"
+reference_status = "verified"
+implementation = "crates/spectrafit-levenberg-marquardt/src/step.rs::StepFactor::solve"
+oracle_test = "crates/spectrafit-levenberg-marquardt/tests/step_references.rs::a_damped_step_solves_its_system"
+licence = "MIT, own code; the factorisations come from the crate faer (MIT)."
+oracle_licence = "MIT, own test; the expected steps are exact fractions, checked in integer arithmetic."
+notes = """
+Solves with the Cholesky factor of the damped normal equations, or with the SVD of the scaled \
+Jacobian; select_regime takes the SVD above 40 parameters. The factorisations are those of the \
+faer crate. The oracle has steps at a fixed damping parameter as exact fractions, for both paths; \
+test_damped_step_equals_the_stacked_least_squares_solution compares the first step of a fit with \
+numpy. With fewer rows than columns, solve_rhs by the SVD drops the part of a right-hand side outside \
+of the row space of the Jacobian; no solver passes one, and an expected failure records it."""
+extra_files = [
+    "crates/spectrafit-levenberg-marquardt/src/error.rs",
+]
+
+[[method]]
+id = "rounding-floor-stop"
+title = "Stop where the cost can fall by no more than its rounding"
+reference = """
+No literature reference: a rule of this project, described in the documentation of the functions."""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-levenberg-marquardt/src/driver.rs::decrease_is_rounding"
+oracle_test = "crates/spectrafit-levenberg-marquardt/src/tests.rs::a_stall_is_converged_up_to_16_roundings_of_the_cost"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+Ends a fit as converged at the floor. At the end of a search without a lower cost, \
+decrease_is_rounding asks whether the undamped Gauss-Newton decrease is at most 16 roundings of \
+the cost; the oracle has that limit in closed form, on both sides. With a parameter on a bound, \
+stalled_at_floor asks the same of one rejected trial, close to a stationary point; \
+a_stationary_point_at_the_floor_stops checks it at chosen values. The factor for the closeness \
+was measured on fits of this project."""
+
+[[method]]
+id = "projected-active-set"
+title = "Bounds by projection onto the box with an active set"
+reference = """
+C. Kanzow, N. Yamashita, M. Fukushima, "Levenberg-Marquardt methods with strong local \
+convergence properties for solving nonlinear equations with convex constraints", Journal of \
+Computational and Applied Mathematics 172, 375-397 (2004)"""
+doi = "10.1016/j.cam.2004.02.013"
+reference_status = "verified"
+implementation = "crates/spectrafit-levenberg-marquardt/src/driver.rs::held_components"
+oracle_test = "crates/spectrafit-solver/tests/varpro_bounds.rs::joint_solvers_match_the_same_oracle"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with SciPy (BSD-3-Clause)."
+notes = """
+Every trial point is projected onto the box; a parameter on a bound whose descent direction \
+leaves the box is held (Bertsekas 1982, doi:10.1137/0320018). The oracle is a stored fixture of \
+SciPy least_squares with method trf."""
+
+[[method]]
+id = "fraction-to-boundary"
+title = "Cut of a step that would cross a bound"
+reference = "J. Nocedal, S. J. Wright, Numerical Optimization, 2nd ed., Springer (2006)"
+doi = "10.1007/978-0-387-40065-5"
+reference_status = "verified"
+implementation = "crates/spectrafit-levenberg-marquardt/src/driver.rs::fraction_to_boundary"
+oracle_test = "crates/spectrafit-levenberg-marquardt/src/driver.rs::boundary_tests::a_move_toward_a_bound_is_cut_to_the_fraction"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+The rule is known from interior-point methods. Its combination with the projection, with a check \
+of the uncut trial first, is a design of this project. The oracle checks the length of the cut \
+only; the effect on a whole fit is compared with the run without the rule, not with another \
+program. After a number of cut steps in a row a parameter takes one step without the cut."""
+
+[[method]]
+id = "levenberg-marquardt-legacy"
+title = "Levenberg-Marquardt of the crate levenberg-marquardt"
+reference = """
+J. J. Moré, B. S. Garbow, K. E. Hillstrom, User Guide for MINPACK-1, Argonne National Laboratory \
+report ANL-80-74 (1980)"""
+doi = "10.2172/6997568"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/dispatch.rs::run_lm_solve"
+oracle_test = "crates/spectrafit-solver/tests/nist_strd_regression.rs::nist_cells_keep_their_certified_figures"
+licence = """
+MIT, own code around the crate levenberg-marquardt (MIT), which by its documentation is a port \
+of MINPACK."""
+oracle_licence = "MIT, own test; NIST StRD certified values, a work of the US government."
+notes = """
+The iteration is the crate's; this project supplies residuals, Jacobian and bounds. The test \
+compares with the certified values, but the number of digits it asks for per problem was measured \
+on this project's own fits. The report number ANL-80-74 is not in the record of the DOI."""
+variants = ["Solver::LmLegacy"]
+
+[[method]]
+id = "coleman-li-scaling"
+title = "Scaling of the step by the distance to the bounds"
+reference = """
+T. F. Coleman, Y. Li, "An interior trust region approach for nonlinear minimization subject to \
+bounds", SIAM Journal on Optimization 6, 418-445 (1996)"""
+doi = "10.1137/0806023"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/lm_problem.rs::LmProblem::trust_scaling"
+oracle_test = "tests/parity/test_bound_scaling_factors.py::test_first_step_uses_the_part_of_the_box_that_is_left"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with the formula through numpy (BSD-3-Clause)."
+notes = """
+Used by the solver trf, and by auto where it does not choose varpro. Only the idea of the scaling \
+is taken from the paper: the iteration is the projected Levenberg-Marquardt method, not a \
+trust-region reflective method. Unlike in the paper, the distance to the bound is divided by the \
+width of the box, and the factor is 1 for a parameter with one bound only. The factor also enters \
+the gtol test of lm, geodesic, dogleg and newton-cg, see entry cosine-stop, and, through a second \
+copy of the function in projected.rs, that of bounded variable projection. The oracle solves the \
+damped system with the factors of the formula and compares the first step of a fit; \
+test_a_fit_that_needs_the_factors compares two whole fits with SciPy least_squares, method trf. \
+The factors do not depend on the scale of a parameter; \
+test_the_factors_do_not_depend_on_the_parameter_scale checks that on the first step."""
+variants = ["Solver::Trf", "Solver::Auto"]
+
+[[method]]
+id = "reflection-at-bounds"
+title = "Mirror image of a trial point that lies outside of the box"
+reference = """
+No literature reference: a rule of this project, described in the documentation of the module."""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-solver/src/lm_problem.rs::reflect_into_bounds"
+oracle_test = "crates/spectrafit-solver/src/lm_problem.rs::tests::reflect_overshoot_upper"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+The way the solvers lm-legacy, dogleg and newton-cg keep to the bounds. The other solvers \
+project."""
+
+[[method]]
+id = "geodesic-acceleration"
+title = "Second-order correction of the Levenberg-Marquardt step"
+reference = """
+M. K. Transtrum, J. P. Sethna, "Geodesic acceleration and the small-curvature approximation for \
+nonlinear least squares", arXiv:1207.4999 (2012)"""
+doi = "10.48550/arXiv.1207.4999"
+reference_status = "verified"
+implementation = "crates/spectrafit-levenberg-marquardt/src/driver.rs::geodesic_augment"
+oracle_test = "crates/spectrafit-levenberg-marquardt/tests/step_references.rs::the_acceleration_of_two_parameters_is_exact"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are exact fractions."
+notes = """
+The second directional derivative is a finite difference, and the correction is used only while \
+it is small against the step. The oracle has the corrected step of a quadratic model as exact \
+fractions. geodesic_speeds_up_sloppy_two_exponential checks a whole fit against the known pair of \
+rates behind noise-free data."""
+variants = ["Solver::Geodesic"]
+
+[[method]]
+id = "trust-region-loop"
+title = "Outer loop of the trust-region solvers"
+reference = "J. Nocedal, S. J. Wright, Numerical Optimization, 2nd ed., Springer (2006)"
+doi = "10.1007/978-0-387-40065-5"
+reference_status = "verified"
+implementation = "crates/spectrafit-trust-region/src/driver.rs::minimize_tr"
+oracle_test = "crates/spectrafit-trust-region/src/tests.rs::gauss_newton_converges_to_normal_equations_solution"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+Used by dogleg and newton-cg. The oracle is the solution of a small linear problem as fractions. \
+It starts with a radius so large that the rule for the radius plays no part. That rule has tests \
+of its own, by the known factors 1/4 and 2: radius_shrinks_by_quarter_on_rejected_steps and \
+radius_doubles_on_good_boundary_steps."""
+extra_files = [
+    "crates/spectrafit-trust-region/src/lib.rs",
+    "crates/spectrafit-trust-region/src/problem.rs",
+    "crates/spectrafit-trust-region/src/progress.rs",
+    "crates/spectrafit-trust-region/src/report.rs",
+    "crates/spectrafit-trust-region/src/step.rs",
+]
+
+[[method]]
+id = "cosine-stop"
+title = "First-order stop by the largest column cosine"
+reference = """
+J. J. Moré, B. S. Garbow, K. E. Hillstrom, User Guide for MINPACK-1, Argonne National Laboratory \
+report ANL-80-74 (1980)"""
+doi = "10.2172/6997568"
+reference_status = "verified"
+implementation = "crates/spectrafit-trust-region/src/optimality.rs::scaled_cosine_optimality"
+oracle_test = "crates/spectrafit-trust-region/src/tests.rs::the_cosine_measure_is_the_largest_column_cosine"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+The gtol test of MINPACK, with the scaling factors of the bounds in front. The report number \
+ANL-80-74 is not in the record of the DOI."""
+
+[[method]]
+id = "dogleg"
+title = "Powell's dogleg step"
+reference = """
+M. J. D. Powell, "A new algorithm for unconstrained optimization", in Nonlinear Programming, \
+Academic Press, 31-65 (1970)"""
+doi = "10.1016/B978-0-12-597050-1.50006-3"
+reference_status = "verified"
+implementation = "crates/spectrafit-dogleg/src/step.rs::DoglegStep::solve"
+oracle_test = "crates/spectrafit-dogleg/tests/step_references.rs::a_middle_radius_ends_on_the_second_leg"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values follow from closed forms."
+notes = """
+The oracle has steps between the Cauchy and the Gauss-Newton point in closed form. Other tests of \
+the same file have the steps along the gradient, inside of the region and with dependent columns; \
+test_trust_region_step_equals_scipy compares the first step of a fit with SciPy."""
+extra_files = [
+    "crates/spectrafit-dogleg/src/driver.rs",
+    "crates/spectrafit-dogleg/src/lib.rs",
+    "crates/spectrafit-dogleg/src/problem.rs",
+]
+variants = ["Solver::Dogleg"]
+
+[[method]]
+id = "steihaug-newton-cg"
+title = "Truncated conjugate gradients in a trust region"
+reference = """
+T. Steihaug, "The conjugate gradient method and trust regions in large scale optimization", SIAM \
+Journal on Numerical Analysis 20, 626-637 (1983)"""
+doi = "10.1137/0720042"
+reference_status = "verified"
+implementation = "crates/spectrafit-newton-cg/src/step.rs::SteihaugStep::solve"
+oracle_test = "crates/spectrafit-newton-cg/tests/step_references.rs::a_step_that_leaves_the_region_ends_on_the_boundary"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values follow from closed forms."
+notes = """
+Works on the Gauss-Newton matrix, through products with the Jacobian. The same step was found by \
+Toint (1981). The limit of the inner iteration is that of Nocedal and Wright (2006, \
+doi:10.1007/978-0-387-40065-5) with the gradient taken relative to the residuals, a choice of \
+this project; the_forcing_term_is_relative_to_the_residual_norm checks it. The oracle has \
+steps that end on the boundary in closed form, on each line of the path; \
+test_trust_region_step_equals_scipy compares the first step of a fit with SciPy."""
+extra_files = [
+    "crates/spectrafit-newton-cg/src/driver.rs",
+    "crates/spectrafit-newton-cg/src/lib.rs",
+    "crates/spectrafit-newton-cg/src/problem.rs",
+]
+variants = ["Solver::NewtonCg"]
+
+[[method]]
+id = "variable-projection"
+title = "Variable projection without bounds, Kaufman's Jacobian"
+reference = """
+L. Kaufman, "A variable projection method for solving separable nonlinear least squares \
+problems", BIT 15, 49-57 (1975)"""
+doi = "10.1007/bf01932995"
+reference_status = "verified"
+implementation = "crates/spectrafit-varpro/src/solver.rs::solve_separable_problem"
+oracle_test = "tests/parity/test_varpro_background_scipy.py::test_background_matches_scipy"
+licence = "MIT, own code around the crates varpro and levenberg-marquardt (both MIT)."
+oracle_licence = "MIT, own test; compares with SciPy (BSD-3-Clause)."
+notes = """
+Variable projection is due to Golub and Pereyra (1973, doi:10.1137/0710036). The iteration is \
+that of the crate varpro."""
+extra_files = [
+    "crates/spectrafit-varpro/src/lib.rs",
+    "crates/spectrafit-varpro/src/model.rs",
+]
+variants = ["Solver::Varpro"]
+
+[[method]]
+id = "variable-projection-bounded"
+title = "Variable projection with bounds, full Jacobian"
+reference = """
+G. H. Golub, V. Pereyra, "The differentiation of pseudo-inverses and nonlinear least squares \
+problems whose variables separate", SIAM Journal on Numerical Analysis 10, 413-432 (1973)"""
+doi = "10.1137/0710036"
+reference_status = "verified"
+implementation = "crates/spectrafit-varpro/src/projected.rs::ProjectedProblem::projected_jacobian"
+oracle_test = "crates/spectrafit-solver/tests/varpro_bounds.rs::bounded_varpro_matches_the_scipy_oracle"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with SciPy (BSD-3-Clause)."
+notes = """
+Runs with a finite bound, and also without one for a graph with ties, nodes of single datasets or a \
+kinetic_species node, and with a ridge or a budget. \
+The linear parameters come from entry bvls, and one held on its bound counts as fixed in the \
+Jacobian. The outer iteration is entry levenberg-marquardt. The oracle is a stored fixture of \
+SciPy least_squares with method trf."""
+
+[[method]]
+id = "pchip"
+title = "Monotone piecewise cubic interpolation of a measured curve"
+reference = """
+F. N. Fritsch, J. Butland, "A Method for Constructing Local Monotone Piecewise Cubic Interpolants", SIAM \
+Journal on Scientific and Statistical Computing 5(2), 300-304 (1984)"""
+doi = "10.1137/0905021"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/reference.rs::slopes"
+oracle_test = "crates/spectrafit-models/tests/reference_curve.rs::the_curve_is_the_one_of_scipy"
+licence = "MIT, own code from the published formulas."
+oracle_licence = "MIT, own test; the table comes from SciPy (BSD-3-Clause)."
+notes = """
+The curve of the model type reference. The slope at the two ends is the three-point formula of C. Moler, \
+Numerical Computing with MATLAB (SIAM, 2004), section 3.6, as in scipy.interpolate.PchipInterpolator. \
+The second derivative jumps at the points of the table. A point outside is an error unless the table \
+says that the cubic at its end goes on."""
+
+[[method]]
+id = "cross-correlation-start"
+title = "Start of a shift at the smallest weighted residual sum, by correlation"
+reference = """
+C. H. Knapp, G. C. Carter, "The generalized correlation method for estimation of time delay", IEEE Transactions on \
+Acoustics, Speech, and Signal Processing 24(4), 320-327 (1976)"""
+doi = "10.1109/TASSP.1976.1162830"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/align/search.rs::Search::find"
+oracle_test = "tests/unit/spectrafit_core/test_align_start.py::test_the_minimum_is_that_of_a_scan"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with a scan by least squares in NumPy and the interpolant of SciPy (BSD-3-Clause)."
+notes = """
+The residual sum of a factor times the curve plus a constant, both as the model bounds or fixes them, in closed form \
+from three correlations: the weights with the curve and with its square, and the weighted spectrum with the curve. For equal \
+weights and a free factor above 0 its smallest value is the maximum of the correlation divided by the square root of the sum of squares \
+of the curve over the points, both about their means when the constant is free. The plain correlation of that paper, without a prefilter, \
+has the same maximum only where that sum does not depend on the shift. The \
+correlations are formed by Fourier transform on steps set by the curve, and the lowest minima compared with the points as they are. \
+Where a few points have most of the weight, the scan uses capped weights, whose residual sum is a lower bound, and every shift this leaves \
+open is followed too. It only gives the start of a least-squares fit, whose shift \
+and standard error test_shift_and_error_match_scipy compares with SciPy (BSD-3-Clause). Each low minimum is followed to its bottom by \
+successive parabolic interpolation with golden section steps (R. P. Brent, Algorithms for Minimization Without Derivatives, 1973)."""
+
+[[method]]
+id = "nnls"
+title = "Non-negative least squares, and linear least squares in any box"
+reference = "C. L. Lawson, R. J. Hanson, Solving Least Squares Problems, SIAM (1995), chapter 23"
+doi = "10.1137/1.9781611971217"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/linear.rs::solve"
+oracle_test = "crates/spectrafit-solver/tests/nnls.rs::nnls_matches_scipy"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with SciPy (BSD-3-Clause)."
+notes = """
+The solver nnls. The minimum in the box comes from entry bvls, which contains the non-negative case. Used only \
+where the curve is linear in every free and tied parameter. The bounds are those of the \
+free parameters; an answer that breaks a bound of a tied one is refused."""
+variants = ["Solver::Nnls"]
+
+[[method]]
+id = "bvls"
+title = "Linear least squares with bounds on the variables"
+reference = """
+P. B. Stark, R. L. Parker, "Bounded-variable least-squares: an algorithm and applications", \
+Computational Statistics 10, 129-141 (1995)"""
+doi = ""
+reference_status = "unverified"
+implementation = "crates/spectrafit-varpro/src/bvls.rs::bvls"
+oracle_test = "crates/spectrafit-varpro/src/bvls.rs::tests::matches_scipy_on_the_fixed_seed_corpus"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with SciPy (BSD-3-Clause)."
+notes = """
+A search in Crossref found no DOI, and the reference is not checked. The oracle is a stored \
+fixture of SciPy lsq_linear and nnls. Within variable projection the search starts from the \
+bounds that were active before."""
+
+[[method]]
+id = "truncated-svd"
+title = "Minimum-norm linear least squares by a truncated SVD"
+reference = "Å. Björck, Numerical Methods for Least Squares Problems, SIAM (1996)"
+doi = "10.1137/1.9781611971484"
+reference_status = "verified"
+implementation = "crates/spectrafit-varpro/src/lstsq.rs::truncated_svd"
+oracle_test = "crates/spectrafit-varpro/src/lstsq.rs::tests::half_ulp_min_norm_solve_matches_the_reference"
+licence = "MIT, own code."
+oracle_licence = """
+MIT, own test; stored values of numpy.linalg.lstsq (NumPy and LAPACK, both BSD-3-Clause)."""
+notes = """
+With bounds it solves for the linear parameters inside of entry bvls, and its factors serve the \
+Jacobian of entry variable-projection-bounded. Without bounds it is used only when there is no \
+nonlinear parameter; otherwise the solver of the crate varpro does that part."""
+
+[[method]]
+id = "staged-global-fit"
+title = "Fit of several datasets in two stages"
+reference = "No literature reference: a sequence of two fits, chosen by this project."
+doi = ""
+reference_status = "no-doi"
+implementation = "python/spectrafit_core/graph.py::GlobalFitGraph::fit_all_slices"
+oracle_test = """
+tests/unit/spectrafit_core/test_global_fit.py::test_fit_all_slices_with_globals_returns_per_slice_results"""
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are those behind simulated data."
+notes = """
+The first stage fits the shared nodes to all datasets together, without the nodes of the single \
+datasets; the second fixes these values and fits the other nodes to each dataset alone. So the \
+shared values can be biased by what the first stage leaves out, and the errors of the second stage \
+do not contain the uncertainty of the fixed values. The oracle is the truth behind simulated data, \
+with a wide tolerance."""
+
+[[method]]
+id = "differential-evolution"
+title = "Differential evolution, rand/1/bin, with local refinement"
+reference = """
+R. Storn, K. Price, "Differential evolution - a simple and efficient heuristic for global \
+optimization over continuous spaces", Journal of Global Optimization 11, 341-359 (1997)"""
+doi = "10.1023/A:1008202821328"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/global.rs::run_de_evolution"
+oracle_test = "tests/unit/spectrafit_core/test_global_search_options.py::test_the_search_takes_the_steps_of_its_numpy_model"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with a model of the search written with NumPy (BSD-3-Clause)."
+notes = """
+The oracle follows the same draws for 15 generations. A Rust test finds the known truth behind noise-free \
+data, at one seed. Choices of this project: the range searched for a parameter without \
+bounds, which fallback_bounds takes from the data; the stop after five generations in a row \
+without a relative gain, not before 20 generations or a tenth of the allowed number; the \
+refinement of several of the best members, a second one where the first ends on an edge of that \
+range; the refinement of the start values of the caller; and the choice among the refinements."""
+variants = ["Solver::Global"]
+
+[[method]]
+id = "differential-evolution-generational"
+title = "Differential evolution, rand/1/bin, with one selection per generation"
+reference = """
+R. Storn, K. Price, "Differential evolution - a simple and efficient heuristic for global \
+optimization over continuous spaces", Journal of Global Optimization 11, 341-359 (1997)"""
+doi = "10.1023/A:1008202821328"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/global.rs::select"
+oracle_test = "tests/unit/spectrafit_core/test_global_search_options.py::test_the_search_takes_the_steps_of_its_numpy_model"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with a model of the search written with NumPy (BSD-3-Clause)."
+notes = """
+On request (de_update). All trials of a generation are drawn from the population before it, so they can be \
+evaluated in parallel; draws and selection stay on one thread. The range of the search, its stop and its \
+refinements are those of the entry differential-evolution, whose default update replaces a candidate at once."""
+
+[[method]]
+id = "distinct-search-minima"
+title = "Distinct minima among the refinements of a global search"
+reference = """
+No literature reference: a rule of this project, described in the documentation of the module."""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-solver/src/minima.rs::distinct"
+oracle_test = "tests/unit/spectrafit_core/test_global_search_options.py::test_both_namings_of_two_equal_peaks_are_returned"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with a sum of squares from NumPy (BSD-3-Clause)."
+notes = """
+Two ends are one minimum when no free parameter differs by more than a tenth of its standard error. The \
+oracle is a symmetry: two peaks with equal bounds have two minima with the same chi2. A list does not \
+show that there are no others: for that model the search found both for 396 of 400 seeds."""
+
+[[method]]
+id = "profiled-deviance"
+title = "Cost of the global search with unknown noise scales"
+reference = """
+S. A. Murphy, A. W. van der Vaart, "On profile likelihood", Journal of the American Statistical \
+Association 95, 449-465 (2000)"""
+doi = "10.1080/01621459.2000.10474219"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/lm_problem.rs::WeightedObjective::profiled_cost"
+oracle_test = "crates/spectrafit-solver/src/global.rs::tests::the_search_cost_with_estimated_scales_is_half_the_deviance"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+Half the Gaussian deviance, with the noise scale of each dataset without sigma at the value that \
+maximises the likelihood. The reference is a general one for the profile likelihood; the source \
+code names none. The oracle is one value of a constant model. The statistics of the result use \
+the same formula through a function of their own, deviance in statistics.rs."""
+
+[[method]]
+id = "multistart"
+title = "Local fits from a list of start points"
+reference = "No literature reference: the same local fit from each start point the caller gives."
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-solver/src/multistart.rs::fit_multistart"
+oracle_test = "tests/parity/test_multistart_scipy.py::test_every_row_is_the_minimum_scipy_finds_from_its_start"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with SciPy (BSD-3-Clause)."
+notes = """
+The oracle is SciPy least_squares from the same twelve starts, on data with three minima. \
+rows_are_in_start_order_and_equal_single_fits shows that each row equals the single fit from the same \
+start, bit for bit. No start point is chosen or left out by the method."""
+
+[[method]]
+id = "irls"
+title = "Robust fit by iteratively reweighted least squares"
+reference = """
+P. W. Holland, R. E. Welsch, "Robust regression using iteratively reweighted least-squares", \
+Communications in Statistics - Theory and Methods 6, 813-827 (1977)"""
+doi = "10.1080/03610927708827533"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/irls.rs::solve_irls_with"
+oracle_test = "crates/spectrafit-solver/src/irls.rs::tests::irls_recovers_gaussian_with_outlier"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+The oracle is the known truth of noise-free data with outliers, which the bisquare weight sets to \
+zero. Entry robust-scale-per-source compares with an independent M-estimator in NumPy; no comparison with \
+another robust regression program exists. The loop ends when the weights \
+settle. Success also needs a stationary end point at the final weights. If the loop ends before \
+the weights settle, the end point of the pass before must be stationary too, or one more pass \
+confirm the last one. This is a rule of this project."""
+variants = ["Solver::Irls"]
+
+[[method]]
+id = "huber-weight"
+title = "Huber's weight function"
+reference = """
+P. J. Huber, "Robust estimation of a location parameter", Annals of Mathematical Statistics 35, \
+73-101 (1964)"""
+doi = "10.1214/aoms/1177703732"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/irls.rs::WeightFn::weight"
+oracle_test = "crates/spectrafit-solver/src/irls.rs::tests::psi_and_psi_prime_at_known_points"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+The oracle has the values of psi and its derivative, which have code of their own. The link to \
+the weight, psi(u) = u w(u), is checked by psi_is_weight_times_residual."""
+variants = ["WeightFn::Huber"]
+
+[[method]]
+id = "bisquare-weight"
+title = "Tukey's bisquare weight function"
+reference = """
+A. E. Beaton, J. W. Tukey, "The fitting of power series, meaning polynomials, illustrated on \
+band-spectroscopic data", Technometrics 16, 147-185 (1974)"""
+doi = "10.1080/00401706.1974.10489171"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/irls.rs::WeightFn::weight"
+oracle_test = "crates/spectrafit-solver/src/irls.rs::tests::psi_and_psi_prime_at_known_points"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+The oracle has the values of psi and its derivative, which have code of their own. The link to \
+the weight, psi(u) = u w(u), is checked by psi_is_weight_times_residual."""
+variants = ["WeightFn::Bisquare"]
+
+[[method]]
+id = "cauchy-weight"
+title = "Cauchy weight function"
+reference = """
+P. W. Holland, R. E. Welsch, "Robust regression using iteratively reweighted least-squares", \
+Communications in Statistics - Theory and Methods 6, 813-827 (1977)"""
+doi = "10.1080/03610927708827533"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/irls.rs::WeightFn::weight"
+oracle_test = "crates/spectrafit-solver/src/irls.rs::tests::psi_and_psi_prime_at_known_points"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+The oracle has the values of psi and its derivative; psi is computed as u w(u) from the weight."""
+variants = ["WeightFn::Cauchy"]
+
+[[method]]
+id = "mad-scale"
+title = "Robust scale from the median of the absolute residuals"
+reference = """
+F. R. Hampel, "The influence curve and its role in robust estimation", Journal of the American \
+Statistical Association 69, 383-393 (1974)"""
+doi = "10.1080/01621459.1974.10482962"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/irls.rs::mad_scale"
+oracle_test = "crates/spectrafit-solver/src/irls.rs::tests::mad_scale_odd_length_uses_middle_element"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = "The median of |r| over 0.6745, taken about zero and not about the median of the residuals."
+
+[[method]]
+id = "robust-scale-per-source"
+title = "Robust fit with a noise scale for each source of noise"
+reference = "P. J. Huber, Robust Statistics, Wiley (1981)"
+doi = "10.1002/0471725250"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/robust_noise.rs::at_end_point"
+oracle_test = "tests/regression/test_irls_noise_sources.py::test_values_and_errors_are_those_of_an_independent_m_estimator"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; an M-estimator written with NumPy (BSD-3-Clause)."
+notes = """
+Residuals over sigma share one scale that acts on the weights alone; each dataset without sigma has the \
+MAD scale of its residuals times sqrt(n / redundancy). The reference gives the estimating equations and \
+the covariance for one scale. The sum over several sources is derived to first order in this project, as \
+is the choice to leave the scale of the given errors out of the covariance and to share the information \
+of their source out by the robust weights. In a simulation of 4000 \
+spectra per case, two standard errors hold the true value in 93 to 97 % with at most 5 % outliers on both sides. With \
+20 % outliers the errors of parameters that rest on given sigma are too small."""
+
+[[method]]
+id = "exact-fit-collapse"
+title = "Detection of an exact robust fit"
+reference = "P. J. Rousseeuw, A. M. Leroy, Robust Regression and Outlier Detection, Wiley (1987)"
+doi = "10.1002/0471725382"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/irls.rs::RobustLoss::standardised"
+oracle_test = "crates/spectrafit-solver/src/irls.rs::tests::the_scale_collapses_at_the_rms_ratio_and_not_one_ulp_above"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the limit is worked out from the formula."
+notes = """
+When more than half of the points lie on the model, the robust scale vanishes and no standard \
+error is given. From the reference comes this property; the two limits, 1e-12 of the range of the \
+data and 1e-6 of the root mean square of the residuals, are choices of this project. The oracle \
+checks that the decision follows the second limit to the last bit; \
+the_scale_collapses_at_the_threshold_and_not_one_ulp_above does so for the first. No independent \
+source for the limits exists, and the tests take them from the code: another value would pass."""
+
+[[method]]
+id = "robust-covariance"
+title = "Covariance of a robust fit"
+reference = "P. J. Huber, Robust Statistics, Wiley (1981)"
+doi = "10.1002/0471725250"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/covariance.rs::robust_factor"
+oracle_test = "tests/unit/spectrafit_core/test_irls_stderr.py::test_irls_without_sigma_reports_huber_covariance"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the formula written out with NumPy (BSD-3-Clause)."
+notes = """
+See also Street, Carroll and Ruppert (1988, doi:10.1080/00031305.1988.10475548). Another test \
+compares the standard errors with their spread over simulated data."""
+
+[[method]]
+id = "covariance-svd"
+title = "Covariance and rank from an SVD of the scaled Jacobian"
+reference = "Å. Björck, Numerical Methods for Least Squares Problems, SIAM (1996)"
+doi = "10.1137/1.9781611971484"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/covariance.rs::jacobian_covariance_of"
+oracle_test = "tests/regression/test_nist_stderr_lre.py::test_stderr_log_relative_error_is_at_least_four"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; NIST StRD certified values, a work of the US government."
+notes = """
+The columns are scaled to norm 1 first (van der Sluis 1969, doi:10.1007/BF02165096), and sums of \
+squares are formed after division by the largest entry, against overflow. Directions that the \
+data do not determine are left out, see entry identifiability-scan."""
+
+[[method]]
+id = "identifiability-scan"
+title = "Parameters that the data do not determine"
+reference = """
+G. Golub, V. Klema, S. C. Peters, "Rules and software for detecting rank degeneracy", Journal of \
+Econometrics 12, 41-48 (1980)"""
+doi = "10.1016/0304-4076(80)90051-2"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/covariance.rs::is_null_direction"
+oracle_test = "crates/spectrafit-solver/src/covariance.rs::tests::null_direction_names_the_collinear_columns_whatever_their_units"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+Small singular values of the scaled Jacobian mark undetermined directions, and a parameter with a \
+share in one gets no standard error; one whose standard error is above 2^26 times its size is \
+named too. The reference is a general one for the rank from singular values. The limits are \
+choices of this project. The oracle has a pair of proportional columns and closed forms of the \
+variances; a_null_space_share_above_rounding_withholds_the_stderr checks the limit of the share."""
+
+[[method]]
+id = "redundancies"
+title = "Points left over for the noise scale of each dataset"
+reference = """
+D. C. Hoaglin, R. E. Welsch, "The hat matrix in regression and ANOVA", The American Statistician \
+32, 17-22 (1978)"""
+doi = "10.1080/00031305.1978.10479237"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/covariance.rs::redundancies"
+oracle_test = "crates/spectrafit-solver/src/covariance.rs::tests::redundancies_are_the_points_less_their_leverages"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+The number of points less the sum of their leverages, the diagonal of the hat matrix. The use for \
+variance components is credited in the source code to Förstner (1979), without a title; a search \
+in Crossref did not find that work, so the reference is one for the leverages. The oracle writes \
+the leverages of two columns in closed form. Used by entry noise-scale-per-dataset."""
+
+[[method]]
+id = "condition-number"
+title = "Square of the condition number of the Jacobian"
+reference = "Å. Björck, Numerical Methods for Least Squares Problems, SIAM (1996)"
+doi = "10.1137/1.9781611971484"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/postfit.rs::faer_condition_number"
+oracle_test = "tests/parity/test_covariance_doublet_decimal.py::test_doublet_covariance_and_condition_number"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with the singular values of NumPy (BSD-3-Clause)."
+notes = """
+From the singular values of the Jacobian itself, not of the normal matrix, in which small ones \
+are lost to rounding. The Jacobian has a value for each free parameter in the units the solver \
+works in; there is no number where its rank is not full."""
+
+[[method]]
+id = "stationarity"
+title = "Check that a fit ends at a stationary point of the bounded problem"
+reference = """
+D. P. Bertsekas, "Projected Newton methods for optimization problems with simple constraints", \
+SIAM Journal on Control and Optimization 20, 221-246 (1982)"""
+doi = "10.1137/0320018"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/postfit.rs::gauss_newton_decrease"
+oracle_test = "crates/spectrafit-solver/tests/stationarity_record.rs::record_equals_the_closed_form_projection_short_of_the_minimum"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+Measures by how much an undamped Gauss-Newton step could still lower the cost, relative to the \
+cost. From the paper comes the set of parameters held on their bounds. The source code credits \
+the measure to Dennis and Schnabel (1996, doi:10.1137/1.9781611971200, chapter 10); the chapter \
+was not read for this entry. The limit is a choice of this project, and so are the rules that a \
+residual at rounding level counts as stationary and that columns without effect are left out. With a \
+ridge, see entry varpro-ridge, the penalty is part of the cost."""
+
+[[method]]
+id = "off-domain-guard"
+title = "Refusal of a fit whose parameters ran far outside of the data"
+reference = """
+No literature reference: a rule of this project, described in the documentation of the module."""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-solver/src/postfit.rs::detect_off_domain"
+oracle_test = "crates/spectrafit-solver/src/postfit.rs::tests::off_domain_guard_flags_runaway_but_not_well_posed_fits"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+A heuristic. The test has clear cases on either side. A second rule in apply_postfit_guards \
+refuses a fit that explains nothing, R^2 at most 1e-6, and has a peak whose amplitude is below \
+1 percent of the data; degenerate_peak_collapse_is_flagged_unsuccessful has a case of it. Where \
+the model is linear in everything that moves and no noise level is estimated per dataset, an \
+amplitude of 0 can be the best fit and R^2 has to be below -1e-6. A curve that agrees with the data to \
+rounding is not refused."""
+
+[[method]]
+id = "lost-dataset"
+title = "Refusal of a joint fit that lost one of its datasets"
+reference = """
+No literature reference: a rule of this project, described in the documentation of the module."""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-solver/src/lost_dataset.rs::refuse"
+oracle_test = "crates/spectrafit-solver/tests/lost_dataset.rs::a_lost_peak_in_one_dataset_fails_the_joint_fit"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected verdicts follow from the simulated curves."
+notes = """
+A heuristic. The test knows which dataset was simulated with a peak that the fit misses; no other program gives the answer. A dataset is lost when its curve explains nothing within \
+it, R^2 at most 1e-6, its residuals are correlated from point to point, and it has a nonlinear parameter that no other \
+dataset determines. The correlation takes about 20 points. A lost peak in a dataset with a background of its own is \
+mostly not found, since R^2 is above the limit there. crates/spectrafit-solver/tests/lost_dataset.rs has \
+cases on either side."""
+
+[[method]]
+id = "flat-region"
+title = "Refusal of an end point at which the model reacts to no free parameter"
+reference = """
+No literature reference: a rule of this project, described in the documentation of the module."""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-solver/src/flat_region.rs::refuse"
+oracle_test = "tests/unit/spectrafit_core/test_termination.py::test_an_amplitude_that_ends_at_zero_stays_a_success"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected value follows from symmetry."
+notes = """
+Every free column of the exact Jacobian, times the larger of the start and the end value of its \
+parameter, has to be at most the rounding error of the norm of the residuals. A parameter held at \
+a bound counts with at least the size of the data. The oracle covers the side that has to stay a \
+success: the best amplitude of an even peak on odd data is 0. The refused side is checked with \
+peaks far outside of the data. Starts at the edge of that region are not refused."""
+
+[[method]]
+id = "lost-peak"
+title = "Refusal of a fit that explains nothing and whose peak is flat at every sample"
+reference = """
+No literature reference: a rule of this project, described in the documentation of the module."""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-solver/src/lost_peak.rs::refuse"
+oracle_test = "tests/unit/spectrafit_core/test_termination.py::test_a_peak_that_is_flat_at_the_samples_is_no_success"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the data hold a clear peak, which the refused fits miss."
+notes = """
+Covers a width that ran to zero between two samples and a position that left the data, where the \
+height looks right. The limits are those of the rule on the height: R^2 at most 1e-6 and a curve below \
+1 percent of the data. It does not apply where the model is linear in everything that moves and no \
+noise level is estimated per dataset."""
+
+[[method]]
+id = "tied-standard-errors"
+title = "Standard errors of tied parameters"
+reference = """
+G. W. Oehlert, "A note on the delta method", The American Statistician 46, 27-29 (1992)"""
+doi = "10.1080/00031305.1992.10475842"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/tied_stderr.rs::quadratic_form_stderr"
+oracle_test = "tests/regression/test_nist_stderr_lre.py::test_eckerle4_b1_derived_stderr_lre"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; NIST StRD certified values, a work of the US government."
+notes = "First-order propagation with the full covariance matrix."
+
+[[method]]
+id = "bands"
+title = "Confidence and prediction bands of a fitted curve"
+reference = """
+G. W. Oehlert, "A note on the delta method", The American Statistician 46, 27-29 (1992)"""
+doi = "10.1080/00031305.1992.10475842"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/bands.rs::bands"
+oracle_test = "tests/unit/spectrafit_core/test_bands_coverage.py::test_a_line_has_the_band_of_its_closed_form"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; closed form of a straight line, written with NumPy (BSD-3-Clause)."
+notes = """
+First-order propagation of the covariance to the curve, with exact derivatives, and the quantile of \
+the t or the normal distribution, see entry noise-scale-per-dataset for the noise of a dataset. \
+Pointwise, not simultaneous. A simulation of 1000 fits checks the coverage, and SciPy the quantiles."""
+extra_files = ["python/spectrafit_core/bands.py"]
+
+[[method]]
+id = "leverage"
+title = "Leverages of the points of a fit"
+reference = """
+R. D. Cook, "Detection of Influential Observation in Linear Regression", Technometrics 19, 15-18 \
+(1977)"""
+doi = "10.1080/00401706.1977.10489493"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/covariance.rs::leverages"
+oracle_test = "tests/unit/spectrafit_core/test_leverage.py::test_a_line_has_the_leverages_of_its_qr_factor"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with a QR factor from NumPy (BSD-3-Clause)."
+notes = """
+The diagonal of the hat matrix of the weighted Jacobian at the solution, from its singular value \
+decomposition and one QR step. For a curved model it is that of the linearised one. Cook's distance is \
+left to the caller; one test ranks an outlier by it."""
+extra_files = ["crates/spectrafit-solver/src/leverage.rs"]
+
+[[method]]
+id = "numerical-rank"
+title = "Number of parameters that the data determine"
+reference = """
+G. W. Stewart, "Rank degeneracy", SIAM Journal on Scientific and Statistical Computing 5, 403-413 \
+(1984)"""
+doi = "10.1137/0905030"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/covariance.rs::jacobian_covariance_of"
+oracle_test = "tests/unit/spectrafit_core/test_numerical_rank.py::test_the_rank_drops_at_the_stated_limit"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the singular values of two unit columns in closed form."
+notes = """
+Counts the singular values of the Jacobian with columns of norm 1, see entry covariance-svd, that \
+are above a limit. The limit, 2^10 times the number of parameters times the rounding unit, and \
+the rule that a parameter on a bound counts as determined are choices of this project. The limit is meant for \
+exact derivatives; those from finite differences carry a larger error."""
+
+[[method]]
+id = "requested-derived-errors"
+title = "Standard errors of quantities defined by the user"
+reference = """
+J. M. Ver Hoef, "Who invented the delta method?", The American Statistician 66, 124-127 (2012)"""
+doi = "10.1080/00031305.2012.687494"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/derived.rs::requested"
+oracle_test = "tests/unit/spectrafit_core/test_requested_derived.py::test_values_and_errors_match_an_independent_propagation"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with the package uncertainties (BSD-3-Clause)."
+notes = """
+First-order propagation with the full covariance matrix. The gradient of the expression is exact, \
+by reverse differentiation, and goes through ties and through other derived quantities."""
+extra_files = ["crates/spectrafit-graph/src/derived.rs"]
+
+[[method]]
+id = "noise-scale-per-dataset"
+title = "Noise scale of each dataset without sigma"
+reference = """
+H. D. Patterson, R. Thompson, "Recovery of inter-block information when block sizes are \
+unequal", Biometrika 58, 545-554 (1971)"""
+doi = "10.1093/biomet/58.3.545"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/noise_scale.rs::settle"
+oracle_test = "crates/spectrafit-solver/tests/noise_scale.rs::every_solver_agrees_with_the_line_fitted_by_hand"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+Restricted maximum likelihood, exact for a linear model and to first order for others. The oracle \
+solves the normal equations of a line on its own. The limits for refusals and warnings come from \
+simulations of this project. A dataset that is fitted to 1e-12 of its range or to rounding is \
+refused, a rule of this project. The spare points come from entry redundancies."""
+
+[[method]]
+id = "finite-difference-jacobian"
+title = "Forward-difference Jacobian of the solvers"
+reference = """
+J. E. Dennis, R. B. Schnabel, Numerical Methods for Unconstrained Optimization and Nonlinear \
+Equations, SIAM (1996)"""
+doi = "10.1137/1.9781611971200"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/lm_problem.rs::LmProblem::fd_weighted_jacobian_rowmajor"
+oracle_test = "tests/unit/spectrafit_core/test_jacobian_mode.py::test_the_step_follows_the_width_and_not_the_position"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with the closed-form derivatives of the kernels."
+notes = """
+Used on request only, and for the test whether a tie has values beside a point. The step, \
+forward_step in numdiff.rs of the models crate, is the root of the rounding unit times the length \
+over which the kernel changes, longer where a tied value far from 0 is rounded after the step. A \
+step whose effect is lost in the rounding of the residuals is taken once more, at most eps^(-1/4) \
+times as long. The length in place of the size of the parameter, and the second step, are rules \
+of this project. Where a tie has no value after the step or a bound is in the way, the step goes \
+the other way; fd_jacobian_flips_step_direction_at_upper_bound checks that. The columns are shared out \
+over the threads and do not depend on their number, fd_jacobian_bitwise_across_pools checks that."""
+extra_files = ["crates/spectrafit-solver/src/finite_difference.rs"]
+
+[[method]]
+id = "hermitian-eigen-derivatives"
+title = "Derivatives of level sums and spectra of a Hermitian matrix"
+reference = """
+N. J. Higham, Functions of Matrices: Theory and Computation, SIAM (2008), chapter 3"""
+doi = "10.1137/1.9780898717778"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/eigh.rs::eigh"
+oracle_test = "tests/parity/test_eigen_derivatives.py::test_derivatives_at_degenerate_levels"
+licence = "MIT, own code; the decomposition is that of the faer crate (MIT)."
+oracle_licence = "MIT, own test; compares with values from mpmath (BSD-3-Clause)."
+notes = """
+Only sums over a cluster of close levels and spectra over all levels have derivatives; the method \
+is due to Daleckii and Krein (1965, doi:10.1090/trans2/047/01). Levels apart by at most \
+cluster_tau_rel times the Frobenius norm form a cluster, a choice of this project; inside of one \
+the divided difference is replaced by the derivative at the middle. The chapter was not checked \
+against the text."""
+extra_files = ["python/spectrafit_core/eigen.py"]
+
+[[method]]
+id = "central-difference"
+title = "Central difference of a kernel"
+reference = """
+J. E. Dennis, R. B. Schnabel, Numerical Methods for Unconstrained Optimization and Nonlinear \
+Equations, SIAM (1996)"""
+doi = "10.1137/1.9781611971200"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/numdiff.rs::finite_difference"
+oracle_test = "crates/spectrafit-models/tests/jacobian_self_consistency.rs::every_jacobian_matches_the_scaled_central_difference"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with the closed-form derivatives of the kernels."
+notes = """
+The step follows the length over which the kernel changes. This function is itself the check of \
+the kernels' derivatives, so each confirms the other."""
+
+[[method]]
+id = "richardson-check"
+title = "Check of derivatives by an extrapolated central difference"
+reference = """
+L. F. Richardson, "The approximate arithmetical solution by finite differences of physical \
+problems involving differential equations, with an application to the stresses in a masonry \
+dam", Philosophical Transactions of the Royal Society A 210, 307-357 (1911)"""
+doi = "10.1098/rsta.1911.0009"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/testing.rs::check_curve"
+oracle_test = "crates/spectrafit-models/src/testing/kernel_tests.rs::check_jvp_detects_sign_error"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+One step of extrapolation. The oracle is a kernel with a planted wrong sign; the tests of the \
+models show that right ones pass. The check of a whole graph uses the same function."""
+extra_files = [
+    "crates/spectrafit-graph/src/graph_jvp.rs",
+]
+
+[[method]]
+id = "splitmix64"
+title = "Random directions of the derivative check"
+reference = """
+G. L. Steele, D. Lea, C. H. Flood, "Fast splittable pseudorandom number generators", OOPSLA \
+2014, 453-472 (2014)"""
+doi = "10.1145/2660193.2660195"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/testing.rs::SplitMix64::next_u64"
+oracle_test = "crates/spectrafit-models/src/testing.rs::tests::splitmix64_matches_the_reference_sequence"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; first values of the reference implementation in C."
+notes = "Not used in a fit."
+
+[[method]]
+id = "tie-gradient"
+title = "Derivatives of tied parameters by reverse accumulation"
+reference = """
+A. Griewank, A. Walther, Evaluating Derivatives: Principles and Techniques of Algorithmic \
+Differentiation, 2nd ed., SIAM (2008)"""
+doi = "10.1137/1.9780898717761"
+reference_status = "verified"
+implementation = "crates/spectrafit-graph/src/tie_gradient.rs::value_and_partials"
+oracle_test = "crates/spectrafit-graph/src/tie_gradient_tests.rs::random_expressions_agree_with_forward_rules_and_differences"
+licence = "MIT, own code."
+oracle_licence = """
+MIT, own test; compares with forward rules written for the test and with differences."""
+notes = """
+Exact up to rounding. The products are kept with an exponent of their own, so that an \
+intermediate one cannot overflow."""
+extra_files = [
+    "crates/spectrafit-graph/src/expr.rs",
+]
+
+[[method]]
+id = "jacobian-assembly"
+title = "Jacobian of a graph by the chain rule"
+reference = """
+A. Griewank, A. Walther, Evaluating Derivatives: Principles and Techniques of Algorithmic \
+Differentiation, 2nd ed., SIAM (2008)"""
+doi = "10.1137/1.9780898717761"
+reference_status = "verified"
+implementation = "crates/spectrafit-graph/src/executor.rs::jacobian_tied_with"
+oracle_test = "crates/spectrafit-solver/src/tied_jacobian_tests.rs::tied_jacobian_matches_the_closed_form"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = "Sums the derivatives of the kernels over the nodes and through the ties."
+
+[[method]]
+id = "lcg64-mmix"
+title = "Random numbers of differential evolution"
+reference = """
+D. E. Knuth, The Art of Computer Programming, vol. 2, Seminumerical Algorithms, 3rd ed., \
+Addison-Wesley (1997)"""
+doi = ""
+reference_status = "unverified"
+implementation = "crates/spectrafit-solver/src/rng.rs::Lcg64MmixV1::next_f64"
+oracle_test = "crates/spectrafit-solver/src/rng.rs::tests::rng_golden_first_1000"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; values of a second implementation."
+notes = """
+Linear congruential generator modulo 2^64 with the constants of MMIX. A search in Crossref \
+found reviews of the book but no DOI of its own, and the reference is not checked. The highest 53 bits are used."""
+
+[[method]]
+id = "exp-gaussian-split"
+title = "Exponentially modified Gaussian without overflow"
+reference = """
+E. Grushka, "Characterization of exponentially modified Gaussian peaks in chromatography", \
+Analytical Chemistry 44, 1733-1738 (1972)"""
+doi = "10.1021/ac60319a011"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/emg.rs::ExpGaussian::eval"
+oracle_test = "crates/spectrafit-models/src/emg.rs::tests::extreme_tail_matches_mpmath_reference"
+licence = "MIT, own code; erfc comes from the crate libm (MIT)."
+oracle_licence = "MIT, own test; compares with values from mpmath (BSD-3-Clause)."
+notes = """
+The reference is for the line shape. The switch between erfc and erfcx (entry faddeeva) by the sign of \
+the argument is a choice of this project."""
+
+[[method]]
+id = "faddeeva"
+title = "Faddeeva function and its derivative"
+reference = """
+G. P. M. Poppe, C. M. J. Wijers, "More efficient computation of the complex error function", ACM \
+Transactions on Mathematical Software 16, 38-46 (1990)"""
+doi = "10.1145/77626.77629"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/faddeeva.rs::w"
+oracle_test = "crates/spectrafit-models/src/faddeeva.rs::tests::value_matches_mpmath"
+licence = """
+MIT. Port of the Faddeeva Package of S. G. Johnson (MIT), whose notice is in the file. The \
+derivative is own code."""
+oracle_licence = "MIT, own test; compares with values from mpmath (BSD-3-Clause)."
+notes = """
+A continued fraction for large arguments (Gautschi 1970, doi:10.1137/0707012; Poppe and Wijers) \
+and the sums of Algorithm 916 elsewhere (Zaghloul and Ali 2011, doi:10.1145/2049673.2049679). The \
+derivative w_with_derivative has its own test against mpmath, derivative_matches_mpmath. Real and \
+imaginary arguments use Chebyshev fits, among them erfcx. For many \
+points with one imaginary part, Line evaluates the same sums and the same fraction, the fraction as \
+numerator and denominator; a_line_matches_mpmath_at_every_reference_point checks it."""
+
+[[method]]
+id = "true-voigt"
+title = "Voigt profile through the Faddeeva function"
+reference = """
+G. P. M. Poppe, C. M. J. Wijers, "More efficient computation of the complex error function", ACM \
+Transactions on Mathematical Software 16, 38-46 (1990)"""
+doi = "10.1145/77626.77629"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/voigt_true.rs::TrueVoigt::eval"
+oracle_test = "tests/parity/test_true_voigt_mpmath_table.py::test_kernel_matches_mpmath_on_the_benchmark_cases"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with values from mpmath (BSD-3-Clause)."
+notes = "The profile is the real part of w, scaled to height 1. See entry faddeeva."
+
+[[method]]
+id = "pseudo-voigt"
+title = "Sum of a Gaussian and a Lorentzian in place of the Voigt profile"
+reference = """
+G. K. Wertheim, M. A. Butler, K. W. West, D. N. E. Buchanan, "Determination of the Gaussian and \
+Lorentzian content of experimental line shapes", Review of Scientific Instruments 45, 1369-1371 \
+(1974)"""
+doi = "10.1063/1.1686503"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/pseudo_voigt.rs::PseudoVoigt::eval"
+oracle_test = "tests/parity/test_kernel_parity.py::test_rust_kernel_matches_numpy"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the formula written out with NumPy (BSD-3-Clause)."
+notes = """
+The oracle checks the formula. How well it approximates a Voigt profile is not tested. Both \
+parts have the same sigma, which is not the same full width."""
+extra_files = [
+    "crates/spectrafit-models/src/voigt.rs",
+]
+
+[[method]]
+id = "derived-widths"
+title = "Area and full width at half maximum of a peak"
+reference = """
+J. E. Dennis, R. B. Schnabel, Numerical Methods for Unconstrained Optimization and Nonlinear \
+Equations, SIAM (1996)"""
+doi = "10.1137/1.9781611971200"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/derived.rs::derived"
+oracle_test = "crates/spectrafit-models/tests/derived_closed_forms.rs::derived_closed_forms_match_the_mpmath_reference"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with values from mpmath (BSD-3-Clause)."
+notes = """
+Closed forms where they exist. The widths of the pseudo-Voigt and Voigt profiles are roots, see \
+entry bracketed-newton."""
+
+[[method]]
+id = "bracketed-newton"
+title = "Root of a half-maximum equation in a bracket"
+reference = """
+J. E. Dennis, R. B. Schnabel, Numerical Methods for Unconstrained Optimization and Nonlinear \
+Equations, SIAM (1996)"""
+doi = "10.1137/1.9781611971200"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/derived.rs::bracketed_newton_steps"
+oracle_test = "crates/spectrafit-models/src/derived.rs::tests::newton_converges_fast_to_the_bisection_root"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with a bisection written for the test."
+notes = """
+Newton's method, with bisection where its step would leave the bracket. The reference is a \
+general one for Newton's method; the combination used here was written for this project. The \
+oracle is a plain bisection written for the test, and newton_overshoot_falls_back_to_bisection \
+has known roots."""
+
+[[method]]
+id = "derived-standard-errors"
+title = "Standard errors of area and width"
+reference = """
+G. W. Oehlert, "A note on the delta method", The American Statistician 46, 27-29 (1992)"""
+doi = "10.1080/00031305.1992.10475842"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/derived.rs::delta_stderr"
+oracle_test = "crates/spectrafit-solver/src/derived.rs::tests::stderr_uses_the_full_covariance"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+The oracle writes out the formula for the area of a Gaussian on the covariance the fit returns; \
+that covariance has its own entry. No standard error is given close to a point where the \
+quantity has a kink, at a distance chosen by this project."""
+
+[[method]]
+id = "residual-variance"
+title = "Residual variance and reduced chi-squared"
+reference = "Å. Björck, Numerical Methods for Least Squares Problems, SIAM (1996)"
+doi = "10.1137/1.9781611971484"
+reference_status = "verified"
+implementation = "crates/spectrafit-types/src/statistics.rs::FitStatistics::of_fit"
+oracle_test = "tests/unit/spectrafit_core/test_residual_variance.py::test_its_root_is_the_certified_residual_standard_deviation"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; NIST StRD certified values, a work of the US government."
+notes = "The residual sum of squares over the degrees of freedom."
+
+[[method]]
+id = "coefficient-of-determination"
+title = "Coefficient of determination"
+reference = """
+T. O. Kvålseth, "Cautionary note about R2", The American Statistician 39, 279-285 (1985)"""
+doi = "10.1080/00031305.1985.10479448"
+reference_status = "verified"
+implementation = "crates/spectrafit-types/src/statistics.rs::FitStatistics::of_fit"
+oracle_test = "crates/spectrafit-types/src/statistics.rs::tests::the_statistics_of_a_fit_follow_from_its_data"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = """
+One less the residual over the total sum of squares, without sigma and with one mean over all \
+datasets. It is 1 for constant data and can be negative."""
+
+[[method]]
+id = "akaike-criterion"
+title = "Akaike information criterion"
+reference = """
+H. Akaike, "A new look at the statistical model identification", IEEE Transactions on Automatic \
+Control 19, 716-723 (1974)"""
+doi = "10.1109/TAC.1974.1100705"
+reference_status = "verified"
+implementation = "crates/spectrafit-types/src/statistics.rs::FitStatistics::of_fit"
+oracle_test = "tests/regression/test_weighted_statistics.py::test_misra1a_with_a_constant_sigma"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; NIST StRD certified values, a work of the US government."
+notes = """
+Without the constant terms of the likelihood. The oracle covers data with sigma. Without sigma, \
+N ln(RSS/N) takes the place of chi-squared, which another test checks by hand values."""
+
+[[method]]
+id = "bayesian-criterion"
+title = "Bayesian information criterion"
+reference = """
+G. Schwarz, "Estimating the dimension of a model", Annals of Statistics 6, 461-464 (1978)"""
+doi = "10.1214/aos/1176344136"
+reference_status = "verified"
+implementation = "crates/spectrafit-types/src/statistics.rs::FitStatistics::of_fit"
+oracle_test = "tests/regression/test_weighted_statistics.py::test_misra1a_with_a_constant_sigma"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; NIST StRD certified values, a work of the US government."
+notes = """
+Without the constant terms of the likelihood. The oracle covers data with sigma. Without sigma, \
+N ln(RSS/N) takes the place of chi-squared, which another test checks by hand values."""
+
+[[method]]
+id = "unresolved-line"
+title = "Detection of a line narrower than the sampling"
+reference = """
+No literature reference: a rule of this project, described in the documentation of the module."""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-solver/src/resolution.rs::unresolved"
+oracle_test = "crates/spectrafit-solver/src/resolution.rs::tests::a_line_on_a_near_duplicate_pair_is_unresolved"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = "A heuristic, followed by one new start with a wider line."
+
+[[method]]
+id = "poorly-determined"
+title = "Warning for a standard error larger than the parameter's own size"
+reference = """
+No literature reference: a rule of this project, described in the documentation of the module."""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-solver/src/poorly_determined.rs::attach"
+oracle_test = "crates/spectrafit-solver/src/poorly_determined.rs::tests::a_parameter_is_named_above_its_size_only"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the expected values are worked out by hand."
+notes = "A heuristic; changes no number of the result."
+extra_files = [
+    "crates/spectrafit-models/src/reach.rs",
+]
+
+[[method]]
+id = "stiff-ode-bdf"
+title = "Stiff initial value problems: variable-order BDF"
+reference = """
+L. F. Shampine and M. W. Reichelt, "The MATLAB ODE Suite", SIAM Journal on Scientific Computing \
+18, 1-22 (1997)"""
+doi = "10.1137/S1064827594276424"
+reference_status = "verified"
+implementation = "crates/spectrafit-ode/src/solve.rs::solve"
+oracle_test = "crates/spectrafit-ode/tests/robertson.rs::robertson_vs_generated_reference"
+licence = """
+MIT, own code around the crate diffsol 0.14 (MIT; M. Robinson and A. Allmont, Journal of Open Source \
+Software 11, 9384 (2026), doi:10.21105/joss.09384), which holds the integrator."""
+oracle_licence = "MIT, own test; the table comes from SciPy (BSD-3-Clause)."
+notes = """
+Robertson's problem to t = 4e5: three SciPy programs (Radau, BDF, LSODA) agree within 1e-10, the crate within 1e-6 \
+of them. second_order.rs compares a second-order reaction with its closed form. Dense linear algebra. Time units \
+of 1e-15 and 1e15 are tested. A short pulse after a quiet stretch can be stepped over without an error. The crate is linked only with \
+the feature ode of spectrafit-core, which no wheel has. The model kinetic_ode solves its rate equations with it."""
+extra_files = [
+    "crates/spectrafit-ode/src/system.rs",
+    "crates/spectrafit-ode/src/options.rs",
+]
+
+[[method]]
+id = "ode-forward-sensitivities"
+title = "Forward sensitivities of an ODE solution"
+reference = """
+A. C. Hindmarsh, P. N. Brown, K. E. Grant, S. L. Lee, R. Serban, D. E. Shumaker and C. S. Woodward, "SUNDIALS", \
+ACM Transactions on Mathematical Software 31, 363-396 (2005)"""
+doi = "10.1145/1089014.1089020"
+reference_status = "verified"
+implementation = "crates/spectrafit-ode/src/solve.rs::solve_with_sensitivities"
+oracle_test = "crates/spectrafit-ode/tests/robertson.rs::robertson_sensitivities_vs_generated_reference"
+licence = "MIT, own code around the crate diffsol 0.14 (MIT). No code of SUNDIALS is used."
+oracle_licence = """
+MIT, own test; the table comes from SciPy (BSD-3-Clause) and is checked in its generator against 84 values printed by \
+an example of SUNDIALS (BSD-3-Clause)."""
+notes = """
+The variational equations are integrated with the state and take part in the error control, scaled by \
+max(|p|, 1) or by a scale the caller gives, which is needed where the usual size of a parameter is far above 1 and its value is \
+near zero (small_parameters.rs). The right-hand side and all derivative products come from the caller; a wrong one, the state \
+Jacobian included, gives wrong sensitivities without a message. The columns of the model kinetic_ode are these \
+sensitivities; crates/spectrafit-models/tests/kinetic_ode.rs compares them with closed forms and with differences of tight \
+solves."""
+extra_files = ["crates/spectrafit-models/src/kinetic_ode.rs"]
+
+[[method]]
+id = "pci-approx"
+title = "Line after post-collision interaction, closed approximate form"
+reference = """
+M. Yu. Kuchiev and S. A. Sheinerman, "Post-collision interaction in atomic processes", Soviet Physics Uspekhi 32, \
+569-587 (1989)"""
+doi = "10.1070/PU1989v032n07ABEH002731"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/pci.rs::PciApprox::eval"
+oracle_test = "crates/spectrafit-models/tests/shape_reference.rs::pci_matches_mpmath"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the table comes from mpmath (BSD-3-Clause)."
+notes = """
+Verified is the bibliographic record. The formula was not compared with the text of the paper: it was \
+rebuilt from the closed form in use for this line and from the condition that the amplitude is the area. The sign of the \
+asymmetry (above 0 moves the line to high x) is a choice. The factor S/sinh(pi S) is joined with the exponential against \
+overflow. The derivative by S is a series below a small S. G. B. Armen et al., Physical Review A 36, 5606-5614 (1987), \
+doi:10.1103/PhysRevA.36.5606, treats the same line in full."""
+
+[[method]]
+id = "miller-recurrence-erfc-integrals"
+title = "Repeated integrals of erfc by backward recurrence"
+reference = """
+W. Gautschi, "Computational Aspects of Three-Term Recurrence Relations", SIAM Review 9, 24-82 (1967)"""
+doi = "10.1137/1009002"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/exp_gaussian_forms.rs::moments"
+oracle_test = "crates/spectrafit-models/tests/shape_reference.rs::exponentially_modified_gaussians_match_mpmath"
+licence = "MIT, own code. erfcx comes from crates/spectrafit-models/src/faddeeva.rs, see entry faddeeva."
+oracle_licence = "MIT, own test; the table comes from mpmath (BSD-3-Clause)."
+notes = """
+Used by exp_gaussian_left and exp_gaussian_step for the derivatives by sigma and gamma where the direct difference of erfcx \
+and its asymptote cancels. The step has a Taylor series for a small product of rate and width."""
+
+[[method]]
+id = "convolved-decays"
+title = "Two convolved exponential decays and their integral as moments of an exponential"
+reference = """
+No literature reference: the closed form rewritten as sums of positive terms, described in the documentation of the module."""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-models/src/exp_conv_exp.rs::After"
+oracle_test = "crates/spectrafit-models/tests/shape_reference.rs::convolved_decays_match_mpmath"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the table comes from mpmath (BSD-3-Clause)."
+notes = """
+The difference quotient of the closed form loses its digits where the two rates are nearly equal. The moments do not: a \
+power series of 16 terms below an argument of 1, the closed form above it. A negative rate has a form of its own for the \
+integral, a second divided difference shifted so that every term is positive."""
+
+[[method]]
+id = "erfcx-laplace-continued-fraction"
+title = "Scaled complementary error function of a non-negative real argument, for the height of a Voigt line"
+reference = "NIST Digital Library of Mathematical Functions, section 7.9, continued fractions of erfc"
+doi = ""
+reference_status = "no-doi"
+implementation = "python/spectrafit_core/interop/igor.py::_erfcx"
+oracle_test = "tests/unit/spectrafit_core/test_igor_mapping.py::test_the_voigt_height_at_every_mix_of_widths"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; SciPy (BSD-3-Clause) voigt_profile."
+notes = """
+exp(y^2)*erfc(y) from the standard library up to y = 5, above it the continued fraction with 60 terms. Used only to \
+turn an area into a height and back; no kernel uses it."""
+
+[[method]]
+id = "fft-convolution"
+title = "Convolution on equal steps by Fourier transform"
+reference = """
+J. W. Cooley and J. W. Tukey, "An algorithm for the machine calculation of complex Fourier series", Mathematics of Computation 19, 297-301 (1965)"""
+doi = "10.1090/S0025-5718-1965-0178586-1"
+reference_status = "verified"
+implementation = "crates/spectrafit-graph/src/operators/convolve.rs::Kernel::apply"
+oracle_test = "tests/parity/test_convolve_fftconvolve.py::test_valid_mode_matches_scipy"
+licence = "MIT, own code around the crate realfft 3.5 (MIT; rustfft MIT OR Apache-2.0), which holds the transform."
+oracle_licence = "MIT, own test; expected values from SciPy (BSD-3-Clause)."
+notes = """
+The direct sum is the definition, and the transform equals it to 1e-14 of the largest value (operators::tests::convolve_fft_equals_the_direct_sum). \
+Up to 64 weights the direct sum itself is used. The weights of a line shape are its values at the steps divided by their sum. At the \
+onset of a decay the sum takes the mean of both sides, which a_convolution_takes_the_mean_of_both_sides_at_an_onset checks."""
+
+[[method]]
+id = "shared-lattices"
+title = "Operators on points close to an even grid, by linear interpolation in the shift of the grid"
+reference = """
+Linear interpolation between two values; own derivation of the bound in the notes"""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-graph/src/operators/almost_even.rs::shared_lattices"
+oracle_test = "tests/unit/spectrafit_core/test_operators.py::test_an_almost_even_axis_has_the_sums_through_its_points"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the sums are written out with NumPy (BSD-3-Clause)."
+notes = """
+The curve is calculated on two even grids, moved by the smallest and the largest offset of the points, and each point takes the chord between them. \
+The error is at most the square of the range of the offsets times an eighth of the second derivative over the shift. No chord crosses \
+a place where an input jumps or has a kink (Model::breaks). crates/spectrafit-graph/tests/almost_even.rs compares every kind of operator, \
+the Jacobian and the components with a sum for each point."""
+
+[[method]]
+id = "shirley-active"
+title = "Shirley background fitted together with the peaks"
+reference = """
+D. A. Shirley, "High-Resolution X-Ray Photoemission Spectrum of the Valence Bands of Gold", Physical Review B 5, 4709-4714 (1972)"""
+doi = "10.1103/PhysRevB.5.4709"
+reference_status = "verified"
+implementation = "crates/spectrafit-graph/src/operators/background.rs::integral_to_the_end"
+oracle_test = "tests/unit/spectrafit_core/test_shirley_recovery.py::test_the_width_has_no_bias_and_covers_its_truth"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; data from the closed form with the error function of SciPy (BSD-3-Clause)."
+notes = """
+The background is k times the integral of the model peaks, not of the data, and k is fitted. For fitting backgrounds with the peaks see A. Herrera-Gomez et al., Surface and Interface Analysis 46, 897-905 (2014), doi:10.1002/sia.5453. Trapezoidal rule on the steps of the data."""
+
+[[method]]
+id = "tougaard-universal"
+title = "Tougaard background with the universal loss function"
+reference = """
+S. Tougaard, "Quantitative analysis of the inelastic background in surface electron spectroscopy", Surface and Interface Analysis 11, 453-472 (1988)"""
+doi = "10.1002/sia.740110902"
+reference_status = "verified"
+implementation = "crates/spectrafit-graph/src/operators/kernel.rs::loss_weights"
+oracle_test = "crates/spectrafit-graph/tests/operators.rs::backgrounds_equal_the_quadrature"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test."
+notes = """
+Loss function b T / (c + T^2)^2 with b and c as fit parameters, on the model peaks. Trapezoidal rule on the steps of the data. \
+The oracle writes the same rule out as a plain sum, so it does not measure the error of the rule."""
+
+[[method]]
+id = "incomplete-beta-gamma-quantiles"
+title = "Quantiles of the t, F and chi-square distributions"
+reference = """
+A. R. DiDonato and A. H. Morris, "Algorithm 708: Significant digit computation of the incomplete beta function ratios", ACM Transactions on Mathematical Software 18, 360-373 (1992)"""
+doi = "10.1145/131766.131776"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/quantiles.rs::f_ppf"
+oracle_test = "crates/spectrafit-solver/tests/quantiles.rs::quantile_fixture"
+licence = "MIT, own code; nothing taken from Algorithm 708."
+oracle_licence = "MIT, own test; the table comes from mpmath (BSD-3-Clause)."
+notes = """
+The reference treats the same functions. Used here: a series and continued fractions by the modified method of Lentz (I. J. Thompson and A. R. Barnett, Journal of Computational Physics 64, 490-509 (1986), doi:10.1016/0021-9991(86)90046-X), a leading factor with the Stirling deviation, and Newton steps in the logarithm of the smaller tail."""
+
+[[method]]
+id = "profile-likelihood-interval"
+title = "Confidence interval from the profile of chi2"
+reference = """
+D. J. Venzon and S. H. Moolgavkar, "A Method for Computing Profile-Likelihood-Based Confidence Intervals", Applied Statistics 37, 87 (1988)"""
+doi = "10.2307/2347496"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/profile_interval.rs::profile_interval"
+oracle_test = "crates/spectrafit-solver/tests/profile_interval.rs::profile_interval_equals_wald_on_linear_model"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; closed forms."
+notes = """
+The interval is that of the reference; the search is our own, a secant method in the square root of the rise of chi2 with a refit per trial, not the Newton scheme of the paper."""
+
+[[method]]
+id = "poisson-likelihood"
+title = "Fit of counts by the largest Poisson likelihood"
+reference = """
+W. Cash, "Parameter estimation in astronomy through application of the likelihood ratio", The \
+Astrophysical Journal 228, 939-947 (1979)"""
+doi = "10.1086/156922"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/poisson.rs::solve_poisson"
+oracle_test = "tests/unit/spectrafit_core/test_poisson_ml.py::test_the_estimate_is_the_minimum_scipy_finds"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with SciPy (BSD-3-Clause)."
+notes = """
+The deviance is the statistic of Cash less a constant of the data. It is minimised by least-squares passes \
+with the variances of the curve before, the Fisher scoring of J. A. Nelder and R. W. M. Wedderburn \
+(1972, doi:10.2307/2344614), with a search on the deviance along each pass. The covariance is \
+the inverse Fisher information. A simulation in the same file checks the bias and the coverage of an \
+area; the record of the DOI has the first page only."""
+extra_files = ["crates/spectrafit-types/src/statistics.rs"]
+
+[[method]]
+id = "relations"
+title = "Limits on the gap or the ratio of two parameters"
+reference = """
+J. Nocedal and S. J. Wright, "Numerical Optimization", 2nd edition, Springer, New York (2006)"""
+doi = "10.1007/978-0-387-40065-5"
+reference_status = "verified"
+implementation = "crates/spectrafit-graph/src/relation.rs::lower_relations"
+oracle_test = "tests/unit/spectrafit_core/test_relations.py::test_only_the_relation_on_its_limit_is_active"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with SciPy and NumPy (BSD-3-Clause)."
+notes = """
+One parameter of each relation is replaced by the gap, the ratio or a share of a range, whose bounds are the \
+limits; own construction, the book is the reference for the elimination of variables in general. The \
+covariance goes back to the parameters by the chain rule. A test over 4000 random \
+graphs checks that a solver reaches all that the limits and bounds allow and nothing else."""
+extra_files = ["crates/spectrafit-solver/src/relations.rs", "python/spectrafit_core/relations.py"]
+
+[[method]]
+id = "relation-corners"
+title = "Test for a minimum within the limits of relations and bounds"
+reference = """
+D. Goldfarb and A. Idnani, "A numerically stable dual method for solving strictly convex quadratic programs", \
+Mathematical Programming 27 (1983) 1-33"""
+doi = "10.1007/BF02591962"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/relation_corners.rs::find"
+oracle_test = "tests/unit/spectrafit_core/test_relations_corners.py::test_every_success_from_a_corner_is_a_minimum_within_the_limits"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with SciPy and NumPy (BSD-3-Clause)."
+notes = """
+The Gauss-Newton step inside all bounds and relations, as linear limits, is a quadratic program; its decrease is held against the \
+tolerance of the test every fit passes. The program is also compared with a search over all sets of active limits in a Rust test. \
+The fit starts again from a point down that step. It finds no better minimum behind a saddle."""
+
+[[method]]
+id = "generalised-least-squares-banded"
+title = "Generalised least squares with a banded covariance matrix"
+reference = """
+A. C. Aitken, "On Least Squares and Linear Combination of Observations", Proceedings of the Royal Society of Edinburgh 55, 42-48 (1936)"""
+doi = "10.1017/S0370164600014346"
+reference_status = "verified"
+implementation = "crates/spectrafit-types/src/noise.rs::Whitening"
+extra_files = ["crates/spectrafit-solver/src/noise.rs"]
+oracle_test = "tests/unit/spectrafit_core/test_correlated_noise.py::test_every_entry_point_finds_the_generalised_least_squares_fit"
+licence = "MIT, own code from the paper."
+oracle_licence = "MIT, own test; expected values from SciPy (BSD-3-Clause), a dependency of the tests only."
+notes = """
+The residuals and derivatives are multiplied by the inverse of the Cholesky factor. Fits agree with SciPy to 1e-3 of a standard error, \
+and the errors and chi2 to 1e-5 and 1e-6. The covariance is taken as known and not scaled."""
+
+[[method]]
+id = "cholesky-banded"
+title = "Cholesky factorisation of a band matrix"
+reference = """
+R. S. Martin and J. H. Wilkinson, "Symmetric decomposition of positive definite band matrices", Numerische Mathematik 7, 355-361 (1965)"""
+doi = "10.1007/BF01436248"
+reference_status = "verified"
+implementation = "crates/spectrafit-types/src/noise.rs::BandedFactor"
+oracle_test = "crates/spectrafit-solver/tests/noise_banded.rs::banded_cholesky_vs_dense"
+licence = "MIT, own code from the paper."
+oracle_licence = "MIT, own test; expected values from faer (MIT)."
+notes = """
+200 points with bandwidths of 1 to 8: the factor agrees to 1e-13 of the largest variance, the whitened rows to 1e-12."""
+
+[[method]]
+id = "condition-number-power-inverse"
+title = "Condition number of a correlation matrix by power and inverse iteration"
+reference = """
+A. K. Cline, C. B. Moler, G. W. Stewart and J. H. Wilkinson, "An Estimate for the Condition Number of a Matrix", SIAM Journal on Numerical Analysis 16, 368-375 (1979)"""
+doi = "10.1137/0716029"
+reference_status = "verified"
+implementation = "crates/spectrafit-types/src/noise.rs::correlation_condition"
+oracle_test = "crates/spectrafit-solver/tests/noise_banded.rs::the_condition_number_of_interpolated_noise_is_that_of_the_closed_form"
+licence = "MIT, own code; the paper is the source of the idea to estimate it from solves with the factor."
+oracle_licence = "MIT, own test; expected values in closed form."
+notes = """
+Rayleigh quotients of the matrix and of its inverse, so the number is a bound from below. At most 50 steps each, until one \
+changes it by less than 1e-3."""
+
+[[method]]
+id = "chunked-qr"
+title = "Triangular factor of a Jacobian worked off in chunks of rows"
+reference = """
+J. Demmel, L. Grigori, M. Hoemmen, J. Langou, "Communication-optimal Parallel and Sequential QR and LU \
+Factorizations", SIAM Journal on Scientific Computing 34, A206-A239 (2012)"""
+doi = "10.1137/080731992"
+reference_status = "verified"
+implementation = "crates/spectrafit-solver/src/row_blocks.rs::RowPlan::compressed_rows"
+oracle_test = "tests/unit/spectrafit_core/test_chunked_fit.py::test_the_chunked_fit_agrees_with_scipy"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; compares with SciPy (BSD-3-Clause)."
+notes = """
+Each chunk of 4096 points is factorised, then the triangular factors in pairs in a fixed order, so the \
+number of threads changes no bit. The covariance, the rank, the condition number and the test of a \
+stationary point read the factor in place of the Jacobian. The steps of the solver take the sum of \
+J^T J over the same chunks. Rust tests compare both with the dense Jacobian."""
+
+[[method]]
+id = "block-arrow-elimination"
+title = "Step of a joint fit by elimination of the parameters of each dataset"
+reference = """
+B. Triggs, P. F. McLauchlan, R. I. Hartley, A. W. Fitzgibbon, "Bundle Adjustment - A Modern Synthesis", in \
+Vision Algorithms: Theory and Practice, Lecture Notes in Computer Science 1883, 298-372 (2000)"""
+doi = "10.1007/3-540-44480-7_21"
+reference_status = "verified"
+implementation = "crates/spectrafit-levenberg-marquardt/src/step.rs::solve_arrow"
+oracle_test = "crates/spectrafit-levenberg-marquardt/src/tests.rs::the_blocks_solve_their_system"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the solution is known, since the right-hand side is made from it in integers."
+notes = """
+The normal equations of a fit whose parameters each belong to one dataset or to all are an arrow. The \
+blocks of the datasets are eliminated by their Cholesky factors, and the Schur complement gives the shared \
+parameters. The standard errors do not come from it but from the triangular factor of entry chunked-qr. \
+Rust and Python tests compare whole fits with the dense ones."""
+extra_files = ["crates/spectrafit-solver/src/block_arrow.rs"]
+
+[[exempt]]
+path = "crates/spectrafit-levenberg-marquardt/src/linear_model.rs"
+reason = "Holds the Jacobian or its normal equations for the driver."
+
+[[exempt]]
+path = "crates/spectrafit-trust-region/src/normal.rs"
+reason = "Holds normal equations in blocks."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/jacobian_storage.rs"
+reason = "Checks which fits can do without the whole Jacobian."
+
+[[exempt]]
+path = "crates/spectrafit-levenberg-marquardt/src/state.rs"
+reason = "Saves a run and goes on with it."
+
+[[exempt]]
+path = "crates/spectrafit-trust-region/src/exact.rs"
+reason = "Writes floats so that they come back with their bits."
+
+[[exempt]]
+path = "crates/spectrafit-builder/src/lib.rs"
+reason = "Builds the description of a fit."
+
+[[exempt]]
+path = "crates/spectrafit-core/src/errors.rs"
+reason = "Python exceptions."
+
+[[exempt]]
+path = "crates/spectrafit-core/src/fork.rs"
+reason = "What a forked process starts anew."
+
+[[exempt]]
+path = "crates/spectrafit-core/src/lib.rs"
+reason = "Python bindings."
+
+[[exempt]]
+path = "crates/spectrafit-core/src/pool.rs"
+reason = "Thread pools."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/compiler.rs"
+reason = "Turns the description of a model into an evaluation plan."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/error.rs"
+reason = "Error type."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/lib.rs"
+reason = "Exports of the crate."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/per_process.rs"
+reason = "Process-wide value that a forked process starts anew."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/validate.rs"
+reason = "Input checks."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/asym_ir.rs"
+reason = "Closed-form model formula; one exponent is capped at 50 against overflow."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/breit_wigner.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/cauchy_dispersion.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/doniach.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/exp_over_linear.rs"
+reason = "Closed-form model formula, 0 or NaN where it is not defined; no switch between formulas."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/exponential.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/fano.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/gaussian.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/gaussian2d.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/gaussian_nd.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/generalised_logistic.rs"
+reason = "Closed-form model formula, 0 or NaN where it is not defined; no switch between formulas."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/harmonic_ir.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/jacobian_api.rs"
+reason = "Entry point to the closed-form derivatives of the models."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/kww.rs"
+reason = "Closed-form model formula, 0 or NaN where it is not defined; no switch between formulas."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/lib.rs"
+reason = "Model trait and lookup by name."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/log_normal.rs"
+reason = "Closed-form model formula, 0 or NaN where it is not defined; no switch between formulas."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/lorentzian.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/math_backend.rs"
+reason = "Calls the exponential function of the platform or of Rust."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/mgh09_rational.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/moffat.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/pearson7.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/polynomial.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/power_law_offset.rs"
+reason = "Closed-form model formula, 0 or NaN where it is not defined; no switch between formulas."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/power_saturation.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/rational_cubic.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/saturating_exponential.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/skewed_gaussian.rs"
+reason = "Closed-form model formula; erf and erfc come from the crate libm."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/split_gaussian.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/split_pearson7.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/step.rs"
+reason = "Closed-form model formula; erf and erfc come from the crate libm."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/students_t.rs"
+reason = "Closed-form model formula, no numerical method; see docs/reference/models/index.md."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/tauc.rs"
+reason = "Closed-form model formula, 0 or NaN where it is not defined; no switch between formulas."
+
+[[exempt]]
+path = "crates/spectrafit-ode/src/lib.rs"
+reason = "Exports only."
+
+[[exempt]]
+path = "crates/spectrafit-ode/src/error.rs"
+reason = "Error type."
+
+[[exempt]]
+path = "crates/spectrafit-ode/src/solution.rs"
+reason = "Holds the numbers of one solve."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/align.rs"
+reason = "Reads from a graph what the search for a shift may vary, and calls the batch fit; the search is entry cross-correlation-start."
+
+[[exempt]]
+path = "python/spectrafit_core/align.py"
+reason = "Builds the graph of an alignment and calls the batch fit; the start is entry cross-correlation-start."
+
+[[exempt]]
+path = "python/spectrafit_core/lcf.py"
+reason = "Builds the graph of a linear combination and calls fit, again with another tied weight if one ends below 0."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/table_end.rs"
+reason = "Names the end of a table in the message of a fit."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/batch.rs"
+reason = "Runs independent fits in parallel."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/bounds.rs"
+reason = "Input checks."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/error.rs"
+reason = "Error type."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/lib.rs"
+reason = "Exports of the crate."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/mask.rs"
+reason = "Removes masked points before a fit and puts them back after it."
+
+[[exempt]]
+path = "crates/spectrafit-types/src/error.rs"
+reason = "Error type."
+
+[[exempt]]
+path = "crates/spectrafit-types/src/lib.rs"
+reason = "Exports of the crate."
+
+[[exempt]]
+path = "crates/spectrafit-types/src/object_only.rs"
+reason = "Decoding of the input."
+
+[[exempt]]
+path = "crates/spectrafit-types/src/params.rs"
+reason = "Decoding of the input."
+
+[[exempt]]
+path = "crates/spectrafit-types/src/schema.rs"
+reason = "Schema versions."
+
+[[exempt]]
+path = "crates/spectrafit-types/src/types.rs"
+reason = "Wire types, with sums of squares and the tolerance at a bound; the statistics made of them have entries."
+
+[[exempt]]
+path = "python/spectrafit_core/__init__.py"
+reason = "Exports of the package."
+
+[[exempt]]
+path = "python/spectrafit_core/batch.py"
+reason = "Wrapper of the compiled function."
+
+[[exempt]]
+path = "python/spectrafit_core/compose.py"
+reason = "Builds the description of a fit."
+
+[[exempt]]
+path = "python/spectrafit_core/data.py"
+reason = "Input types and checks."
+
+[[exempt]]
+path = "python/spectrafit_core/evaluate.py"
+reason = "Wrapper of the compiled function."
+
+[[exempt]]
+path = "python/spectrafit_core/exceptions.py"
+reason = "Exceptions."
+
+[[exempt]]
+path = "python/spectrafit_core/fit.py"
+reason = "Wrapper of the compiled function."
+
+[[exempt]]
+path = "python/spectrafit_core/models.py"
+reason = "Names of the models."
+
+[[exempt]]
+path = "python/spectrafit_core/multistart.py"
+reason = "Wrapper of the compiled function."
+
+[[exempt]]
+path = "python/spectrafit_core/options.py"
+reason = "Input types and checks."
+
+[[exempt]]
+path = "python/spectrafit_core/parameters.py"
+reason = "Input types and checks."
+
+[[exempt]]
+path = "python/spectrafit_core/result.py"
+reason = "Result types and checks; explain() compares values with fixed limits for its wording only."
+
+[[exempt]]
+path = "python/spectrafit_core/testing.py"
+reason = "Wrapper of the compiled function."
+
+[[exempt]]
+path = "python/spectrafit_core/wire.py"
+reason = "Decoding of the output."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/partials.rs"
+reason = "Says which derivatives are asked for and stores them."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/primitive.rs"
+reason = "Calls the kernel of a node for a block of points."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/describe.rs"
+reason = "Reports what a fit would do; computes no fit."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/free_parameters.rs"
+reason = "Lists the free parameters of a request."
+
+[[exempt]]
+path = "crates/spectrafit-types/src/describe.rs"
+reason = "Reads a graph from JSON."
+
+[[exempt]]
+path = "python/spectrafit_core/describe.py"
+reason = "Calls the engine and holds the models of its answer."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/hill.rs"
+reason = "Closed-form model formula, computed as a logistic function of n ln(x/x_half); the logarithm is taken as ln_1p close to x_half."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/logarithmic.rs"
+reason = "Closed-form model formula, no numerical method."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/sinusoid.rs"
+reason = "Closed-form model formula, no numerical method."
+
+[[exempt]]
+path = "crates/spectrafit-models/src/gaussian2d_corr.rs"
+reason = "Closed-form model formula with the square completed."
+
+[[exempt]]
+path = "python/spectrafit_core/interop/__init__.py"
+reason = "Package file with a docstring only."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/arena.rs"
+reason = "Rewrites shared parameters as ties to the first place; their derivative is that of linear ties."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/cache.rs"
+reason = "Keeps compiled structures; holds no number of a fit."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/canonical.rs"
+reason = "Writes a graph as JSON in one order."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/topology.rs"
+reason = "Names, kernels and the plan of the ties of a graph; no arithmetic."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/search_options.rs"
+reason = "Checks the options of the global search; no number is computed."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/shared.rs"
+reason = "Renames the entries of a result; no number changes."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/operators/grid.rs"
+reason = "Finds the step of a dataset and how many steps a kernel reaches."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/operators/limits.rs"
+reason = "Counts the operators and what they read, and refuses more than a limit; no curve is calculated."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/operators/mod.rs"
+reason = "Holds the operators of a compiled graph; no arithmetic."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/operators/pass.rs"
+reason = "Walks through the operators of a graph and adds their curves, with half the value of a node at its onset; the convolution, the integrals and the loss function are in convolve.rs, background.rs and kernel.rs."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/operators/reach.rs"
+reason = "Finds the places at which the operators read the curve of a node."
+
+[[exempt]]
+path = "crates/spectrafit-graph/src/operators/rules.rs"
+reason = "Checks what an operator may state."
+
+[[exempt]]
+path = "python/spectrafit_core/operators.py"
+reason = "Model of the request; computes nothing."
+
+[[method]]
+id = "bspline-basis"
+title = "Cubic B-splines on given knots"
+reference = """
+C. de Boor, "On calculating with B-splines", Journal of Approximation Theory 6, 50-62 (1972)"""
+doi = "10.1016/0021-9045(72)90080-9"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/basis.rs::four_splines"
+oracle_test = "tests/unit/spectrafit_core/test_linear_backgrounds.py::test_the_curves_are_those_of_numpy_and_scipy"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; expected values from SciPy (BSD-3-Clause)."
+notes = """
+The two-term recurrence over the order, with the end knots repeated. The end polynomials go on beyond the knots."""
+
+[[method]]
+id = "chebyshev-basis"
+title = "Chebyshev series of one and two coordinates"
+reference = """
+C. W. Clenshaw, "A note on the summation of Chebyshev series", Mathematics of Computation 9, 118-120 (1955)"""
+doi = "10.1090/S0025-5718-1955-0071856-0"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/basis.rs::chebyshev_columns"
+oracle_test = "tests/unit/spectrafit_core/test_linear_backgrounds.py::test_the_curves_are_those_of_numpy_and_scipy"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; expected values from NumPy (BSD-3-Clause)."
+notes = """
+The reference treats the sum of such a series. Here every polynomial is formed by the three-term recurrence, since each is a column of a linear problem. The surface in two coordinates has the products up to total degree 3 on a fixed rectangle."""
+
+[[method]]
+id = "irf-exponential"
+title = "Exponential decay behind a Gaussian instrument response"
+reference = """
+I. H. M. van Stokkum, D. S. Larsen and R. van Grondelle, "Global and target analysis of time-resolved spectra", Biochimica et Biophysica Acta - Bioenergetics 1657, 82-104 (2004)"""
+doi = "10.1016/j.bbabio.2004.04.011"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/irf_exp.rs::Decay::new"
+oracle_test = "crates/spectrafit-models/tests/shape_reference.rs::irf_exp_vs_mpmath"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the table comes from mpmath (BSD-3-Clause)."
+notes = """
+Written with the scaled complementary error function of the entry faddeeva, so that no factor overflows. The test allows a relative error of \
+1e-12 at every point of the table with a value above 1e-280."""
+
+[[method]]
+id = "kinetic-species"
+title = "First-order kinetics of several species"
+reference = """
+I. Najfeld and T. F. Havel, "Derivatives of the Matrix Exponential and Their Computation", Advances in Applied Mathematics 16, 321-375 (1995)"""
+doi = "10.1006/aama.1995.1017"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/kinetic_species.rs::Modes"
+oracle_test = "crates/spectrafit-models/tests/kinetic_species.rs::sequential_decay_vs_matrix_exponential"
+licence = "MIT, own code around the eigenvalue decomposition of the crate faer (MIT)."
+oracle_licence = "MIT, own test; the table comes from mpmath (BSD-3-Clause) with 40 digits, a matrix exponential and a quadrature over the response."
+notes = """
+Eigenvalues of the rate matrix, by substitution without a loop, each mode convolved as in the entry irf-exponential. The reference is for the derivative by divided differences. The test allows an absolute error of 1e-12 on 468 populations between 0 and 1, with rates up to twelve orders apart. A matrix without real modes, or with a condition number of the modes from 1e6 on, is refused."""
+
+[[method]]
+id = "varpro-datasets"
+title = "Variable projection over datasets that share their nonlinear parameters"
+reference = """
+G. Golub and V. Pereyra, "Separable nonlinear least squares: the variable projection method and its applications", Inverse Problems 19, R1-R26 (2003)"""
+doi = "10.1088/0266-5611/19/2/201"
+reference_status = "verified"
+implementation = "crates/spectrafit-varpro/src/projected.rs::JointProblem"
+oracle_test = "tests/unit/spectrafit_core/test_varpro_datasets.py::test_datasets_with_their_own_heights_match_scipy"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; expected values from SciPy (BSD-3-Clause)."
+notes = """
+The projection of a block-diagonal basis is that of its blocks. A map of 100 times and 200 wavelengths, made with the matrix exponential of SciPy, gives the lifetimes of solver lm to 1e-6."""
+extra_files = ["crates/spectrafit-varpro/src/ties.rs"]
+
+[[method]]
+id = "varpro-ridge"
+title = "Ridge on the linear parameters of variable projection"
+reference = """
+A. E. Hoerl and R. W. Kennard, "Ridge Regression: Biased Estimation for Nonorthogonal Problems", Technometrics 12, 55-67 (1970)"""
+doi = "10.1080/00401706.1970.10488634"
+reference_status = "verified"
+implementation = "crates/spectrafit-varpro/src/projected.rs::ProjectedProblem::with_ridge"
+oracle_test = "tests/unit/spectrafit_core/test_ridge.py::test_fixed_shapes_give_the_closed_form"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; closed form with NumPy, and SciPy (both BSD-3-Clause) for free shapes."
+notes = """
+The penalty is one more row per linear parameter. No standard errors are given for such a result."""
+
+[[method]]
+id = "hampel-deglitch"
+title = "Glitches of a spectrum: the filter of Hampel with a window in units of the axis"
+reference = """
+F. R. Hampel, "The Influence Curve and its Role in Robust Estimation", Journal of the American Statistical Association 69, 383-393 (1974)"""
+doi = "10.1080/01621459.1974.10482962"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/deglitch.rs::deglitch"
+oracle_test = "tests/unit/spectrafit_core/test_deglitch_batch.py::test_equals_the_numpy_reference"
+licence = "MIT, own code."
+oracle_licence = "MIT, own test; the reference is written from the definition with NumPy (BSD-3-Clause)."
+notes = """
+The reference is for the median absolute deviation as a measure of scale. The window in units of the axis, the point left out of its own window and the noise floor from first differences are choices of this package. 300 spectra and three cases worked out on paper: every flag is equal, and the noise floor to the last bit."""
+extra_files = ["python/spectrafit_core/deglitch.py"]
+
+[[method]]
+id = "whittaker-smoother"
+title = "Smooth curve by least squares with a penalty on second differences"
+reference = """
+P. H. C. Eilers, "A Perfect Smoother", Analytical Chemistry 75, 3631-3636 (2003)"""
+doi = "10.1021/ac034173t"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/baselines/whittaker.rs::Penalty::smooth"
+oracle_test = "tests/oracles/test_baselines_vs_pybaselines.py::test_a_repeated_fit_equals_pybaselines"
+licence = "MIT, own code from the paper."
+oracle_licence = "MIT, own test; expected values from pybaselines 1.2.1 (BSD-3-Clause), a dependency of the tests only."
+notes = """
+Solved by a factorisation of the matrix with five diagonals, without a pivot, in numbers with about 32 digits (Dekker 1971), so that a large stiffness does not cost the result its digits. A stiffness too large for that is refused. Tests in Python compare one fit with the dense equations to 1e-12, and all fits up to a stiffness of 1e18 with a solution in 60 digits."""
+extra_files = ["crates/spectrafit-models/src/baselines/mod.rs", "crates/spectrafit-models/src/baselines/double_double.rs", "python/spectrafit_core/baselines.py"]
+
+[[method]]
+id = "baseline-asls"
+title = "Baseline by asymmetric least squares"
+reference = """
+P. H. C. Eilers and H. F. M. Boelens, "Baseline Correction with Asymmetric Least Squares Smoothing", report, Leiden University Medical Centre (2005)"""
+doi = ""
+reference_status = "no-doi"
+implementation = "crates/spectrafit-models/src/baselines/whittaker.rs::asls"
+oracle_test = "tests/oracles/test_baselines_vs_pybaselines.py::test_a_repeated_fit_equals_pybaselines"
+licence = "MIT, own code from the paper."
+oracle_licence = "MIT, own test; expected values from pybaselines 1.2.1 (BSD-3-Clause), a dependency of the tests only."
+notes = """
+50 spectra of 1000 points agree to a relative 1e-6. The rule for the end, a relative change of the weights, is that of pybaselines."""
+
+[[method]]
+id = "baseline-airpls"
+title = "Baseline by adaptive iteratively reweighted penalised least squares"
+reference = """
+Z.-M. Zhang, S. Chen and Y.-Z. Liang, "Baseline correction using adaptive iteratively reweighted penalized least squares", Analyst 135, 1138 (2010)"""
+doi = "10.1039/b922045c"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/baselines/whittaker.rs::airpls"
+oracle_test = "tests/oracles/test_baselines_vs_pybaselines.py::test_a_repeated_fit_equals_pybaselines"
+licence = "MIT, own code from the paper."
+oracle_licence = "MIT, own test; expected values from pybaselines 1.2.1 (BSD-3-Clause), a dependency of the tests only."
+notes = """
+50 spectra of 1000 points agree to a relative 1e-6. The step number in the exponent stops at 50, as in pybaselines."""
+
+[[method]]
+id = "baseline-arpls"
+title = "Baseline by asymmetrically reweighted penalised least squares"
+reference = """
+S.-J. Baek, A. Park, Y.-J. Ahn and J. Choo, "Baseline correction using asymmetrically reweighted penalized least squares smoothing", Analyst 140, 250-257 (2015)"""
+doi = "10.1039/c4an01061b"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/baselines/whittaker.rs::arpls"
+oracle_test = "tests/oracles/test_baselines_vs_pybaselines.py::test_a_repeated_fit_equals_pybaselines"
+licence = "MIT, own code from the paper."
+oracle_licence = "MIT, own test; expected values from pybaselines 1.2.1 (BSD-3-Clause), a dependency of the tests only."
+notes = """
+50 spectra of 1000 points agree to a relative 1e-6. The standard deviation has one degree of freedom less, as in pybaselines."""
+
+[[method]]
+id = "baseline-modpoly"
+title = "Baseline by a polynomial fitted to data that are cut down to it"
+reference = """
+C. A. Lieber and A. Mahadevan-Jansen, "Automated Method for Subtraction of Fluorescence from Biological Raman Spectra", Applied Spectroscopy 57, 1363-1367 (2003)"""
+doi = "10.1366/000370203322554518"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/baselines/modpoly.rs::modpoly"
+oracle_test = "tests/oracles/test_baselines_vs_pybaselines.py::test_a_repeated_fit_equals_pybaselines"
+licence = "MIT, own code from the paper."
+oracle_licence = "MIT, own test; expected values from pybaselines 1.2.1 (BSD-3-Clause), a dependency of the tests only."
+notes = """
+50 spectra of 1000 points agree to a relative 1e-6. The fit is a projection on polynomials that are orthonormal on the points."""
+
+[[method]]
+id = "baseline-snip"
+title = "Baseline by statistics-sensitive clipping of peaks"
+reference = """
+C. G. Ryan, E. Clayton, W. L. Griffin, S. H. Sie and D. R. Cousens, "SNIP, a statistics-sensitive background treatment for the quantitative analysis of PIXE spectra in geoscience applications", Nuclear Instruments and Methods in Physics Research B 34, 396-402 (1988)"""
+doi = "10.1016/0168-583X(88)90063-8"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/baselines/windows.rs::snip"
+oracle_test = "tests/oracles/test_baselines_vs_pybaselines.py::test_a_method_with_windows_equals_pybaselines"
+licence = "MIT, own code from the paper."
+oracle_licence = "MIT, own test; expected values from pybaselines 1.2.1 (BSD-3-Clause), a dependency of the tests only."
+notes = """
+50 spectra agree to 1e-12 of their largest value. Increasing windows and no transformation of the counts. The ends are continued by straight lines, as in pybaselines."""
+
+[[method]]
+id = "baseline-rolling-ball"
+title = "Baseline by a rolling ball"
+reference = """
+M. A. Kneen and H. J. Annegarn, "Algorithm for fitting XRF, SEM and PIXE X-ray spectra backgrounds", Nuclear Instruments and Methods in Physics Research B 109-110, 209-213 (1996)"""
+doi = "10.1016/0168-583X(95)00908-6"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/baselines/windows.rs::rolling_ball"
+oracle_test = "tests/oracles/test_baselines_vs_pybaselines.py::test_a_method_with_windows_equals_pybaselines"
+licence = "MIT, own code from the paper."
+oracle_licence = "MIT, own test; expected values from pybaselines 1.2.1 (BSD-3-Clause), a dependency of the tests only."
+notes = """
+50 spectra agree to 1e-12 of their largest value. One width for all points and for the mean."""
+
+[[method]]
+id = "baseline-morphological"
+title = "Baseline by a morphological opening"
+reference = """
+R. Perez-Pueyo, M. J. Soneira and S. Ruiz-Moreno, "Morphology-Based Automated Baseline Removal for Raman Spectra of Artistic Pigments", Applied Spectroscopy 64, 595-600 (2010)"""
+doi = "10.1366/000370210791414281"
+reference_status = "verified"
+implementation = "crates/spectrafit-models/src/baselines/windows.rs::morphological"
+oracle_test = "tests/oracles/test_baselines_vs_pybaselines.py::test_a_method_with_windows_equals_pybaselines"
+licence = "MIT, own code from the paper."
+oracle_licence = "MIT, own test; expected values from pybaselines 1.2.1 (BSD-3-Clause), a dependency of the tests only."
+notes = """
+50 spectra agree to the last bit. The search of the paper for the width of the window is left out; the caller chooses it."""
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/tied_limits.rs"
+reason = "Compares the end value of a tied parameter with its limits."
+
+[[exempt]]
+path = "crates/spectrafit-solver/src/rejecting_tie.rs"
+reason = "Names a tied parameter without a value in the message of a failed fit; no number is computed."
+
+[[exempt]]
+path = "crates/spectrafit-types/src/json_schema.rs"
+reason = "Writes the JSON Schema of the wire types and its SHA-256, which is tested with the published digests."
+
+[[exempt]]
+path = "crates/spectrafit-types/src/wire.rs"
+reason = "Reads the envelope of a payload."
+
+[[exempt]]
+path = "python/spectrafit_core/envelope.py"
+reason = "Writes and reads the envelope of a payload."

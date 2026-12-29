@@ -1,0 +1,18 @@
+{
+ "processor": "x86_64 | AMD EPYC Processor (with IBPB) | avx2,fma",
+ "digests": {
+  "bounded_global": "c223ca4bb0508f3e71c5e73eaf3ad4e5eb0efd83d10b7e9310fc61ba2127c718",
+  "fe_l23_constrained": "290c1d9182f996fb1175287e8e2d4c738caabe9f07a0acfa3084c1d385e6a4c0",
+  "nodes_of_one_dataset": "bc6e4e208cb464f88f69c5b6a065d805657205be256e9345c12435aa858e65fa",
+  "outliers_irls": "d6256a629d354ff36aecb416f42d827e71a08761e2fbc2081fca8aa4ee8cc2db",
+  "peak_in_three_dimensions": "55af7adbb8363de21c05424daef06231932ac27c939e809481895da137efea2c",
+  "peak_on_line": "83026f3286018a83678ebf34c74b9fef0ca80defce3e1f1829d38273709d7fed",
+  "scaled_fixed_bounded": "801fb798921fca3ea975ffb0433edad59b3eb491798ae37f616d2e77386ae84c",
+  "shared_over_three_slices": "f10d5e5d2c2f4473b6412c5af229807a8b4810c1337bbc54662e8353287baac8",
+  "surface": "dcf5cb4703059dda1afc0b5059896563d8ca5e64c0942dfd20714d34f5a49bf4",
+  "three_peaks_varpro": "9164faf3ce97588ed662a716273cbd157d2e63f6ff9e6af5adf306f8ff39c75b",
+  "tie_in_a_parameter": "74082168be57da6d3ea79365db6a22d673f7609be9f5f9eb7f90112b0be9f9d5",
+  "ties_as_edges": "f44e16e56bbcb4bd115eb43cbadf48b64706fed2c24c32e03ab292f3967131ac",
+  "true_voigt_and_decay": "479c1787d39ae805c8df61589ab3ccec3ecfdc9b1ad4e9730ce27e5280ce7bea"
+ }
+}

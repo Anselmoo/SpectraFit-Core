@@ -25,6 +25,9 @@
 # issues internally), and never written to any file.
 set -euo pipefail
 
+# Publish hold (scripts/publish_hold.py): refuse before any network call.
+python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/publish_hold.py" "the orphan-snapshot reset"
+
 echo "Smoke-testing GITHUB_TOKEN before any destructive action..."
 HTTP_CODE=$(curl -sS -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json" https://api.github.com/repos/Anselmoo/SpectraFit-Core)
 if [ "$HTTP_CODE" != "200" ]; then
@@ -39,14 +42,6 @@ git config user.name "spectrafit-core-sync[bot]"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 python3 "$SCRIPT_DIR/publish_remove_excluded.py"
 
-AUTH_HEADER="Authorization: Basic $(printf '%s' "x-access-token:${GITHUB_TOKEN}" | base64 | tr -d '\n')"
-export GIT_CONFIG_COUNT=1
-export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
-export GIT_CONFIG_VALUE_0="$AUTH_HEADER"
-
-git remote add gitlab "$CI_REPOSITORY_URL" 2>/dev/null || true
-git remote add github "https://github.com/Anselmoo/SpectraFit-Core.git" 2>/dev/null || true
-
 # The snapshot commit carries a `GitLab-Commit:` trailer naming the GitLab
 # `main` SHA it was cut from, so later sync tooling (bi-directional
 # GitHub<->GitLab merge bookkeeping) can find the boundary between "content
@@ -60,6 +55,30 @@ git remote add github "https://github.com/Anselmoo/SpectraFit-Core.git" 2>/dev/n
 # this change.
 SNAPSHOT_SHA="${CI_COMMIT_SHA:-$(git rev-parse HEAD)}"
 SNAPSHOT_MESSAGE="$(printf 'Initial commit\n\nGitLab-Commit: %s' "$SNAPSHOT_SHA")"
+
+# rrt commits the index after `git add -u`. The same commit is made here first, on no branch, and
+# checked for private content and for files that the owner has not approved. HEAD still is the
+# commit of `main`, which holds the private files of the check.
+git add -u
+SNAPSHOT_TREE="$(git write-tree)"
+# `git add -u` takes the working tree. Only the state of the commit may go out, so the tree has to be
+# the one that publish_sync.py builds from the commit alone.
+COMMIT_TREE="$(PYTHONPATH="$SCRIPT_DIR" python3 -c \
+  'import pathlib, publish_sync; print(publish_sync.build_filtered_tree(pathlib.Path.cwd(), "HEAD"))')"
+if [ "$SNAPSHOT_TREE" != "$COMMIT_TREE" ]; then
+  echo "publish_snapshot: REFUSED: the working tree or the index is not the state of the commit" >&2
+  exit 1
+fi
+SNAPSHOT_COMMIT="$(git commit-tree "$SNAPSHOT_TREE" -m "$SNAPSHOT_MESSAGE")"
+python3 "$SCRIPT_DIR/check_export.py" commit "$SNAPSHOT_COMMIT" --settings-from HEAD
+
+AUTH_HEADER="Authorization: Basic $(printf '%s' "x-access-token:${GITHUB_TOKEN}" | base64 | tr -d '\n')"
+export GIT_CONFIG_COUNT=1
+export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+export GIT_CONFIG_VALUE_0="$AUTH_HEADER"
+
+git remote add gitlab "$CI_REPOSITORY_URL" 2>/dev/null || true
+git remote add github "https://github.com/Anselmoo/SpectraFit-Core.git" 2>/dev/null || true
 
 uvx --from 'repo-release-tools==1.11.2' rrt git publish-snapshot github \
   --message "$SNAPSHOT_MESSAGE" \

@@ -1,6 +1,6 @@
 [package]
 name = "spectrafit-core"
-description = "PyO3 cdylib bindings exposing fit/fit_arrays/fit_arrays_numpy/evaluate/evaluate_components/model_type_wire_strings to Python."
+description = "PyO3 cdylib bindings exposing fit/fit_arrays/fit_arrays_numpy/kernel_jacobian/evaluate/evaluate_components/model_type_wire_strings/check_jvp to Python."
 version = { workspace = true }
 edition = { workspace = true }
 rust-version = { workspace = true }
@@ -16,15 +16,34 @@ categories = { workspace = true }
 name = "spectrafit_core"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Test builds only: arms a deliberate panic inside the PyO3 panic boundary so the
+# Python tests can drive it (`panic_probe` in src/lib.rs). Not a default feature
+# and never enabled by a wheel build (tests/meta/test_panic_probe_scope.py).
+panic-probe = []
+# Links the stiff ODE solver. Off by default: no wheel has it, because it brings
+# twelve further crates (tests/meta/test_ode_feature.py).
+ode = ["dep:spectrafit-ode", "spectrafit-models/ode"]
+
 [dependencies]
 spectrafit-types = { workspace = true }
 spectrafit-graph = { workspace = true }
+# `testing` compiles the Jacobian check behind `spectrafit_core.testing.check_jvp`
+# into every wheel (no extra dependency).
+spectrafit-models = { workspace = true, features = ["testing"] }
 spectrafit-solver = { workspace = true }
-pyo3 = { workspace = true }
+spectrafit-ode = { workspace = true, optional = true }
+# The stable ABI of CPython 3.13: one wheel per platform serves 3.13 and every later
+# version. A free-threaded interpreter has no stable ABI yet and gets a wheel of its own.
+pyo3 = { workspace = true, features = ["abi3-py313"] }
 numpy = { workspace = true }
+# Same crate as in Rayon: fork.rs builds its shared value before any worker does.
+crossbeam-epoch = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The complex number type of `eigh`.
+faer = { workspace = true }
 
 [lints]
 workspace = true

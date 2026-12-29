@@ -1,6 +1,5 @@
 /** Token name constants — the CSS custom properties defined in tokens.css.
- *  Keys here track tokens.css's real handbook-derived names directly, with
- *  no deprecated aliases carried alongside them. */
+ *  Keys here track the names in tokens.css directly. */
 export const TOKEN_NAMES = {
   surfacePage: "--surface-page",
   surfaceCard: "--surface-card",

@@ -7,7 +7,7 @@ Two layers of validation:
 2. Anchor existence — every CLAUDE.md section header listed in
    `anchors.claude_md_sections` must exist verbatim in CLAUDE.md (case
    sensitive, leading `## ` or `### ` stripped). Every hook listed in
-   `anchors.hooks` must exist as a real file under .claude/hooks/.
+   `anchors.hooks` must exist as a real file under .claude/hooks/ or scripts/checks/.
 
 Exit codes:
   0 — registry is healthy.
@@ -87,7 +87,7 @@ def _claude_md_sections(claude_md: Path) -> set[str]:
 def _validate_anchors(index: dict, repo_root: Path) -> list[str]:
     errs: list[str] = []
     sections = _claude_md_sections(repo_root / "CLAUDE.md")
-    hooks_dir = repo_root / ".claude" / "hooks"
+    folders = (repo_root / ".claude" / "hooks", repo_root / "scripts" / "checks")
 
     for skill in index.get("skills", []):
         name = skill.get("name", "<unnamed>")
@@ -100,8 +100,10 @@ def _validate_anchors(index: dict, repo_root: Path) -> list[str]:
                 )
 
         for hook in anchors.get("hooks", []):
-            if not (hooks_dir / hook).exists():
-                errs.append(f"{name}: hook file missing: .claude/hooks/{hook}")
+            if not any((folder / hook).exists() for folder in folders):
+                errs.append(
+                    f"{name}: hook file missing in .claude/hooks/ and scripts/checks/: {hook}"
+                )
 
     return errs
 

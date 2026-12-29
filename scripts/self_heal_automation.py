@@ -23,6 +23,7 @@ from typing import Any
 
 TARGET_PREFIXES: tuple[str, ...] = (
     ".claude/hooks/",
+    "scripts/checks/",
     ".claude/settings.json",
     ".claude/agents/",
     ".claude/skills/",
@@ -81,7 +82,7 @@ def _iter_strings(value: Any) -> Iterable[str]:
 
 
 def _extract_hook_refs(text: str) -> set[str]:
-    return set(re.findall(r"\.claude/hooks/([A-Za-z0-9._-]+\.sh)", text))
+    return set(re.findall(r"((?:\.claude/hooks|scripts/checks)/[A-Za-z0-9._-]+\.sh)", text))
 
 
 def _parse_frontmatter(text: str) -> tuple[dict[str, str] | None, str | None]:
@@ -108,7 +109,7 @@ def _validate_settings_and_hook_contracts(
 ) -> None:
     settings_path = repo_root / ".claude/settings.json"
     precommit_path = repo_root / ".pre-commit-config.yaml"
-    hooks_dir = repo_root / ".claude/hooks"
+    folders = (repo_root / ".claude/hooks", repo_root / "scripts/checks")
 
     settings_refs: set[str] = set()
     if settings_path.exists():
@@ -145,24 +146,22 @@ def _validate_settings_and_hook_contracts(
 
     referenced = settings_refs | precommit_refs
     for hook_file in sorted(referenced):
-        hook_path = hooks_dir / hook_file
-        if not hook_path.exists():
+        if not (repo_root / hook_file).exists():
             findings.append(
                 Finding(
                     surface="hooks",
-                    path=f".claude/hooks/{hook_file}",
+                    path=hook_file,
                     code="hook_reference_missing",
                     severity="error",
-                    message=f"Referenced hook script is missing: .claude/hooks/{hook_file}",
+                    message=f"Referenced hook script is missing: {hook_file}",
                     details={"referenced_by": ["settings.json/pre-commit"]},
                 ),
             )
 
-    if hooks_dir.exists():
-        all_hooks = sorted(hooks_dir.glob("*.sh"))
-        for hook in all_hooks:
+    for folder in folders:
+        for hook in sorted(folder.glob("*.sh")):
             rel_hook = _as_posix_path(hook.relative_to(repo_root))
-            if hook.name not in referenced:
+            if rel_hook not in referenced:
                 findings.append(
                     Finding(
                         surface="hooks",
@@ -440,6 +439,7 @@ def _discover_targets(repo_root: Path, provided: list[str]) -> list[str]:
     discovered: list[str] = []
     for prefix in (
         ".claude/hooks",
+        "scripts/checks",
         ".claude/agents",
         ".claude/skills",
         ".claude/instructions",
@@ -465,7 +465,8 @@ def run(mode: str, report_root: Path, paths: list[str], fail_on_fixes: bool) -> 
     selected = _discover_targets(repo_root, paths)
 
     should_check_hooks_contracts = not paths or any(
-        path.startswith(".claude/hooks/") or path == ".claude/settings.json" for path in selected
+        path.startswith((".claude/hooks/", "scripts/checks/")) or path == ".claude/settings.json"
+        for path in selected
     )
     if should_check_hooks_contracts:
         _validate_settings_and_hook_contracts(repo_root, findings)

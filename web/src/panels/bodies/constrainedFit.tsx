@@ -4,7 +4,7 @@
  * Surfaces the fixed-parameter (FX) and tied/shared-parameter (TI) cases as a
  * dedicated capability exhibit, instead of leaving them as anonymous rows in
  * the 151-case suite. Every constraint shown comes from REAL contract fields —
- * fixedParams / exprEdges (Invariant 0), never the display name.
+ * fixedParams / exprEdges, never the display name.
  *
  * Gated-on-data: returns null when the served run carries no fixed/tied cases.
  * No hardcoded backend ids — the tie-support disclosure is derived from which

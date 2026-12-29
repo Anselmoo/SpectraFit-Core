@@ -119,6 +119,15 @@ _PARAM_RANGE: dict[str, tuple[float, float]] = {
     # _X_RANGE override above): both terms positive keeps it >= lin_const.
     "lin_const": (3.0, 5.0),
     "lin_slope": (0.3, 0.7),
+    # polynomial2 coefficients and its reference point: unconstrained.
+    "c0": (-2.0, 2.0),
+    "c1": (-1.0, 1.0),
+    "c2": (-0.5, 0.5),
+    "x0": (-3.0, 3.0),
+    # logarithmic: x + x_off > 0 on the grid.
+    "x_off": (4.5, 9.0),
+    "omega": (0.2, 4.0),
+    "phase": (-3.0, 3.0),
     # The long-tail shape parameters take their envelope straight from the
     # registry's own SHAPE_BOUNDS table -- the same finite box the lmfit and
     # scipy-ls oracles search in -- rather than a second hand-tuned copy.
@@ -138,6 +147,8 @@ _PARAM_RANGE_OVERRIDES: dict[str, dict[str, tuple[float, float]]] = {
     "kww": {"beta": (0.2, 3.0)},
     # power_law_offset needs offset + x > 0 across its (0, 8] grid.
     "power_law_offset": {"offset": (0.5, 5.0)},
+    # Half positions on the grid and ordinary steepness instead of the whole search box.
+    "hill": {"x_half": (0.3, 5.0), "n": (-4.0, 4.0)},
 }
 
 

@@ -1,5 +1,5 @@
 /**
- * R2: infoCriteria renders a TABLE (intentional, not a missing chart).
+ * infoCriteria renders a TABLE (intentional, not a missing chart).
  *
  * The `infoCriteriaBody` at `panels/bodies/evidenceCase.tsx:412` was observed
  * to produce `svgCount:0` on `#case=EZ-005`. This is EXPECTED: the panel is a
@@ -51,10 +51,10 @@ function makeCtx() {
 }
 
 // ---------------------------------------------------------------------------
-// R2: table renders with ΔAIC/ΔBIC rows — NO SVG, by design
+// Table renders with ΔAIC/ΔBIC rows — NO SVG, by design
 // ---------------------------------------------------------------------------
 
-describe("infoCriteria panel (R2) — table-by-design, not a missing chart", () => {
+describe("infoCriteria panel — table-by-design, not a missing chart", () => {
   it("renders a <table> element (no SVG — intentional)", () => {
     const report = makeReportWithInfoCriteria();
     const node = infoCriteriaBody(report, makeCtx());

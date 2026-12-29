@@ -19,8 +19,10 @@ from oracles.audit.claims import (
     audited_count,
     resolve_source_field,
 )
+from oracles.audit.outcomes import BenchmarkRun, read_record
 from oracles.audit.structure_wires import run_structure_wires
 from oracles.audit.wires import ALL_WIRES, _AuditRecord
+from oracles.evidence import read_records
 from oracles.exceptions import AuditError
 from oracles.trust_ledger import CredibilityRung, TrustBlock, TrustLedger, WireResult
 
@@ -44,7 +46,7 @@ def _nullify_non_finite(obj: object) -> object:
     legitimate zero when read back.  The receiver must handle null for any
     float field it reads from ``details``.
 
-    G5 — annotation: when a float value inside a dict is non-finite and nulled,
+    Annotation: when a float value inside a dict is non-finite and nulled,
     a sibling key ``<key>_suppressed`` is also written with a human-readable
     string describing the suppressed value (e.g. ``"non-finite (inf) suppressed"``).
     This makes the suppression VISIBLE to consumers instead of silently emitting
@@ -55,7 +57,7 @@ def _nullify_non_finite(obj: object) -> object:
     Note:
         ``bool`` is a subclass of ``float`` in Python, so a true/false value
         matches both class patterns. ``case bool()`` MUST precede
-        ``case float()`` in the match below, and the G5 annotation check
+        ``case float()`` in the match below, and the annotation check
         explicitly excludes ``bool`` (``not isinstance(v, bool)``) so a
         boolean value is never mistaken for a suppressed non-finite float.
     """
@@ -95,7 +97,7 @@ def _compute_rung(wires: list[WireResult]) -> CredibilityRung:
     skipped → the rung honestly caps at RUNG_4; a lower-rung ``fail`` still caps
     at RUNG_2 regardless of W8/W10/W11.
 
-    Two tiers of "unverified value wire" capping (EF-PY-13):
+    Two tiers of "unverified value wire" capping:
 
     - **Soft-cap wires** (W2a/W2b/W2c): ``skipped`` means the audit sidecar was
       absent so the recompute could not run — a graceful degradation. ``warn``
@@ -105,9 +107,8 @@ def _compute_rung(wires: list[WireResult]) -> CredibilityRung:
       any of these caps the rung at RUNG_3 (V4 guard) — a "warn" must not be
       silently invisible to the rung the way an unrecognised status would be.
 
-    - **Hard-cap value-oracle wires** (W2d): ``skipped`` means the pytest
-      ``lastfailed`` cache was absent (UNKNOWN state on a fresh checkout). An
-      absent cache is indistinguishable from "never verified"; the solver-output
+    - **Hard-cap value-oracle wires** (W2d): ``skipped`` means that no record shows
+      the test passing on the commit of this run and after it; the solver-output
       oracle claim must not be silently passed. ``skipped`` on W2d caps the rung
       at RUNG_2, exactly like a genuine ``fail``.
 
@@ -127,7 +128,7 @@ def _compute_rung(wires: list[WireResult]) -> CredibilityRung:
         at the RUNG_5 gate. Structure (S-prefixed) wires are excluded from
         the core ladder for the same reason they're excluded above — a
         passing structure wire must not count toward ``pass_count`` either,
-        or structural checks alone could lift the rung (SL-11: previously
+        or structural checks alone could lift the rung (previously
         only excluded from the fail-floor check, not from the core-ladder
         pass-count too).
 
@@ -142,9 +143,8 @@ def _compute_rung(wires: list[WireResult]) -> CredibilityRung:
     if "fail" in statuses:
         return CredibilityRung.RUNG_2  # any genuine failure → cap at regression-tests
 
-    # Hard-cap: pytest-cache-backed value-oracle wires whose UNKNOWN state
-    # (absent cache) maps to "skipped". An absent cache on W2d is
-    # indistinguishable from "this check never ran"; the claim must not pass
+    # Hard-cap: value-oracle wires that rest on an audit test. Without a record of that
+    # test for this run W2d is "skipped"; the claim must not pass
     # silently. Treat "skipped" on these wires exactly like "fail" — cap at
     # RUNG_2.
     hard_cap_value_oracle_wires = {"W2d"}
@@ -267,41 +267,35 @@ def _load_nested_adequacy(results_path: Path) -> NestedAdequacy | None:
 
 def _load_inference_blocks(
     results_path: Path,
-) -> tuple[CalibrationResult | None, SpeedInferenceResult | None, bool]:
-    """Extract the inference block (W7/W10/W11) from results.json.
+) -> tuple[CalibrationResult | None, SpeedInferenceResult | None, bool, str | None]:
+    """Extract what the wires W7, W10 and W11 rest on from results.json.
 
-    The JSON key is camelCase ``inference`` → ``calibration`` / ``speedInference`` /
-    ``cases``. Pre-computed once so W7/W10/W11 share the same read — same pattern as
-    W8/W9. The third return value, ``has_inference_cases``, is True iff
-    ``inference.cases`` is a non-empty list in the payload — used by W7 to report
-    "skipped" instead of a vacuous "pass" when a run has no non-baseline backend.
+    Returns:
+        The calibration, the speed record, whether the run has inference cases (without
+        them W7 is "skipped" and not a vacuous "pass"), and why records that are there
+        cannot be read; None when nothing is wrong or nothing is there.
     """
     if not results_path.exists():
-        return None, None, False
+        return None, None, False, None
     try:
-        from oracles.bench_contract import (
-            CalibrationResult as _CalibrationResult,
-        )
-        from oracles.bench_contract import (
-            SpeedInferenceResult as _SpeedInferenceResult,
-        )
+        calibration, speed_inference = read_records(results_path)
+        inference = json.loads(results_path.read_text(encoding="utf-8")).get("inference") or {}
+    except (OSError, ValueError) as error:
+        return None, None, False, f"it cannot be read ({type(error).__name__})"
+    return calibration, speed_inference, bool(inference.get("cases")), None
 
-        _results_raw = json.loads(results_path.read_text())
-        _inf = _results_raw.get("inference") or {}
-        calibration = (
-            _CalibrationResult.model_validate(_inf["calibration"])
-            if _inf.get("calibration")
-            else None
+
+def _load_benchmark_run(results_path: Path) -> BenchmarkRun | None:
+    """Commit, state of the files and end of the run, as its results name them."""
+    try:
+        results = json.loads(results_path.read_text(encoding="utf-8"))
+        return BenchmarkRun(
+            commit=results.get("gitCommit"),
+            changed_files=results.get("gitChangedFiles"),
+            finished_unix=results.get("runFinishedUnix"),
         )
-        speed_inference = (
-            _SpeedInferenceResult.model_validate(_inf["speedInference"])
-            if _inf.get("speedInference")
-            else None
-        )
-        has_inference_cases = bool(_inf.get("cases"))
-        return calibration, speed_inference, has_inference_cases
-    except Exception:  # noqa: BLE001 - defensive: parse error / missing build  # pragma: no cover
-        return None, None, False
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def _collect_wires(
@@ -313,16 +307,12 @@ def _collect_wires(
     calibration: CalibrationResult | None,
     speed_inference: SpeedInferenceResult | None,
     has_inference_cases: bool,
+    unreadable: str | None,
+    benchmark_run: BenchmarkRun | None,
 ) -> list[WireResult]:
     """Walk every registered wire (numerical + structural).
 
-    Each wire fn is dispatched with whichever pre-computed objects its
-    signature declares.
-
-    Injectable wire-fn parameters, in dispatch-priority order. The extracted
-    discriminator below is the tuple of these names present in a wire fn's
-    signature (in THIS order), so structural `match` patterns with a `*_`
-    tail reproduce the original first-match-wins chain exactly.
+    Each wire gets the evidence its signature names.
 
     Note:
         Structure wires (S1..S5) verify the repo's *self-description* — that
@@ -333,49 +323,27 @@ def _collect_wires(
         same ``TrustBlock`` and surface on the same audit. They are
         NON-CAPPING for now (see ``_compute_rung``): structural drift is
         tracked and visible but does not yet pin the numerical credibility
-        rung, because some confirmed structural items (e.g. F11 phantom
+        rung, because some confirmed structural items (e.g. phantom
         pre-merge anchors) are pending triage decisions. Promote to capping
         once that backlog is cleared.
     """
-    _injectable = (
-        "audit_records",
-        "nist_validation",
-        "nested_adequacy",
-        "calibration",
-        "speed_inference",
-        "has_inference_cases",
-        "current_run_id",
-    )
+    evidence: dict[str, object] = {
+        "audit_records": recs,
+        "nist_validation": nist_validation,
+        "nested_adequacy": nested_adequacy,
+        "calibration": calibration,
+        "speed_inference": speed_inference,
+        "has_inference_cases": has_inference_cases,
+        "unreadable": unreadable,
+        "current_run_id": f"{run_dir.parent.name}/{run_dir.name}",
+        "test_record": read_record(),
+        "benchmark_run": benchmark_run,
+    }
 
     wires: list[WireResult] = []
     for wire_fn in ALL_WIRES:
-        sig = inspect.signature(wire_fn).parameters
-        match tuple(name for name in _injectable if name in sig):
-            case ("audit_records", "nist_validation", *_):
-                wire_result = wire_fn(
-                    audit_records=recs,  # ty: ignore[unknown-argument]
-                    nist_validation=nist_validation,  # ty: ignore[unknown-argument]
-                )
-                wires.extend(wire_result)
-            case ("audit_records", *_):
-                wires.extend(wire_fn(audit_records=recs))  # ty: ignore[unknown-argument]  # guarded by runtime signature check
-            case ("nist_validation", *_):
-                wires.extend(wire_fn(nist_validation=nist_validation))  # ty: ignore[unknown-argument]  # guarded by runtime signature check
-            case ("nested_adequacy", *_):
-                wires.extend(wire_fn(nested_adequacy=nested_adequacy))  # ty: ignore[unknown-argument]  # guarded by runtime signature check
-            case ("calibration", *_):
-                wires.extend(wire_fn(calibration=calibration))  # ty: ignore[unknown-argument]  # guarded by runtime signature check
-            case ("speed_inference", *_):
-                wires.extend(wire_fn(speed_inference=speed_inference))  # ty: ignore[unknown-argument]  # guarded by runtime signature check
-            case ("has_inference_cases", *_):
-                wires.extend(wire_fn(has_inference_cases=has_inference_cases))  # ty: ignore[unknown-argument]  # guarded by runtime signature check
-            case ("current_run_id", *_):
-                # Scope per-run wires (W3 roundtrip) to THIS run so a stale failure
-                # for an older run on disk can't pin the current run's trust red.
-                run_token = f"{run_dir.parent.name}/{run_dir.name}"
-                wires.extend(wire_fn(current_run_id=run_token))  # ty: ignore[unknown-argument]  # guarded by runtime signature check
-            case _:
-                wires.extend(wire_fn())
+        wanted = inspect.signature(wire_fn).parameters
+        wires.extend(wire_fn(**{name: evidence[name] for name in wanted}))
 
     wires.extend(run_structure_wires())
     return wires
@@ -468,7 +436,7 @@ def run_audit(run_dir: Path) -> TrustLedger:
 
     results_path = run_dir / "results.json"
     nested_adequacy = _load_nested_adequacy(results_path)
-    calibration, speed_inference, has_inference_cases = _load_inference_blocks(
+    calibration, speed_inference, has_inference_cases, unreadable = _load_inference_blocks(
         results_path,
     )
 
@@ -480,6 +448,8 @@ def run_audit(run_dir: Path) -> TrustLedger:
         calibration=calibration,
         speed_inference=speed_inference,
         has_inference_cases=has_inference_cases,
+        unreadable=unreadable,
+        benchmark_run=_load_benchmark_run(results_path),
     )
 
     wire_status = {wr.wire_id: wr.status for wr in wires}

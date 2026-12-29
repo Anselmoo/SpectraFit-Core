@@ -10,9 +10,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .data import MeasurementData, MeasurementInput, normalize_measurement_input
+from .exceptions import SpecificationError
 from .graph import FitGraph
-from .options import FitOptions
-from .result import FitResult
+from .options import FitOptions, _as_options
+from .result import FitResult, result_from_json
+
+#: The most worker threads of one call, the ``MAX_THREADS`` of the engine.
+_MAX_THREADS = 1024
 
 # ---------------------------------------------------------------------------
 # Private phase helpers
@@ -69,9 +73,29 @@ def _phase_validate_graph_options(
     options: FitOptions | None,
 ) -> tuple[FitGraph, FitOptions]:
     """Validate and coerce graph + options; returns validated instances."""
-    return FitGraph.model_validate(graph), FitOptions.model_validate(
-        options or FitOptions(),
+    return FitGraph.model_validate(graph), _as_options(options)
+
+
+def _phase_prepare_mask(data: MeasurementInput) -> NDArray[np.bool_] | None:
+    """Concatenate the per-dataset masks into one flat bool array.
+
+    Returns:
+        ``None`` when no dataset carries a mask; otherwise one entry per point
+        of every dataset in order (``False`` for a dataset without a mask).
+    """
+    normalised = normalize_measurement_input(data)
+    datasets: list[MeasurementData] = (
+        [normalised] if isinstance(normalised, MeasurementData) else normalised
     )
+    if all(ds.mask is None for ds in datasets):
+        return None
+    parts = [
+        np.asarray(ds.mask, dtype=np.bool_)
+        if ds.mask is not None
+        else np.zeros(len(ds.y), dtype=np.bool_)
+        for ds in datasets
+    ]
+    return np.ascontiguousarray(np.concatenate(parts))
 
 
 def _phase_prepare_arrays(
@@ -94,7 +118,8 @@ def _phase_prepare_arrays(
 
     Returns:
         ``(x_arr, y_arr, sigma_arr, sizes, n_dims)`` where *sigma_arr* is
-        ``None`` when no dataset supplies uncertainties.
+        ``None`` when no dataset supplies uncertainties. Without any dataset the
+        arrays are empty, and the engine refuses the call.
 
     Raises:
         ValueError: If the datasets do not all share the same number of
@@ -134,11 +159,58 @@ def _phase_prepare_arrays(
         for ds in datasets
     ]
 
-    x_arr = np.concatenate(x_parts)
-    y_arr = np.concatenate(y_parts)
+    x_arr = np.concatenate([np.zeros(0), *x_parts])
+    y_arr = np.concatenate([np.zeros(0), *y_parts])
     sigma_arr = np.concatenate(sigma_parts) if has_sigma else None
     sizes = [len(ds.y) for ds in datasets]
     return x_arr, y_arr, sigma_arr, sizes, n_dims
+
+
+def _phase_has_sigma(data: MeasurementInput) -> list[bool] | None:
+    """Which datasets carry uncertainties, for the engine.
+
+    The flat ``sigma`` buffer of ``_phase_prepare_arrays`` holds 1 at every point
+    of a dataset without uncertainties, so the engine cannot tell the two apart.
+
+    Returns:
+        One flag per dataset, or ``None`` when no dataset supplies uncertainties.
+    """
+    normalised = normalize_measurement_input(data)
+    datasets = [normalised] if isinstance(normalised, MeasurementData) else normalised
+    flags = [ds.sigma is not None for ds in datasets]
+    return flags if any(flags) else None
+
+
+def _phase_prepare_noise(data: MeasurementInput) -> str | None:
+    """The correlated noise of the datasets, for the engine.
+
+    Returns:
+        A JSON array with the ``noise`` of every dataset, ``null`` for one without, or ``None`` when no
+        dataset has any.
+    """
+    normalised = normalize_measurement_input(data)
+    datasets = [normalised] if isinstance(normalised, MeasurementData) else normalised
+    if all(ds.noise is None for ds in datasets):
+        return None
+    entries = ("null" if ds.noise is None else ds.noise.model_dump_json() for ds in datasets)
+    return f"[{','.join(entries)}]"
+
+
+def _phase_check_threads(threads: int | None) -> None:
+    """Reject a worker count below 1 or above 1024 before any work is done.
+
+    Raises:
+        SpecificationError: If ``threads`` is out of range (a ``ValueError``
+            subclass); the message names ``threads``.
+    """
+    if threads is None:
+        return
+    if threads < 1:
+        msg = f"threads must be >= 1, got {threads}"
+        raise SpecificationError(msg, kind="invalid_option")
+    if threads > _MAX_THREADS:
+        msg = f"threads must be <= {_MAX_THREADS}, got {threads}"
+        raise SpecificationError(msg, kind="invalid_option")
 
 
 def _phase_load_core() -> ModuleType:
@@ -155,6 +227,8 @@ def fit(
     graph: FitGraph,
     data: MeasurementInput,
     options: FitOptions | None = None,
+    *,
+    threads: int | None = None,
 ) -> FitResult:
     r"""Run a fit with the solver named in ``options`` and return the result.
 
@@ -174,21 +248,40 @@ def fit(
             ``gaussian_nd`` kernel).
         options (FitOptions | None): Solver configuration; defaults to
             ``FitOptions()``.
+        threads (int | None): Worker threads for this call. ``None`` uses the
+            engine's default pool, built on first use (see
+            ``spectrafit_core._core.warmup``) and sized from
+            ``RAYON_NUM_THREADS`` or the machine; ``1`` runs on the calling
+            thread and starts no worker. At most 1024. The result is the same
+            at any count.
 
     Returns:
         A ``FitResult`` with fitted parameters, uncertainties, and
         goodness-of-fit statistics.
 
     Raises:
+        SpecificationError: If ``threads`` is less than 1 or more than 1024 (a
+            ``ValueError`` subclass; the message names ``threads``).
         ValueError: If the datasets do not all share the same number of
             x-dimensions (the mismatching dataset indices and coordinate counts
-            are named in the message), or if the graph, options, or array
-            shapes are rejected by the engine.
+            are named in the message).
+        SpecError: If the engine rejects the graph, options, array shapes or
+            data (a ``ValueError`` subclass), e.g. a missing parameter, a
+            non-positive ``sigma`` at a used point, a dataset without points
+            (``empty_data``) or a graph without nodes (``empty_graph``);
+            ``kind``, ``node`` and ``param`` name the problem.
+        EngineError: If the engine cannot produce a result for a valid
+            request (not a ``ValueError``).
+
+    A dataset ``mask`` leaves points out of the fit; see
+    [`MeasurementData.mask`][spectrafit_core.MeasurementData].
 
     """
+    _phase_check_threads(threads)
     validated_graph, validated_options = _phase_validate_graph_options(graph, options)
     core = _phase_load_core()
     x_arr, y_arr, sigma_arr, sizes, n_dims = _phase_prepare_arrays(data)
+    mask = _phase_prepare_mask(data)
 
     result_json = core.fit_arrays(
         validated_graph.model_dump_json(),
@@ -198,14 +291,20 @@ def fit(
         sizes,
         n_dims,
         validated_options.model_dump_json(),
+        mask=mask,
+        threads=threads,
+        has_sigma=_phase_has_sigma(data),
+        noise_json=_phase_prepare_noise(data),
     )
-    return FitResult.model_validate_json(result_json)
+    return result_from_json(result_json, None if mask is None else mask.tolist())
 
 
 def fit_fast(
     graph: FitGraph,
     data: MeasurementInput,
     options: FitOptions | None = None,
+    *,
+    threads: int | None = None,
 ) -> tuple[FitResult, np.ndarray]:
     """Run a fit and return both the result and the best-fit curve as a NumPy array.
 
@@ -213,7 +312,8 @@ def fit_fast(
     (best_fit, residuals, init_fit, components).  The best-fit curve is returned
     directly as the second element of the tuple, saving ~2 ms per call on typical
     spectra (~500 points).  The ``FitResult.best_fit`` field will be empty —
-    use the returned array instead.
+    use the returned array instead. ``FitResult.dataset_slices`` is not returned
+    either, and with it the noise levels estimated per dataset.
 
     Args:
         graph (FitGraph): Model topology as a ``FitGraph``.  ``expr_edges``
@@ -222,21 +322,30 @@ def fit_fast(
             All datasets must share the same number of x-dimensions.
         options (FitOptions | None): Solver configuration; defaults to
             ``FitOptions()``.
+        threads (int | None): Worker threads for this call, as for
+            [`fit`][spectrafit_core.fit].
 
     Returns:
         Tuple of ``(FitResult, best_fit_array)`` where ``best_fit_array`` is a
         1-D float64 NumPy array of length ``n_data_points``.
 
     Raises:
+        SpecificationError: If ``threads`` is less than 1 or more than 1024 (a
+            ``ValueError`` subclass; the message names ``threads``).
         ValueError: If the datasets do not all share the same number of
             x-dimensions (the mismatching dataset indices and coordinate counts
-            are named in the message), or if the graph, options, or array
-            shapes are rejected by the engine.
+            are named in the message).
+        SpecError: If the engine rejects the graph, options, array shapes or
+            data (a ``ValueError`` subclass).
+        EngineError: If the engine cannot produce a result for a valid
+            request (not a ``ValueError``).
 
     """
+    _phase_check_threads(threads)
     validated_graph, validated_options = _phase_validate_graph_options(graph, options)
     core = _phase_load_core()
     x_arr, y_arr, sigma_arr, sizes, n_dims = _phase_prepare_arrays(data)
+    mask = _phase_prepare_mask(data)
 
     compact_json, best_fit_arr = core.fit_arrays_numpy(
         validated_graph.model_dump_json(),
@@ -246,5 +355,9 @@ def fit_fast(
         sizes,
         n_dims,
         validated_options.model_dump_json(),
+        mask=mask,
+        threads=threads,
+        has_sigma=_phase_has_sigma(data),
+        noise_json=_phase_prepare_noise(data),
     )
-    return FitResult.model_validate_json(compact_json), best_fit_arr
+    return result_from_json(compact_json, None if mask is None else mask.tolist()), best_fit_arr

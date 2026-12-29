@@ -14,7 +14,7 @@
     {
       "@id": "./",
       "@type": "Dataset",
-      "name": "spectrafit-core published evidence — v0.1.3",
+      "name": "spectrafit-core published evidence — v0.2.0-alpha.1",
       "description": "Measurement artifacts that spectrafit-core's documentation and LIMITATIONS.md cite as evidence: the reps-ladder and seed-sweep benchmark records with their per-rung provenance, the figure scripts and rendered figures derived from them, the NIST StRD coverage record, and third-party measured spectra vendored under their own licences. Digests for every file are also recorded in checksums.sha256; neither that file nor this one describes the other, so that the pair is satisfiable.",
       "license": {
         "@id": "https://spdx.org/licenses/MIT.html"
@@ -24,8 +24,8 @@
         "name": "Anselm W. Hahn",
         "@id": "https://orcid.org/0000-0003-4543-4833"
       },
-      "datePublished": "2026-11-16",
-      "version": "0.1.3",
+      "datePublished": "2026-12-30",
+      "version": "0.2.0-alpha.1",
       "url": "https://github.com/Anselmoo/SpectraFit-Core",
       "keywords": [
         "curve fitting",
@@ -869,8 +869,8 @@
       "@type": "File",
       "name": "fig_architecture.py",
       "encodingFormat": "text/x-python",
-      "contentSize": 20702,
-      "sha256": "1e917769629bf1609242982d548fd15de5eb1a5571f851f558f39523da5f74bf"
+      "contentSize": 20636,
+      "sha256": "cf730e8b2938768ba6bad33fa5f5e6462ea3a541c7fe19117df7e2d3d56cfc03"
     },
     {
       "@id": "figures/fig_benchmark_profile.pdf",
@@ -1101,8 +1101,8 @@
       "@type": "File",
       "name": "fig_performance_profile.py",
       "encodingFormat": "text/x-python",
-      "contentSize": 28777,
-      "sha256": "b3f31d263944a06a1df266551a218c53a77511589cfa61d55793a7ef2c97dea5"
+      "contentSize": 28761,
+      "sha256": "378f07f0b533742297fa4de59dd766df54923288067e0f2e692897266c37aa79"
     },
     {
       "@id": "figures/fig_speed_accuracy_joint.pdf",
@@ -1173,8 +1173,8 @@
       "@type": "File",
       "name": "measure_se_timer_bias.py",
       "encodingFormat": "text/x-python",
-      "contentSize": 6970,
-      "sha256": "6825648387564e09a5a223b8d273c39111201a96cdfdc391bee9ec1462bc4cb5"
+      "contentSize": 6883,
+      "sha256": "3894d57919c5cd64321f67fa839901b3c703438cb7413dd44c13ff5598fcd7b1"
     },
     {
       "@id": "figures/nist_head_to_head.json",

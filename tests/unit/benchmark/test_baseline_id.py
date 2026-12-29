@@ -1,4 +1,4 @@
-"""TDD red phase: ``baseline_solver_id`` field threading.
+"""``baseline_solver_id`` field threading.
 
 Anti-regression for the Vista Countdown's "add a 4th backend" wall: the
 benchmark engine hardcoded ``by_name["lmfit"]`` as the speedup baseline at

@@ -103,6 +103,13 @@ this benchmark checks and how to reproduce it.
 """
 
 
+def _power_of_ten(value: float) -> str:
+    r"""Write a small number as the pages do, ``$10^{-12}$`` or ``$1.5 \times 10^{-8}$``."""
+    mantissa, exponent = f"{value:e}".split("e")
+    factor = "" if float(mantissa) == 1 else f"{float(mantissa):g} \\times "
+    return f"${factor}10^{{{int(exponent)}}}$"
+
+
 def _fmt_value(value: float | None) -> str:
     """Format one agreement figure to 3 decimal places, or an em-dash for ``null``."""
     if value is None:
@@ -222,6 +229,8 @@ def _format_page(data: dict) -> str:
         f"{difficulty_counts.get(level, 0)} {level}" for level in ("Lower", "Average", "Higher")
     )
 
+    limits = ", ".join(f"{name} = {_power_of_ten(tol[name])}" for name in ("ftol", "xtol", "gtol"))
+
     return f"""\
 ---
 icon: lucide/table-2
@@ -246,7 +255,7 @@ benchmark is run and what "agreement" means as a validation method.
 ## Run conditions
 
 - Start point: `{data["start_point"]}` ({start_point_label})
-- Tolerances: `ftol={tol["ftol"]:g}`, `xtol={tol["xtol"]:g}`, `gtol={tol["gtol"]:g}`
+- Tolerances: {limits}
 - Agreement measure: {measure}
 
 ## Results by dataset

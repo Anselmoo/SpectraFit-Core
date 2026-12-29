@@ -69,8 +69,8 @@ Definition of Done; every discovered branch (side-find) carries a recorded verdi
 (`fix-now`/`defer`/`re-baseline`/`drop`); the session is not "done" until every DoD
 item is checked AND verified, with no open `fix-now`/`re-baseline` branches.
 
-Enforced by the `semantic-debugging` skill (the committed trunk ledger under
-`.superpowers/ledgers/`) and the `guard-ledger-freshness.sh` reaper hook.
+Enforced by the `semantic-debugging` skill (the trunk ledger, kept
+outside this repository).
 Generalizes the failure mode where a session fixes real side-bugs (branches) but
 loses the trunk and never closes — or merges — its original goal (the "tree
 problem"). Classify against T when work sprawls across branches and the goal stalls.

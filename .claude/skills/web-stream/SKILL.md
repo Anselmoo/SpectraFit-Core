@@ -8,7 +8,7 @@ description: |
   specialist content lives in references/. Use when a task touches
   web/src/, panel registries, plot mounts, screenshots, dashboard export,
   or the paper-review gate. Composes with
-  superpowers:test-driven-development and cupertino-council. Locate before
+  the rule "write the failing test first" and cupertino-council. Locate before
   editing.
 license: MIT
 ---
@@ -86,7 +86,7 @@ subagent, never blocks the fast loop.
 
 ## Composes with
 
-1. **Before**: `superpowers:test-driven-development` — a failing vitest
+1. **Before**: write the failing test first — a failing vitest
    first (or a `noHardcodedBackend.test.ts` source-scan, or a
    `contractCoverage.test.ts` assertion).
 2. **While**: this skill's reference for the subject, Grep/Glob-driven.

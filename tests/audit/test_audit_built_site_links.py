@@ -39,7 +39,7 @@ _EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
 #: Site-root-relative prefixes that exist in the DEPLOYED tree but never in a
 #: local `site/` build, because `pages` assembles them from other jobs'
 #: artifacts (.gitlab/60-pages.yml: docs -> public/, rustdoc ->
-#: public/rust-api/, web bundle -> public/web/, coverage atlas ->
+#: public/rust-api/, coverage atlas ->
 #: public/reports/, benchmark bundle -> public/report.html). Linking to them
 #: is correct; resolving them here is impossible. Kept as an explicit,
 #: commented list rather than a broad "ignore anything under these names"
@@ -54,7 +54,7 @@ _EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
 #: page under /SpectraFit-Core/, so a root-absolute link 404s there. Matching
 #: on the raw string would have silently stopped exempting these the moment
 #: the docs source switched to relative links.
-_CI_ASSEMBLED = ("rust-api/", "reports/", "web/", "report.html")
+_CI_ASSEMBLED = ("rust-api/", "reports/", "report.html")
 
 
 class _HrefCollector(HTMLParser):
@@ -117,11 +117,11 @@ def _is_ci_assembled(page: Path, target: str) -> bool:
     if candidate is None:
         return False
     # `Path.as_posix()` never has a trailing slash, so a target that resolves
-    # to exactly a directory prefix itself (e.g. ".../web/" -> site/web, no
+    # to exactly a directory prefix itself (e.g. ".../reports/" -> site/reports, no
     # nested path) would otherwise miss a directory-style `_CI_ASSEMBLED`
-    # entry like "web/" — "web".startswith("web/") is False. Checking both
+    # entry like "reports/" — "reports".startswith("reports/") is False. Checking both
     # the bare and slash-suffixed form handles the directory-itself case
-    # without falsely matching an unrelated sibling like "web-extra".
+    # without falsely matching an unrelated sibling like "reports-extra".
     site_relative = candidate.relative_to(SITE.resolve()).as_posix()
     return site_relative.startswith(_CI_ASSEMBLED) or (site_relative + "/").startswith(
         _CI_ASSEMBLED,

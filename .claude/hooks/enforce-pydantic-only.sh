@@ -46,9 +46,7 @@ if not isinstance(path_value, str):
 path = Path(path_value)
 normalized = path.as_posix()
 # Benchmark engine trees — their specs/outcomes/records must be Pydantic models.
-# Covers the canonical python/oracles/ engine tree (benchmark/ was folded in, F13).
-# parallel tree, so the @dataclass/NamedTuple ban applies to both (the canonical
-# tree was previously uncovered by any pydantic hook).
+# Covers the python/oracles/ engine tree.
 _TARGET_PREFIXES = ("python/oracles/",)
 is_target = normalized.startswith(_TARGET_PREFIXES) and path.suffix == ".py"
 if not is_target:

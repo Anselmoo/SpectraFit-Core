@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::partials::{for_rows, Partials, Tangent};
+use crate::{DerivativeRule, Model};
 
 /// Exponential decay divided by a line.
 ///
@@ -28,17 +30,17 @@ fn ed(xi: f64, p: &[f64]) -> (f64, f64) {
 }
 
 #[inline]
-fn jac_at(xi: f64, p: &[f64], out: &mut [f64]) {
+fn jac_at(xi: f64, p: &[f64], out: &mut Partials<'_>) {
     let (e, d) = ed(xi, p);
     if d == 0.0 {
-        out[..3].fill(f64::NAN);
+        out.fill(f64::NAN);
         return;
     }
     let inv_d = 1.0 / d;
     let e_over_d2 = e * inv_d * inv_d;
-    out[0] = -xi * e * inv_d;
-    out[1] = -e_over_d2;
-    out[2] = -xi * e_over_d2;
+    out.set(0, || -xi * e * inv_d);
+    out.set(1, || -e_over_d2);
+    out.set(2, || -xi * e_over_d2);
 }
 
 impl Model for ExpOverLinear {
@@ -50,14 +52,26 @@ impl Model for ExpOverLinear {
         e / d
     }
 
-    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut Partials<'_>) {
         jac_at(x[0], p, out);
     }
 
-    fn jacobian(&self, x: &[f64], p: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0_f64; 3];
-        jac_at(x[0], p, &mut out);
-        out
+    /// A denominator coefficient of 0 is measured by the other one.
+    fn feature_scales(&self, p: &[f64]) -> Vec<f64> {
+        let (rate, constant, slope) = (p[0], p[1], p[2]);
+        vec![
+            size_or(rate, 1.0),
+            size_or(constant, slope.abs()),
+            size_or(slope, constant.abs()),
+        ]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![None; 3]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -72,17 +86,18 @@ impl Model for ExpOverLinear {
         }
     }
 
-    fn jac_slice_into(&self, xs: &[f64], params: &[f64], out: &mut [f64]) {
-        debug_assert_eq!(out.len(), xs.len() * 3);
-        for (i, &xi) in xs.iter().enumerate() {
-            jac_at(xi, params, &mut out[i * 3..i * 3 + 3]);
-        }
+    fn jac_slice_into(&self, xs: &[f64], params: &[f64], tangents: &[Tangent], out: &mut [f64]) {
+        debug_assert_eq!(out.len(), xs.len() * tangents.len());
+        for_rows::<3, _>(xs.iter(), tangents, out, |&xi, out| {
+            jac_at(xi, params, out);
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     fn model() -> ExpOverLinear {
@@ -116,10 +131,7 @@ mod tests {
 
     #[test]
     fn jacobian_matches_finite_difference() {
-        // Already a central difference; widened from one regime/x-point to
-        // three regimes and several x-points (avoiding D = lin_const +
-        // lin_slope·x = 0, the domain-guard boundary), and tightened epsilon
-        // from 1e-6 toward 1e-7.
+        // The x points avoid lin_const + lin_slope·x = 0, where eval returns NaN.
         let param_sets = [
             CHWIRUT,                // certified Chwirut2 fit (nominal)
             [1e-3_f64, 1e-2, 1e-3], // small rate/slope
@@ -127,16 +139,11 @@ mod tests {
         ];
         for p in param_sets {
             for &x in &[0.1_f64, 0.5, 2.5, 6.0, 12.0] {
-                let j = model().jacobian(&[x], &p);
-                for k in 0..3 {
-                    let h = 1e-6 * p[k].abs().max(1.0);
-                    let mut pp = p;
-                    pp[k] += h;
-                    let mut pm = p;
-                    pm[k] -= h;
-                    let fd = (model().eval(&[x], &pp) - model().eval(&[x], &pm)) / (2.0 * h);
-                    assert_relative_eq!(j[k], fd, max_relative = 1e-6, epsilon = 1e-7);
-                }
+                let errors = difference_errors(&model(), &[x], &p);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{p:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }
@@ -147,7 +154,7 @@ mod tests {
         let mut ys = vec![0.0_f64; xs.len()];
         model().eval_slice_into(&xs, &CHWIRUT, &mut ys);
         let mut js = vec![0.0_f64; xs.len() * 3];
-        model().jac_slice_into(&xs, &CHWIRUT, &mut js);
+        model().jac_slice_into(&xs, &CHWIRUT, &[Tangent::Unit; 3], &mut js);
         for (i, &xi) in xs.iter().enumerate() {
             assert_relative_eq!(ys[i], model().eval(&[xi], &CHWIRUT), epsilon = 1e-12);
             let j = model().jacobian(&[xi], &CHWIRUT);

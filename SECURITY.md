@@ -2,12 +2,13 @@
 
 ## Supported versions
 
-`spectrafit-core` is **beta** software (`0.1.x`, promoted from alpha 2026-06-23). Only the latest `0.1.x` release on
+`spectrafit-core` is before version 1.0. Only the latest `0.1.x` release on
 `main` receives security fixes.
 
 | Version | Supported |
 |---------|-----------|
 | 0.1.x   | ✅        |
+| 0.2.0 pre-releases | ❌ (for testing) |
 | < 0.1   | ❌        |
 
 ## Reporting a vulnerability

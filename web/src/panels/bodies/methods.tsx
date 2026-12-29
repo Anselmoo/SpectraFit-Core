@@ -10,7 +10,7 @@ import type { WireRow } from "../../narrative";
 import { fmtP } from "../../series/format";
 
 // ---------------------------------------------------------------------------
-// Claim-group definitions (Dye — hierarchy / the verification tree).
+// Claim-group definitions (the verification tree).
 // Maps wire-id prefixes to a human claim label. Derived from the claim
 // ledger (claims.py) so the grouping matches what the backend audits.
 // The ordering reflects the value-stream: from raw arithmetic up to external
@@ -55,7 +55,7 @@ const CLAIM_GROUPS: ClaimGroup[] = [
 export function wireMatrixCard(report: BenchReport): ReactNode {
   const tb = report.trustBlock;
 
-  // Build the verification tree: sort wires into claim groups (Dye — hierarchy).
+  // Build the verification tree: sort wires into claim groups.
   // Wires not matched by any group fall into an "ungrouped" bucket shown last.
   function groupWires(allWires: WireRow[]): Array<{ group: ClaimGroup | null; wires: WireRow[] }> {
     const placed = new Set<string>();
@@ -74,7 +74,7 @@ export function wireMatrixCard(report: BenchReport): ReactNode {
 
   return (
     <div className="glass" style={{ padding: "var(--space-6)" }}>
-      {/* Tog — orientation: one-line reader guide at the top of the first card */}
+      {/* Orientation: one-line reader guide at the top of the first card */}
       <p
         data-audit-orientation
         style={{
@@ -106,7 +106,7 @@ export function wireMatrixCard(report: BenchReport): ReactNode {
       </h2>
       {tb != null ? (
         <>
-          {/* Dye — verification tree: wires grouped under the claim they support */}
+          {/* Verification tree: wires grouped under the claim they support */}
           {groupWires(wiresOf(tb)).map(({ group, wires: groupWires }, gi) => (
             <div
               key={group?.label ?? "__ungrouped__"}
@@ -198,7 +198,7 @@ export function nistValidationBody(report: BenchReport): ReactNode {
 }
 
 // ---------------------------------------------------------------------------
-// NistValidationCard — progressive disclosure (Jobs: compact summary + expand)
+// NistValidationCard — progressive disclosure (compact summary + expand)
 // ---------------------------------------------------------------------------
 type NistValidation = NonNullable<NonNullable<BenchReport["trustBlock"]>["nistValidation"]>;
 type NistDataset = NistValidation["datasets"][number];
@@ -368,7 +368,7 @@ function NistValidationCard({ nv }: { nv: NistValidation }): ReactNode {
       >
         NIST StRD — independent certified validation
       </h2>
-      {/* Aggregate summary line — always visible (Jobs: above-fold signal) */}
+      {/* Aggregate summary line — always visible */}
       <p
         style={{
           margin: "0 0 var(--space-3)",
@@ -384,7 +384,7 @@ function NistValidationCard({ nv }: { nv: NistValidation }): ReactNode {
         overall <PassIcon passed={nv.passed} />
       </p>
 
-      {/* Jobs — progressive disclosure: dataset table collapsed by default */}
+      {/* Progressive disclosure: dataset table collapsed by default */}
       <button
         data-nist-expand
         onClick={() => setExpanded((v) => !v)}

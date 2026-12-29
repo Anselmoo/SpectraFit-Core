@@ -9,7 +9,7 @@ export function PanelTitle({ children }: { children: ReactNode }) {
       style={{
         margin: 0,
         fontFamily: "var(--font-display)",
-        fontSize: "1.1rem",  /* R5: unified with audit bespoke cards (was 1.05rem) */
+        fontSize: "1.1rem",  /* unified with audit bespoke cards (was 1.05rem) */
         fontWeight: 300,
         color: "var(--text-primary)",
       }}
@@ -49,10 +49,8 @@ export function PanelCard({
   // Derive a filename-safe slug from the title (lowercase, spaces → hyphens)
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   // Composes the shared Card (flat --surface-card + --shadow-sm) instead of a
-  // hand-rolled `<section className="glass">`: the handbook restricts
-  // backdrop-filter blur/vibrancy chrome material to NAVIGATION surfaces
-  // (sticky topbars/sidebars) and forbids it on content cards. Panel cards
-  // are content, so they no longer carry "glass" at all.
+  // hand-rolled `<section className="glass">`: blur is kept for navigation surfaces
+  // (sticky topbars/sidebars), and panel cards are content.
   //
   // Card's own header slot only accepts a string title/subtitle, not an
   // action node, so ExportButton — previously rendered beside the title in

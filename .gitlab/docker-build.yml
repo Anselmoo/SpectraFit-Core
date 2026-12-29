@@ -8,7 +8,7 @@
 # Why Kaniko (not docker:dind):
 #   GWDG GitLab shared runners are UNPRIVILEGED — the dind service container
 #   cannot start the Docker daemon (no /sys/kernel/security mount, no
-#   /lib/modules, AppArmor blocks privileged mode). Pipeline #11 confirmed:
+#   /lib/modules, AppArmor blocks privileged mode). An early pipeline confirmed:
 #   `mount: permission denied (are you root?)` + `Cannot connect to the
 #   Docker daemon at tcp://docker:2376`. Kaniko builds OCI images in
 #   userspace — no daemon, no privileged container, no socket. The
@@ -62,7 +62,7 @@ build:ci-image:
       # rust toolchain) without needing a privileged daemon. First run
       # writes the cache; subsequent runs read+update it.
       # --snapshot-mode time: mtime-only filesystem snapshots instead of the
-      # default content-hashed `redo` mode. Pipeline #13 cache analysis
+      # default content-hashed `redo` mode. An analysis of the cache
       # showed the rustup layer's `redo` snapshot walked ~300 MB of
       # toolchain binaries and consumed ~86 s of the 124 s layer build —
       # more than two-thirds of the cost. For clean installers (apt,
@@ -85,6 +85,13 @@ build:ci-image:
     # ARG defaults alone (Renovate keeps them current) -- no --build-arg
     # copies here to drift from them.
     - if: '$CI_IMAGE_REBUILD == "true"'
+    # Before `changes:`, which GitLab treats as true in every scheduled pipeline.
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
     # Auto-trigger when the Dockerfile changes (covers dep bumps, new tools).
     - changes:
         - .gitlab/docker/Dockerfile.ci
@@ -113,7 +120,6 @@ test:ci-image:
       rustc --version
       cargo llvm-cov --version
       node --version
-      gfortran --version | head -1
       mold --version
   rules:
     - if: '$CI_IMAGE_REBUILD == "true"'

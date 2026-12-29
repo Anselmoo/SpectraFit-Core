@@ -265,6 +265,66 @@ check_dir_exists "$wt_p" "(prune_off) merged worktree NOT removed when PRUNE_OFF
 git -C "$tmp_wt_base" worktree remove -f "$wt_p" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
+# Unsaved work and new branches => never removed
+# ---------------------------------------------------------------------------
+echo "--- (keep) a worktree with work in it, or on a new branch => kept and named ---"
+keep_case() {
+    # keep_case LABEL BRANCH NEEDLE SETUP: SETUP runs in the worktree before the sweep
+    local label="$1" branch="$2" needle="$3" setup="$4" wt err
+    wt="$(mktemp -d)"; _cleanup_dirs+=("$wt")
+    rmdir "$wt"
+    if git -C "$tmp_wt_base" rev-parse -q --verify "refs/heads/$branch" >/dev/null; then
+        git -C "$tmp_wt_base" worktree add -q "$wt" "$branch"
+    else
+        git -C "$tmp_wt_base" worktree add -q "$wt" -b "$branch" "$wt_main_branch"
+    fi
+    (cd "$wt" && eval "$setup")
+    err="$(cd "$tmp_wt_base" && bash -c "source '$LIB' && prune_worktrees" 2>&1)"
+    check "$?" "0" "(keep) $label: exits 0"
+    check_dir_exists "$wt" "(keep) $label: still there"
+    check "$(grep -F "$wt" <<<"$err" | grep -cF "$needle")" "1" "(keep) $label: named in one line"
+    git -C "$tmp_wt_base" worktree remove -f "$wt" 2>/dev/null || true
+}
+echo tracked > "$tmp_wt_base/tracked.txt"
+git -C "$tmp_wt_base" add tracked.txt
+git -C "$tmp_wt_base" commit -q -m "a tracked file"
+git -C "$tmp_wt_base" checkout -q -b merged-with-file
+git -C "$tmp_wt_base" commit -q --allow-empty -m "more work"
+git -C "$tmp_wt_base" checkout -q "$wt_main_branch"
+git -C "$tmp_wt_base" merge -q --no-ff merged-with-file -m "merge merged-with-file"
+keep_case "merged, untracked file" merged-with-file "unsaved" "echo work > new.txt"
+keep_case "merged, changed file" merged-with-file "unsaved" "echo work >> tracked.txt"
+keep_case "merged, staged file" merged-with-file "unsaved" "echo work > new.txt; git add new.txt"
+keep_case "new branch, unsaved file" new-branch "no commit of its own" "echo work > new.txt"
+keep_case "new branch, clean" new-clean-branch "no commit of its own" "true"
+git -C "$tmp_wt_base" branch -q --no-track new-from-side merged-with-file
+keep_case "new branch from a merged one" new-from-side "no commit of its own" "true"
+git -C "$tmp_wt_base" config status.showUntrackedFiles no
+keep_case "untracked file that git is told to hide" merged-with-file "unsaved" "echo work > new.txt"
+git -C "$tmp_wt_base" config --unset status.showUntrackedFiles
+keep_case "changed file that git is told to skip" merged-with-file "hidden from git" \
+    "git update-index --skip-worktree tracked.txt; echo work >> tracked.txt"
+keep_case "changed file taken for unchanged" merged-with-file "hidden from git" \
+    "git update-index --assume-unchanged tracked.txt; echo work >> tracked.txt"
+echo "/inner/" >> "$tmp_wt_base/.git/info/exclude"
+keep_case "another worktree inside" merged-with-file "another worktree" \
+    "git worktree add -q inner unmerged-branch; echo work > inner/new.txt"
+wt_away="$(mktemp -d)"; _cleanup_dirs+=("$wt_away")
+git -C "$tmp_wt_base" worktree add -q "$wt_away/wt" -b away-branch
+git -C "$tmp_wt_base" worktree add -q "$wt_away/merged" merged-with-file
+git -C "$tmp_wt_base" worktree add -q "$wt_away/old" -b away-old unmerged-branch
+find "$tmp_wt_base/.git/worktrees/old" -exec touch -d "2 months ago" {} +
+mkdir "$wt_away/not-mounted"
+mv "$wt_away/wt" "$wt_away/merged" "$wt_away/old" "$wt_away/not-mounted/"
+away_err="$(cd "$tmp_wt_base" && bash -c "source '$LIB' && prune_worktrees" 2>&1)"
+mv "$wt_away/not-mounted/"* "$wt_away/"
+for pair in wt:away-branch merged:merged-with-file old:away-old; do
+    check "$(git -C "$wt_away/${pair%%:*}" rev-parse --abbrev-ref HEAD 2>&1)" "${pair#*:}" \
+        "(keep) a worktree whose disk was away is still known: ${pair%%:*}"
+done
+check "$(grep -c "$wt_away/.*its folder is not there" <<< "$away_err")" "3" "(keep) each one away is named"
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

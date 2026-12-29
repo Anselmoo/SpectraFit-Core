@@ -1,13 +1,13 @@
-"""V&V — the REAL convergence-to-truth metric (Invariant V, Phase 4).
+"""V&V — the REAL convergence-to-truth metric (Invariant V).
 
 The benchmark engine now computes, for spectrafit on a synthetic case, the
 scale-normalized per-iteration distance of the parameter vector to the known
 truth, dₖ = ‖(θₖ − θ_true)/s‖₂ (`BackendProfile.theta_distance`) — the REAL
-metric that replaces the χ²-floor proxy. This pins the Stage-1 acceptance
-criterion: the distance decreases and ends at ≤ the recovery tolerance.
+metric that replaces the χ²-floor proxy. The tests pin
+that the distance decreases and ends at ≤ the recovery tolerance.
 
-Cost note (pipeline 807266, test:python 60-min llvm-cov timeout): under
-coverage instrumentation a real fit is dramatically slower, so this V&V runs
+Cost note: under coverage instrumentation a real fit is dramatically slower:
+with two full builds the CI job ran into its limit of 60 minutes. So this V&V runs
 ``build_report`` exactly ONCE (a single module fixture, reused by every test)
 on the cheapest catalog that still proves the metric — one featured case, a
 single grid point (``ngrid=[128]``), and the minimum backend pair that lets
@@ -66,7 +66,7 @@ def test_theta_distance_is_real_not_a_proxy(featured_profile) -> None:
 
 
 def test_theta_distance_converges_to_truth(featured_profile) -> None:
-    """Stage-1 V&V: dₖ decreases from the initial guess to ≤ recovery tolerance."""
+    """V&V: dₖ decreases from the initial guess to ≤ recovery tolerance."""
     td = featured_profile.theta_distance
     assert td is not None
     assert td[-1] < td[0], f"θ did not approach truth: {td[0]:.4g} -> {td[-1]:.4g}"

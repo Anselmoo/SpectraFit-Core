@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Driven damped harmonic-oscillator IR absorption: `A / ((c² − x²)² + (σ·x)²)`.
 ///
@@ -14,19 +16,35 @@ impl Model for HarmonicIr {
         a / (d * d + (sigma * x[0]) * (sigma * x[0]))
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let mut p = params.to_vec();
-        (0..params.len())
-            .map(|i| {
-                let h = 1e-7_f64 * params[i].abs().max(1e-7);
-                p[i] = params[i] + h;
-                let f_plus = self.eval(x, &p);
-                p[i] = params[i] - h;
-                let f_minus = self.eval(x, &p);
-                p[i] = params[i];
-                (f_plus - f_minus) / (2.0 * h)
-            })
-            .collect()
+    /// With `d = (c − x)(c + x)` and `D = d² + (σx)²`: `∂f/∂c = −4Acd/D²` and
+    /// `∂f/∂σ = −2Aσx²/D²`. The factored `d` keeps its digits near the resonance.
+    #[inline]
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
+        let (a, c, sigma) = (params[0], params[1], params[2]);
+        let x = x[0];
+        let d = (c - x) * (c + x);
+        let denominator = d * d + (sigma * x) * (sigma * x);
+        out.set(0, || 1.0 / denominator);
+        out.set(1, || -4.0 * a * c * d / denominator / denominator);
+        out.set(2, || -2.0 * a * sigma * x * x / denominator / denominator);
+    }
+
+    /// The resonance is `sigma` wide. Without damping `center` is the only length.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let width = size_or(params[2], params[1].abs());
+        vec![size_or(params[0], 1.0), width, width]
+    }
+
+    /// Per unit of `amplitude` the curve is `1/(σc)²` high at the resonance, and `1/c⁴` at `x = 0`,
+    /// which is the larger one when the damping exceeds the resonance frequency.
+    fn linear_reach(&self, params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        let (c2, sigma) = (params[1] * params[1], params[2]);
+        let height = (1.0 / (sigma * sigma * c2)).max(1.0 / (c2 * c2));
+        vec![Some(height), None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -83,5 +101,13 @@ mod tests {
             let expected = a / (d * d);
             assert_relative_eq!(m.eval(&[xi], &p), expected, epsilon = 1e-12);
         }
+    }
+
+    #[test]
+    fn centre_derivative_changes_sign_at_the_resonance() {
+        let p = [1.0, 2.0, 0.5];
+        assert_eq!(HarmonicIr.jacobian(&[2.0], &p)[1], 0.0);
+        assert!(HarmonicIr.jacobian(&[2.1], &p)[1] > 0.0);
+        assert!(HarmonicIr.jacobian(&[1.9], &p)[1] < 0.0);
     }
 }

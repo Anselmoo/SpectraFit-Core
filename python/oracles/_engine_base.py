@@ -1,4 +1,4 @@
-"""Shared low-level primitives for the ``oracles.engine`` package (G27 split).
+"""Shared low-level primitives for the ``oracles.engine`` package.
 
 These three names are the only symbols the extracted engine submodules
 (``_engine_profile``, ``_engine_nested``) need from the engine core, so they

@@ -1,5 +1,5 @@
 {
-  "description": "Fixed starts of the EELS Fe2O3 cross-check (bounds main, the 50 seeded starts of the #66 multi-start). Each value is one draw of numpy default_rng(20261109) by the sampling rule below, copied unchanged.",
+  "description": "Fixed starts of the EELS Fe2O3 cross-check (bounds main, the 50 seeded starts of a multi-start fit). Each value is one draw of numpy default_rng(20261109) by the sampling rule below, copied unchanged.",
   "seed": 20261109,
   "sampling": "one draw per parameter and start, in node order, numpy default_rng(seed). Centres: uniform within +-2 eV of the default start, clipped to the bounds. Other parameters with two finite bounds: uniform within the bounds. Parameters with an open side (amplitudes, background): default start * exp(N(0, 1)), i.e. log-normal with sigma_log = 1, clipped to the finite bound.",
   "starts": {

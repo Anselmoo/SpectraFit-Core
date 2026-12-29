@@ -88,8 +88,8 @@ class _StubCase:
     that to `nan`, which `np.nan_to_num` cleans up.
 
     NOTE on the coupling: `run_suite` reaches into `case.spec.noise` and `case.y`,
-    so this stub must mirror that surface. The cleaner fix (tracked in the hotspots
-    backlog) is for `run_suite` to receive σ explicitly rather than spelunk the spec.
+    so this stub must mirror that surface. The cleaner fix
+    is for `run_suite` to receive σ explicitly rather than spelunk the spec.
     `y` length matches the stub outcome's `best_fit` (4) so the χ²_red broadcast aligns.
     """
 

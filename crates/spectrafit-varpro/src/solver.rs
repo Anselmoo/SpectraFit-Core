@@ -1,82 +1,265 @@
-//! VarPro solver: runs `SeparableProblemBuilder` + `LevMarSolver` and maps
-//! results back to `FitResultSpec`.
+//! VarPro solver: maps a separable graph onto variable projection and the
+//! solution back to `FitResultSpec`.
+//!
+//! A graph without a finite bound on a free parameter runs on the `varpro`
+//! crate (`SeparableProblemBuilder` + `LevMarSolver`). A graph with one, with ties, nodes
+//! of one dataset, a ridge or a budget, or with a `kinetic_species` node, whose rates can be refused, runs on this crate's bounded variable projection ([`crate::projected`]: BVLS
+//! for the linear coefficients, the faer Levenberg-Marquardt driver with
+//! projection onto the box for the nonlinear ones), which honours
+//! `FitOptionsSpec::tolerance` and `max_iterations` and reports the driver's
+//! iteration counts, cost trajectory and termination key.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use nalgebra::DVector;
 use spectrafit_graph::{
-    evaluate_compiled, evaluate_components_compiled, jacobian_compiled, CompiledGraph,
+    evaluate_compiled, evaluate_components_compiled, CompiledGraph, GraphError,
 };
 use spectrafit_types::{
-    CoreError, DatasetSliceSpec, FitGraphSpec, FitOptionsSpec, FitResultSpec, MeasurementSpec,
-    ParameterResultSpec, ParameterSpec, TerminationReason,
+    dataset_slices, BoundSide, CoreError, FitGraphSpec, FitOptionsSpec, FitResultSpec,
+    FitStatistics, InputError, MeasurementSpec, NoiseModel, ParameterResultSpec, ParameterSpec,
+    ParameterStderrReason, ResultWarningSpec, SpecErrorKind, TerminationKind, TerminationReason,
+    RESULT_SCHEMA_VERSION,
 };
+use varpro::model::SeparableNonlinearModel;
 use varpro::{problem::SeparableProblemBuilder, solvers::levmar::LevMarSolver};
 
-use crate::model::GraphSeparableModel;
+use crate::model::{GraphModelError, GraphSeparableModel};
+use crate::projected::Part;
+
+/// Evaluations a run of the `varpro` crate may take per nonlinear parameter and one more: the
+/// `patience` its solver sets by default, which this crate does not change.
+const PATIENCE: usize = 100;
+
+/// What a run of the `varpro` crate cost. The result does not report it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Effort {
+    /// Evaluations of the projected residuals the run took.
+    pub evaluations: usize,
+    /// The most it may take, whatever `max_iterations` says.
+    pub limit: usize,
+}
+
+impl Effort {
+    fn of(evaluations: usize, n_alpha: usize) -> Self {
+        Self {
+            evaluations,
+            limit: PATIENCE * (n_alpha + 1),
+        }
+    }
+}
 
 /// Run the varpro solver on one or more datasets sharing the same separable model.
 ///
-/// For multi-dataset fits all datasets are concatenated vertically before
+/// Datasets that all nodes describe are concatenated vertically before
 /// building the basis matrix, so nonlinear shape parameters (α) are shared
-/// across all datasets while amplitudes are solved jointly.
+/// across all datasets while amplitudes are solved jointly. With a node of a single
+/// dataset (`dataset_index`) every dataset is projected on its own, and α is still shared.
+///
+/// This is the bare solver, at the noise levels it is given: σ where a dataset carries
+/// it, and 1 for every point of one that does not, in the unit of its `y`. It does
+/// **not** estimate a noise scale per dataset, and `options.noise_scale` is not read. So
+/// with σ on some datasets only, the result depends on the unit of the others and
+/// differs from that of `spectrafit_solver::fit` with `solver = "varpro"`, which repeats
+/// [`solve_varpro_with_noise`] until the scales settle. Use that for a fit.
+///
+/// The result carries no standard errors and no covariance: the solver
+/// crate's `fit` fills both (and the identifiability
+/// warning) from the weighted Jacobian at the solution, with the same
+/// decomposition it uses for every other solver.
 ///
 /// # Errors
-/// - [`CoreError::Eval`] if the model construction or solve fails.
+/// - The first problem of [`spectrafit_graph::validate`] if the graph has one.
+/// - [`CoreError::Eval`] for a tie or a dataset scope that [`crate::unsupported_tie`] and
+///   [`crate::linear_across_datasets`] name, and if the model construction or solve fails.
 pub fn solve_varpro(
     graph: &FitGraphSpec,
     datasets: &[MeasurementSpec],
     all_params: &HashMap<String, ParameterSpec>,
-    _options: &FitOptionsSpec,
+    options: &FitOptionsSpec,
+) -> Result<FitResultSpec, CoreError> {
+    let noise = NoiseModel::of(datasets);
+    solve_varpro_with_noise(graph, datasets, &noise, all_params, options, &mut None)
+}
+
+/// [`solve_varpro`] with the noise levels of `noise`, which may hold estimated
+/// scales of datasets without σ.
+///
+/// With estimated scales the reduced χ² and the redundancies of the slices need the
+/// Jacobian at the solution, which this function does not form: they are NaN and
+/// `None` until the solver crate's post-fit step sets them, like the standard errors.
+///
+/// `effort` is set when the `varpro` crate ran, also when that run failed. A graph with a
+/// finite bound does not run there; its result reports the counts.
+///
+/// # Errors
+/// As [`solve_varpro`].
+pub fn solve_varpro_with_noise(
+    graph: &FitGraphSpec,
+    datasets: &[MeasurementSpec],
+    noise: &NoiseModel,
+    all_params: &HashMap<String, ParameterSpec>,
+    options: &FitOptionsSpec,
+    effort: &mut Option<Effort>,
 ) -> Result<FitResultSpec, CoreError> {
     if datasets.is_empty() {
         return Err(CoreError::Eval("VarPro: no datasets provided".into()));
+    }
+    // Masks are applied by `spectrafit_solver::fit` (it deletes the masked
+    // points before any solver runs); refuse a masked dataset rather than fit
+    // its masked points.
+    if let Some(dataset) = datasets.iter().position(|ds| ds.mask.is_some()) {
+        return Err(InputError::MaskNotApplied { dataset }.into());
+    }
+    if datasets.iter().any(|ds| ds.noise.is_some()) {
+        return Err(CoreError::spec(
+            SpecErrorKind::UnsupportedBySolver,
+            "VarPro: the projection takes the points as independent, but a dataset has correlated noise",
+        ));
+    }
+    // The rules of a fit, which keep the type of a graph error. Among them: the
+    // columns of Φ hold a model constant fixed; a free one would be taken as
+    // linear.
+    spectrafit_graph::check_fit_graph(graph)?;
+    let mut compiled = CompiledGraph::compile(graph)?;
+    if !compiled.tied_plan.is_empty() {
+        if let Some((node, param)) = crate::unsupported_tie(graph) {
+            return Err(CoreError::Eval(format!(
+                "VarPro: {node}.{param} is tied in a way variable projection cannot follow, \
+                 use solver='lm'"
+            )));
+        }
+    }
+    if let Some(node) = crate::linear_across_datasets(graph) {
+        return Err(CoreError::Eval(format!(
+            "VarPro: {node} has a free linear parameter and belongs to every dataset, while another \
+             node belongs to one; use solver='lm'"
+        )));
+    }
+    if let Some(node) = crate::fixed_amplitude_with_free_shape(graph) {
+        return Err(CoreError::Eval(format!(
+            "VarPro: {node}.amplitude is fixed while a shape parameter of {node} is free; \
+             variable projection cannot hold a fixed amplitude, use solver='lm'"
+        )));
     }
 
     // ── 0. Stack all datasets into a single synthetic MeasurementSpec ─────────
     // Shared nonlinear params (α) apply to the concatenated problem; amplitudes
     // (linear coefficients) are solved jointly across the stacked data.
-    let (stacked, x_concat, y_concat) = stack_datasets(datasets);
+    let (stacked, x_concat, y_concat) = stack_datasets(datasets, noise);
 
-    // ── 1. Build the separable model ─────────────────────────────────────────
-    let model = build_model(graph, &stacked, all_params)?;
-    let alpha_keys = model.alpha_keys.clone();
+    // With one dataset every node counts for it, whatever its index.
+    let scoped = datasets.len() > 1 && compiled.nodes.iter().any(|n| n.dataset_index.is_some());
+    if scoped {
+        for node in &compiled.nodes {
+            if let Some(dataset_index) = node.dataset_index.filter(|&d| d >= datasets.len()) {
+                let error = GraphError::DatasetIndexOutOfRange {
+                    node: node.id.clone(),
+                    dataset_index,
+                    n_datasets: datasets.len(),
+                };
+                return Err(error.into());
+            }
+        }
+        compiled.dataset_offsets = std::iter::once(0)
+            .chain(datasets.iter().scan(0, |end, ds| {
+                *end += ds.y.len();
+                Some(*end)
+            }))
+            .collect();
+    }
+
+    // ── 1. Build the separable model, one per dataset when nodes belong to one ─
+    let mut parts = Vec::new();
+    if scoped {
+        let mut first = 0;
+        for (index, dataset) in datasets.iter().enumerate() {
+            let rows = first..first + dataset.y.len();
+            first = rows.end;
+            let sigma = stacked.sigma.as_ref().map(|s| s[rows].to_vec());
+            parts.push(part_of(&compiled, dataset, sigma, Some(index), all_params)?);
+        }
+    } else {
+        let sigma = stacked.sigma.clone();
+        parts.push(part_of(&compiled, &stacked, sigma, None, all_params)?);
+    }
 
     // ── 2+3. Build y/weights, build the fitting problem, and solve ────────────
-    let (alpha, coefficients) =
-        solve_separable_problem(model, &y_concat, stacked.sigma.as_deref())?;
+    // A finite bound on any free parameter selects the bounded solver, and so do ties, nodes of
+    // single datasets, a ridge and a
+    // budget: the `varpro` crate has a limit of its own and reports neither its steps nor,
+    // when it reaches the limit, where it stopped. That crate also ends at the first trial without a value,
+    // which the bounded solver rejects. Every other graph runs on that crate.
+    let bounded = crate::has_finite_bound(graph)
+        || crate::can_refuse_rates(graph)
+        || options.budget.is_some()
+        || options.ridge.is_some()
+        || !compiled.tied_plan.is_empty();
+    let record = match <[Part; 1]>::try_from(parts) {
+        Ok([part]) if !bounded && !scoped => {
+            let Part {
+                model,
+                y_free,
+                sigma,
+            } = part;
+            let start = |keys: &[String]| -> Vec<f64> {
+                keys.iter()
+                    .map(|k| all_params.get(k).map_or(0.0, |p| p.value))
+                    .collect()
+            };
+            let (alpha_keys, linear_keys) = (model.alpha_keys.clone(), model.linear_keys.clone());
+            let (alpha0, coefficients0) = (start(&alpha_keys), start(&linear_keys));
+            match solve_separable_problem(model, &y_free, sigma.as_deref(), effort)? {
+                Some((alpha, coefficients, termination)) => {
+                    SolveRecord::unbounded(alpha, coefficients, termination)
+                }
+                None => SolveRecord::numerical_failure(alpha0, coefficients0),
+            }
+            .named(alpha_keys, linear_keys)
+        }
+        Ok(part) => crate::projected::solve_bounded(part.into(), all_params, options)?,
+        Err(parts) => crate::projected::solve_bounded(parts, all_params, options)?,
+    };
+    let SolveRecord {
+        alpha_keys,
+        linear_keys,
+        alpha,
+        coefficients,
+        termination,
+        success,
+        message,
+        n_iter,
+        n_func_evals,
+        n_jac_evals,
+        cost_history,
+        gradient_norm_history,
+    } = record;
 
     // ── 4. Reconstruct parameters ─────────────────────────────────────────────
-    let compiled = CompiledGraph::compile(graph).map_err(|e| CoreError::Eval(format!("{e}")))?;
     let mut parameters =
-        build_parameter_results(&alpha_keys, &alpha, &coefficients, &compiled, all_params);
+        build_parameter_results(&alpha_keys, &alpha, &linear_keys, &coefficients, all_params);
+
+    set_tied(&compiled, &mut parameters);
 
     // ── 5. Compute best-fit, residuals, statistics ────────────────────────────
-    let stats = compute_fit_statistics(
-        &compiled,
-        &parameters,
-        all_params,
-        &x_concat,
-        &y_concat,
-        &alpha_keys,
-        &coefficients,
-    )?;
+    let FittedCurves {
+        best_fit,
+        init_fit,
+        components,
+    } = evaluate_curves(&compiled, &parameters, all_params, &x_concat)?;
+    let residuals = y_concat.iter().zip(&best_fit).map(|(y, f)| y - f).collect();
+    let stats = FitStatistics::of_fit(datasets, &best_fit, compiled.free_keys.len(), noise, None);
 
-    // ── 6. Stderr from analytical Jacobian at solution ────────────────────────
-    // Compute Σ = (JᵀJ)⁻¹ · (χ²/DOF) for all free parameters.
-    // Use the sigma-weighted Jacobian if sigma was provided.
-    fill_parameter_stderr(
-        &mut parameters,
-        &compiled,
-        &stats.flat_params,
-        &x_concat,
-        datasets,
-        stats.chi2,
-        stats.dof,
-    );
+    // ── 6. Parameters on a bound ─────────────────────────────────────────────
+    // Flagged here, with no standard error of their own. The standard errors
+    // of the other free parameters are filled by the solver crate's post-fit
+    // step (`spectrafit_solver::fit`), from the same decomposition of the
+    // weighted Jacobian the joint solvers use; this function leaves them
+    // `None`.
+    let held = mark_at_bound(&mut parameters, &compiled.free_keys);
 
     // ── 7. Per-dataset slices (only populated for multi-dataset fits) ─────────
-    let dataset_slices = build_dataset_slices(datasets, &stats.best_fit);
+    let slices = dataset_slices(datasets, &best_fit, noise, None);
 
     // The covariance/Jacobian column order is `compiled.free_keys` — the same
     // order `jacobian_compiled` emits and the same convention the LM/TRF path
@@ -84,39 +267,168 @@ pub fn solve_varpro(
     // ordering is an *internal* solve basis and must never leak here: reporting
     // it as the column order is exactly the permutation bug this replaced.
     let covariance_param_order = compiled.free_keys.clone();
+    let at_bound_keys: Vec<&str> = compiled
+        .free_keys
+        .iter()
+        .zip(&held)
+        .filter(|(_, h)| **h)
+        .map(|(k, _)| k.as_str())
+        .collect();
+    let warnings: Vec<ResultWarningSpec> =
+        ResultWarningSpec::dof_clamped(y_concat.len(), compiled.free_keys.len())
+            .into_iter()
+            .chain(ResultWarningSpec::parameters_at_bound(&at_bound_keys))
+            .collect();
 
     Ok(FitResultSpec {
-        schema_version: "0.1".into(),
+        operators: Default::default(),
+        ode_solves: Default::default(),
+        relations: Default::default(),
+        shared_parameters: Default::default(),
+        leverage: None,
+        jacobian: None,
+        global_algorithm: None,
+        bandwidth: None,
+        kappa_lower_bound: None,
+        minima: Vec::new(),
+        // Set by `spectrafit_solver::fit`.
+        regularisation: None,
+        schema_version: RESULT_SCHEMA_VERSION.to_string(),
         parameters,
         covariance: None,
         covariance_param_order,
+        // Filled once by the public `fit` after the post-fit guards.
+        derived: BTreeMap::new(),
+        derived_fold_margin_se: None,
         chi2: stats.chi2,
+        rss: stats.rss,
+        noise_model: Some(stats.noise_model),
         reduced_chi2: stats.reduced_chi2,
+        residual_variance: stats.residual_variance,
         r_squared: stats.r_squared,
         dof: stats.dof,
         aic: stats.aic,
         bic: stats.bic,
-        n_iter: 0,
-        n_func_evals: None,
-        n_jac_evals: None,
-        success: true,
-        message: TerminationReason::Converged.as_str().to_string(),
-        best_fit: stats.best_fit,
-        residuals: stats.residuals,
-        init_fit: stats.init_fit,
-        components: stats.components,
-        dataset_slices,
+        diagnostics_unavailable: Vec::new(),
+        n_iter,
+        n_func_evals,
+        n_jac_evals,
+        success,
+        message,
+        best_fit,
+        residuals,
+        init_fit,
+        components,
+        dataset_slices: slices,
         // VarPro does not form the full JᵀJ over all parameters, so the
         // condition number is not computed on this path.
         condition_number: None,
+        // Set with the standard errors by `spectrafit_solver::fit`.
+        numerical_rank: None,
         // VarPro is not a DE/global path.
         n_de_generations: None,
-        // VarPro's separable projection has no per-iteration LM trajectory; the
-        // benchmark layer reconstructs a labelled proxy from initial/final cost.
-        cost_history: Vec::new(),
-        gradient_norm_history: Vec::new(),
+        // The `varpro` crate exposes no per-iteration trajectory (the
+        // benchmark layer reconstructs a labelled proxy from initial/final
+        // cost). The bounded path records the driver's trajectory of the
+        // projected problem: ½‖f‖² and ‖Jᵀf‖∞ over α. Its parameter
+        // trajectory covers α only, so it is not reported.
+        cost_history,
+        gradient_norm_history,
         params_history: Vec::new(),
+        // As the trajectory: the steps are those of α only.
+        iterations: Vec::new(),
+        termination: Some(termination),
+        // Set with the stationarity gate by `spectrafit_solver::fit`.
+        stationarity: None,
+        // Deterministic: no random-number stream.
+        rng: None,
+        // Every point of `datasets` is used here, the points `dof` counts; for
+        // a masked request `spectrafit_solver::fit` widens the result to every
+        // point and sets both counts and the mask afterwards.
+        n_points: Some(y_concat.len()),
+        n_points_used: Some(y_concat.len()),
+        mask: None,
+        warnings,
     })
+}
+
+/// What a solve reports besides the parameters: the solved α and linear
+/// coefficients, the stop reason and the run record that goes into the
+/// result unchanged.
+pub(crate) struct SolveRecord {
+    /// The names of the nonlinear parameters.
+    pub alpha_keys: Vec<String>,
+    /// The names of the linear ones.
+    pub linear_keys: Vec<String>,
+    /// Solved nonlinear parameters, in `alpha_keys` order.
+    pub alpha: Vec<f64>,
+    /// Solved linear coefficients, in `linear_keys` order.
+    pub coefficients: Vec<f64>,
+    /// Typed stop reason.
+    pub termination: TerminationKind,
+    /// The solver's own verdict, before the post-fit gate.
+    pub success: bool,
+    /// Termination message.
+    pub message: String,
+    /// Iterations.
+    pub n_iter: u64,
+    /// Residual evaluations, when counted.
+    pub n_func_evals: Option<u64>,
+    /// Jacobian evaluations, when counted.
+    pub n_jac_evals: Option<u64>,
+    /// Cost per accepted iterate.
+    pub cost_history: Vec<f64>,
+    /// Gradient norm per accepted iterate.
+    pub gradient_norm_history: Vec<f64>,
+}
+
+impl SolveRecord {
+    /// This record with the names of its parameters.
+    pub(crate) fn named(mut self, alpha_keys: Vec<String>, linear_keys: Vec<String>) -> Self {
+        self.alpha_keys = alpha_keys;
+        self.linear_keys = linear_keys;
+        self
+    }
+
+    /// The record of a `varpro` crate solve: it counts nothing and keeps no
+    /// trajectory, and a solve that returns reports `converged`.
+    fn unbounded(alpha: Vec<f64>, coefficients: Vec<f64>, termination: TerminationKind) -> Self {
+        Self {
+            alpha_keys: Vec::new(),
+            linear_keys: Vec::new(),
+            alpha,
+            coefficients,
+            termination,
+            success: true,
+            message: TerminationReason::Converged.as_str().to_string(),
+            n_iter: 0,
+            n_func_evals: None,
+            n_jac_evals: None,
+            cost_history: Vec::new(),
+            gradient_norm_history: Vec::new(),
+        }
+    }
+
+    /// The record of a solve that met a non-finite model or Jacobian: stop
+    /// reason `numerical_error`, no success, and the start values, since no
+    /// finite iterate exists to report (the `varpro` crate does not expose
+    /// its last accepted point on failure).
+    pub(crate) fn numerical_failure(alpha: Vec<f64>, coefficients: Vec<f64>) -> Self {
+        Self {
+            alpha_keys: Vec::new(),
+            linear_keys: Vec::new(),
+            alpha,
+            coefficients,
+            termination: TerminationKind::NumericalError,
+            success: false,
+            message: TerminationReason::NumericalError.as_str().to_string(),
+            n_iter: 0,
+            n_func_evals: None,
+            n_jac_evals: None,
+            cost_history: Vec::new(),
+            gradient_norm_history: Vec::new(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -126,10 +438,14 @@ pub fn solve_varpro(
 
 /// Stack all datasets into a single synthetic `MeasurementSpec`. Shared
 /// nonlinear params (α) apply to the concatenated problem; amplitudes (linear
-/// coefficients) are solved jointly across the stacked data. Returns the
+/// coefficients) are solved jointly across the stacked data. The σ of the stack
+/// are the noise levels of `noise`, `None` when it weights nothing. Returns the
 /// stacked spec together with the concatenated x/y vectors, both of which are
 /// used directly (not re-derived) by callers.
-fn stack_datasets(datasets: &[MeasurementSpec]) -> (MeasurementSpec, Vec<f64>, Vec<f64>) {
+fn stack_datasets(
+    datasets: &[MeasurementSpec],
+    noise: &NoiseModel,
+) -> (MeasurementSpec, Vec<f64>, Vec<f64>) {
     let x_concat: Vec<f64> = datasets
         .iter()
         .flat_map(|ds| ds.x.first().cloned().unwrap_or_default())
@@ -138,45 +454,67 @@ fn stack_datasets(datasets: &[MeasurementSpec]) -> (MeasurementSpec, Vec<f64>, V
         .iter()
         .flat_map(|ds| ds.y.iter().copied())
         .collect();
-    let sigma_concat: Option<Vec<f64>> = if datasets.iter().any(|ds| ds.sigma.is_some()) {
-        Some(
-            datasets
-                .iter()
-                .flat_map(|ds| {
-                    let n = ds.y.len();
-                    match &ds.sigma {
-                        Some(s) => s.clone(),
-                        None => vec![1.0_f64; n],
-                    }
-                })
-                .collect(),
-        )
-    } else {
-        None
-    };
+    let sigma_concat = noise.is_weighted().then(|| noise.levels(datasets));
     let stacked = MeasurementSpec {
         schema_version: None,
         x: vec![x_concat.clone()],
         y: y_concat.clone(),
         sigma: sigma_concat,
         label: None,
+        mask: None,
+        nonfinite: None,
+        noise: None,
     };
     (stacked, x_concat, y_concat)
 }
 
-/// Build the `GraphSeparableModel` for the stacked measurement.
-fn build_model(
-    graph: &FitGraphSpec,
-    stacked: &MeasurementSpec,
+/// The model of `dataset`, of all nodes or of those in `scope`, with its data without the fixed part.
+fn part_of(
+    compiled: &CompiledGraph,
+    dataset: &MeasurementSpec,
+    sigma: Option<Vec<f64>>,
+    scope: Option<usize>,
     all_params: &HashMap<String, ParameterSpec>,
-) -> Result<GraphSeparableModel, CoreError> {
-    GraphSeparableModel::new(graph, stacked, all_params)
-        .map_err(|e| CoreError::Eval(format!("VarPro model build error: {e}")))
+) -> Result<Part, CoreError> {
+    let model = GraphSeparableModel::of_compiled(compiled, dataset, scope, all_params)
+        .map_err(|e| CoreError::Eval(format!("VarPro model build error: {e}")))?;
+    let offset = model.fixed_offset().iter();
+    let y_free = dataset.y.iter().zip(offset).map(|(y, o)| y - o).collect();
+    Ok(Part {
+        model,
+        y_free,
+        sigma,
+    })
 }
+
+/// Give every tied parameter the value of its tie.
+fn set_tied(compiled: &CompiledGraph, parameters: &mut BTreeMap<String, ParameterResultSpec>) {
+    if compiled.tied_plan.is_empty() {
+        return;
+    }
+    let mut values: HashMap<String, f64> = parameters
+        .iter()
+        .map(|(key, p)| (key.clone(), p.value))
+        .collect();
+    compiled.tied_plan.apply_reporting(&mut values);
+    for tie in &compiled.tied_plan.order {
+        if let Some(p) = parameters.get_mut(&tie.target) {
+            p.value = values[&tie.target];
+        }
+    }
+}
+
+/// An inner solve that returned: the solved α, the linear coefficients and
+/// the typed stop reason.
+type Solved = (Vec<f64>, Vec<f64>, TerminationKind);
 
 /// Build the observation vector + optional weights, build the VarPro
 /// `SeparableProblem`, and run `LevMarSolver`. Returns the solved nonlinear
-/// parameters (α) and linear coefficients as owned `Vec<f64>` — the VarPro fit
+/// parameters (α), the linear coefficients as owned `Vec<f64>` and the typed
+/// stop reason of the inner Levenberg-Marquardt run, or `None` when the run
+/// met a non-finite basis matrix or Jacobian (see [`is_numerical_failure`]). `effort` is set to
+/// what the run cost, however it ended.
+/// The VarPro fit
 /// result's `linear_coefficients()` is a view borrowed from the (function-
 /// local) fit result, so it cannot outlive this function; copying to owned
 /// vectors here is required, not a style choice.
@@ -184,7 +522,8 @@ fn solve_separable_problem(
     model: GraphSeparableModel,
     y_concat: &[f64],
     sigma: Option<&[f64]>,
-) -> Result<(Vec<f64>, Vec<f64>), CoreError> {
+    effort: &mut Option<Effort>,
+) -> Result<Option<Solved>, CoreError> {
     // ── Build y and optional weights ──────────────────────────────────────
     let y = DVector::from_vec(y_concat.to_vec());
     let weights_opt = sigma.map(|s| {
@@ -195,28 +534,43 @@ fn solve_separable_problem(
         )
     });
 
+    let n_alpha = model.parameter_count();
+    if n_alpha == 0 {
+        *effort = Some(Effort::of(1, n_alpha));
+        return solve_linear_only(&model, &y, weights_opt.as_ref());
+    }
+
     // ── Build the fitting problem and solve ────────────────────────────────
-    let fit_result = if let Some(weights) = weights_opt {
+    let solved = if let Some(weights) = weights_opt {
         let problem = SeparableProblemBuilder::new(model)
             .observations(y)
             .weights(weights)
             .build()
             .map_err(|e| CoreError::Eval(format!("VarPro problem build error: {e}")))?;
-        LevMarSolver::default()
-            .solve(problem)
-            // varpro::solvers::levmar::FitResult does not implement Display; use Debug format.
-            .map_err(|e| CoreError::Eval(format!("VarPro solve failed: {e:?}")))?
+        LevMarSolver::default().solve(problem)
     } else {
         let problem = SeparableProblemBuilder::new(model)
             .observations(y)
             .build()
             .map_err(|e| CoreError::Eval(format!("VarPro problem build error: {e}")))?;
-        LevMarSolver::default()
-            .solve(problem)
-            // varpro::solvers::levmar::FitResult does not implement Display; use Debug format.
-            .map_err(|e| CoreError::Eval(format!("VarPro solve failed: {e:?}")))?
+        LevMarSolver::default().solve(problem)
+    };
+    let (Ok(run) | Err(run)) = &solved;
+    let evaluations = run.minimization_report.number_of_evaluations;
+    *effort = Some(Effort::of(evaluations, n_alpha));
+    let fit_result = match solved {
+        Ok(fit_result) => fit_result,
+        Err(failed) => {
+            let debug = format!("{:?}", failed.minimization_report.termination);
+            if is_numerical_failure(&debug) {
+                return Ok(None);
+            }
+            return Err(solve_failed(&failed.minimization_report.termination));
+        }
     };
 
+    let termination =
+        varpro_termination_kind(&format!("{:?}", fit_result.minimization_report.termination));
     let alpha: Vec<f64> = fit_result.nonlinear_parameters().iter().copied().collect();
     let coefficients: Vec<f64> = fit_result
         .linear_coefficients()
@@ -225,83 +579,152 @@ fn solve_separable_problem(
         .copied()
         .collect();
 
-    Ok((alpha, coefficients))
+    Ok(Some((alpha, coefficients, termination)))
 }
 
-/// Reconstruct the `ParameterResultSpec` map from the solved α (nonlinear) and
-/// amplitude (linear) values, filling in any parameter VarPro did not touch
-/// (e.g. fixed/expression-bound parameters) from `all_params`.
+/// Whether the `Debug` text of a failed inner run's
+/// `levenberg_marquardt::TerminationReason` is a numerical failure: a NaN or
+/// ±∞ in the residuals, the Jacobian or a step (`Numerical`), or a residual
+/// or Jacobian the problem could not produce (`User`), which the `varpro`
+/// crate reports when the basis matrix is refused as non-finite or its
+/// linear solve fails. Every other failed run stays an error.
+fn is_numerical_failure(debug: &str) -> bool {
+    let name = debug
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .next()
+        .unwrap_or("");
+    matches!(name, "Numerical" | "User")
+}
+
+/// The error of a failed inner solve. It names the stop reason only: the
+/// solver's own result also holds the data and the model, which do not
+/// belong in an error message.
+fn solve_failed(termination: &impl std::fmt::Debug) -> CoreError {
+    CoreError::Eval(format!("VarPro solve failed: {termination:?}"))
+}
+
+/// Solve a problem without nonlinear parameters: Φ does not depend on α, so
+/// the fit is the one weighted linear least-squares solve
+/// `min ‖W (y − Φ c)‖²` (W = diag(1/σ) when `weights` is given).
+///
+/// The inner Levenberg-Marquardt solver refuses an empty α, so this is the
+/// variable-projection result for that case: the projection itself. Uses the
+/// truncated thin SVD of [`crate::lstsq`] (singular values at or below
+/// `ε · max(m, n) · σ_max` treated as zero, the
+/// `numpy.linalg.lstsq(rcond=None)` cut-off), so a rank-deficient Φ gives the
+/// minimum-norm solution. With no column at all
+/// there is nothing to solve. The stop reason is `converged_gtol`: the
+/// gradient of the cost is zero at the solution, which is what the joint
+/// solvers report for the same graph. A non-finite Φ (fixed shape parameters
+/// at which the model is undefined at a point) returns `None`, the numerical
+/// failure, before any SVD sees it.
+fn solve_linear_only(
+    model: &GraphSeparableModel,
+    y: &DVector<f64>,
+    weights: Option<&DVector<f64>>,
+) -> Result<Option<Solved>, CoreError> {
+    let phi = match model.eval() {
+        Ok(phi) => phi,
+        Err(GraphModelError::NonFiniteBasis) => return Ok(None),
+        Err(e) => {
+            return Err(CoreError::Eval(format!(
+                "VarPro model evaluation error: {e}"
+            )))
+        }
+    };
+    if phi.ncols() == 0 {
+        return Ok(Some((
+            Vec::new(),
+            Vec::new(),
+            TerminationKind::ConvergedGtol,
+        )));
+    }
+    let (phi_w, y_w) = match weights {
+        Some(w) => {
+            let mut phi_w = phi;
+            for (i, wi) in w.iter().enumerate() {
+                phi_w.row_mut(i).scale_mut(*wi);
+            }
+            (phi_w, y.component_mul(w))
+        }
+        None => (phi, y.clone()),
+    };
+    let c = crate::lstsq::min_norm_solve(&phi_w, &y_w, phi_w.nrows())
+        .ok_or_else(|| CoreError::Eval("VarPro linear solve failed".into()))?;
+    Ok(Some((
+        Vec::new(),
+        c.iter().copied().collect(),
+        TerminationKind::ConvergedGtol,
+    )))
+}
+
+/// Typed stop reason from the `Debug` text of the inner
+/// `levenberg_marquardt::TerminationReason` that `varpro` reports.
+///
+/// This crate does not depend on `levenberg-marquardt` directly, so it cannot
+/// name the enum; it reads the variant name of the `Debug` output instead (the
+/// variant names are those of the pinned `levenberg-marquardt` 0.15). Only a
+/// successful run reaches this point (`LevMarSolver::solve` returns `Err`
+/// otherwise), so the reachable names are `ResidualsZero`, `Orthogonal` (the
+/// gtol test) and `Converged { ftol, xtol }`, which maps to `converged_ftol`
+/// when the ftol test fired and to `converged_xtol` otherwise. Every other name
+/// is mapped as `spectrafit-solver` maps the lm-legacy report.
+fn varpro_termination_kind(debug: &str) -> TerminationKind {
+    let name = debug
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .next()
+        .unwrap_or("");
+    match name {
+        "ResidualsZero" => TerminationKind::ResidualsZero,
+        "Orthogonal" => TerminationKind::ConvergedGtol,
+        "Converged" if debug.contains("ftol: true") => TerminationKind::ConvergedFtol,
+        "Converged" => TerminationKind::ConvergedXtol,
+        "LostPatience" => TerminationKind::BudgetExhausted,
+        "NoImprovementPossible" => TerminationKind::NoImprovement,
+        "Numerical" => TerminationKind::NumericalError,
+        _ => TerminationKind::NotConverged,
+    }
+}
+
+/// Reconstruct the `ParameterResultSpec` map from the solved α (nonlinear)
+/// and linear coefficients, filling in every parameter VarPro did not solve
+/// (fixed parameters) from `all_params` unchanged.
+///
+/// `alpha[i]` belongs to `alpha_keys[i]` and `coefficients[k]` to
+/// `linear_keys[k]` (the column order of Φ): every solved value is mapped
+/// back by its parameter key, never by node position.
 fn build_parameter_results(
     alpha_keys: &[String],
     alpha: &[f64],
+    linear_keys: &[String],
     coefficients: &[f64],
-    compiled: &CompiledGraph,
     all_params: &HashMap<String, ParameterSpec>,
-) -> HashMap<String, ParameterResultSpec> {
-    let mut parameters: HashMap<String, ParameterResultSpec> = HashMap::new();
+) -> BTreeMap<String, ParameterResultSpec> {
+    let mut parameters: BTreeMap<String, ParameterResultSpec> = BTreeMap::new();
 
-    for (i, key) in alpha_keys.iter().enumerate() {
-        let init_spec = all_params.get(key).cloned().unwrap_or(ParameterSpec {
-            value: 0.0,
-            min: f64::NEG_INFINITY,
-            max: f64::INFINITY,
-            vary: true,
-            expr: None,
-            scale: None,
-        });
+    let solved = alpha_keys
+        .iter()
+        .zip(alpha)
+        .chain(linear_keys.iter().zip(coefficients));
+    for (key, &value) in solved {
+        let init_spec = all_params.get(key);
+        let finite = |v: f64| (!v.is_infinite()).then_some(v);
         parameters.insert(
             key.clone(),
             ParameterResultSpec {
                 name: key.clone(),
-                value: alpha[i],
-                min: if init_spec.min.is_infinite() {
-                    None
-                } else {
-                    Some(init_spec.min)
-                },
-                max: if init_spec.max.is_infinite() {
-                    None
-                } else {
-                    Some(init_spec.max)
-                },
+                value,
+                min: init_spec.and_then(|s| finite(s.min)),
+                max: init_spec.and_then(|s| finite(s.max)),
                 vary: true,
                 expr: None,
-                scale: init_spec.scale,
-                stderr: None, // filled below from Jacobian
+                scale: init_spec.and_then(|s| s.scale),
+                stderr: None,
+                at_bound: None,
+                stderr_reason: None,
+                stderr_method: None,
             },
         );
-    }
-
-    for (j, node_entry) in compiled.nodes.iter().enumerate() {
-        let amp_key = format!("{}.amplitude", node_entry.id);
-        if let Some(init_spec) = all_params.get(&amp_key) {
-            let value = if j < coefficients.len() {
-                coefficients[j]
-            } else {
-                1.0
-            };
-            parameters.insert(
-                amp_key.clone(),
-                ParameterResultSpec {
-                    name: amp_key,
-                    value,
-                    min: if init_spec.min.is_infinite() {
-                        None
-                    } else {
-                        Some(init_spec.min)
-                    },
-                    max: if init_spec.max.is_infinite() {
-                        None
-                    } else {
-                        Some(init_spec.max)
-                    },
-                    vary: init_spec.vary,
-                    expr: None,
-                    scale: init_spec.scale,
-                    stderr: None, // filled below
-                },
-            );
-        }
     }
 
     for (key, spec) in all_params {
@@ -325,6 +748,9 @@ fn build_parameter_results(
                     expr: spec.expr.clone(),
                     scale: spec.scale,
                     stderr: None,
+                    at_bound: None,
+                    stderr_reason: None,
+                    stderr_method: None,
                 },
             );
         }
@@ -333,198 +759,69 @@ fn build_parameter_results(
     parameters
 }
 
-/// Statistics + evaluated curves produced from the reconstructed parameters,
-/// bundled for return from [`compute_fit_statistics`]. `flat_params` is kept
-/// here (rather than recomputed) because [`fill_parameter_stderr`] needs the
-/// exact same map to evaluate the Jacobian at the solution.
-struct FitStatistics {
-    flat_params: HashMap<String, f64>,
+/// The model at the solution and at the start, from [`evaluate_curves`].
+struct FittedCurves {
     best_fit: Vec<f64>,
     init_fit: Vec<f64>,
-    components: HashMap<String, Vec<f64>>,
-    dof: i64,
-    residuals: Vec<f64>,
-    chi2: f64,
-    reduced_chi2: f64,
-    r_squared: f64,
-    aic: f64,
-    bic: f64,
+    components: BTreeMap<String, Vec<f64>>,
 }
 
-/// Compute best-fit, residuals, and fit statistics (χ², R², AIC/BIC, …) from
-/// the reconstructed parameters.
-// Allowed: the compiled graph, the reconstructed (post-VarPro) parameters
-// alongside the original spec map, the concatenated data, and the VarPro
-// linear/nonlinear split (alpha_keys/coefficients) are each read
-// independently below to assemble best-fit, init-fit, and the scalar
-// diagnostics; bundling them into a struct would just rename this same
-// parameter list.
-#[allow(clippy::too_many_arguments)]
-fn compute_fit_statistics(
+/// Evaluate the model at the reconstructed `parameters` (total and per node) and
+/// at the start values of `all_params`, over the stacked `x_concat`.
+///
+/// # Errors
+/// The model cannot be evaluated at the solution. A start it cannot be
+/// evaluated at gives an `init_fit` of zeros.
+fn evaluate_curves(
     compiled: &CompiledGraph,
-    parameters: &HashMap<String, ParameterResultSpec>,
+    parameters: &BTreeMap<String, ParameterResultSpec>,
     all_params: &HashMap<String, ParameterSpec>,
     x_concat: &[f64],
-    y_concat: &[f64],
-    alpha_keys: &[String],
-    coefficients: &[f64],
-) -> Result<FitStatistics, CoreError> {
-    let flat_params: HashMap<String, f64> = parameters
+) -> Result<FittedCurves, CoreError> {
+    let solved: HashMap<String, f64> = parameters
         .iter()
         .map(|(k, v)| (k.clone(), v.value))
         .collect();
-
-    let best_fit = evaluate_compiled(compiled, &flat_params, x_concat)
-        .map_err(|e| CoreError::Eval(format!("{e}")))?;
-
-    let init_flat: HashMap<String, f64> = all_params
+    let mut start: HashMap<String, f64> = all_params
         .iter()
         .map(|(k, s)| (k.clone(), s.value))
         .collect();
-    let init_fit = evaluate_compiled(compiled, &init_flat, x_concat)
-        .unwrap_or_else(|_| vec![0.0; y_concat.len()]);
-
-    // Per-component contributions evaluated at the stacked x
-    let components =
-        evaluate_components_compiled(compiled, &flat_params, x_concat).unwrap_or_default();
-
-    let n_total = y_concat.len();
-    let n_free = alpha_keys.len() + coefficients.len();
-    let dof = (n_total as i64 - n_free as i64).max(1);
-
-    let residuals: Vec<f64> = y_concat
-        .iter()
-        .zip(best_fit.iter())
-        .map(|(yi, fi)| yi - fi)
-        .collect();
-    let chi2: f64 = residuals.iter().map(|r| r * r).sum();
-    let y_mean = y_concat.iter().sum::<f64>() / n_total.max(1) as f64;
-    let ss_tot: f64 = y_concat.iter().map(|yi| (yi - y_mean).powi(2)).sum();
-    let r_squared = if ss_tot > 0.0 {
-        1.0 - chi2 / ss_tot
-    } else {
-        1.0
-    };
-    let reduced_chi2 = chi2 / dof as f64;
-    let aic = chi2 + 2.0 * n_free as f64;
-    let bic = chi2 + n_free as f64 * (n_total as f64).ln();
-
-    Ok(FitStatistics {
-        flat_params,
+    compiled.tied_plan.apply_reporting(&mut start);
+    let best_fit = evaluate_compiled(compiled, &solved, x_concat)
+        .map_err(|e| CoreError::Eval(format!("{e}")))?;
+    let init_fit =
+        evaluate_compiled(compiled, &start, x_concat).unwrap_or_else(|_| vec![0.0; best_fit.len()]);
+    let components = evaluate_components_compiled(compiled, &solved, x_concat).unwrap_or_default();
+    Ok(FittedCurves {
         best_fit,
         init_fit,
         components,
-        dof,
-        residuals,
-        chi2,
-        reduced_chi2,
-        r_squared,
-        aic,
-        bic,
     })
 }
 
-/// Fill in `stderr` on `parameters` from Σ = (JᵀJ)⁻¹ · (χ²/DOF), using the
-/// analytical Jacobian at the solution (sigma-weighted when sigma was
-/// supplied). Leaves `stderr: None` wherever the Jacobian or the inversion is
-/// unavailable, mirroring the original best-effort (non-erroring) behavior.
-///
-/// Column indexing is keyed off `compiled.free_keys`, which is the order
-/// `jacobian_compiled` actually emits (node-id sorted, then model-param order
-/// within a node). It is *not* VarPro's internal α-then-linear-coefficient
-/// basis; conflating the two silently permutes the reported uncertainties.
-fn fill_parameter_stderr(
-    parameters: &mut HashMap<String, ParameterResultSpec>,
-    compiled: &CompiledGraph,
-    flat_params: &HashMap<String, f64>,
-    x_concat: &[f64],
-    datasets: &[MeasurementSpec],
-    chi2: f64,
-    dof: i64,
-) {
-    if let Ok(j_final) = jacobian_compiled(compiled, flat_params, x_concat) {
-        let sigma_provided = datasets.iter().any(|ds| ds.sigma.is_some());
-        let cov_opt = if sigma_provided {
-            let sigma_vec: Vec<f64> = datasets
-                .iter()
-                .flat_map(|ds| {
-                    let n = ds.y.len();
-                    match &ds.sigma {
-                        Some(s) => s.clone(),
-                        None => vec![1.0_f64; n],
-                    }
-                })
-                .collect();
-            let mut j_w = j_final.clone();
-            for (i, &s) in sigma_vec.iter().enumerate() {
-                let w = if s > 0.0 { 1.0 / s } else { 1.0 };
-                for col in 0..j_w.ncols() {
-                    j_w[(i, col)] *= w;
-                }
-            }
-            (j_w.transpose() * &j_w).try_inverse()
-        } else {
-            (j_final.transpose() * &j_final)
-                .try_inverse()
-                .map(|inv| inv * (chi2 / dof as f64))
-        };
-
-        if let Some(cov) = cov_opt {
-            // Column `col` of J (and hence row/col `col` of Σ) belongs to
-            // `compiled.free_keys[col]` — assign by name, never positionally
-            // against some other ordering.
-            for (col, key) in compiled.free_keys.iter().enumerate() {
-                if col >= cov.nrows() {
-                    break;
-                }
-                let v = cov[(col, col)];
-                if v >= 0.0 {
-                    if let Some(p) = parameters.get_mut(key) {
-                        p.stderr = Some(v.sqrt());
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Per-dataset best-fit/residual/χ² slices, populated only for multi-dataset
-/// fits (`None` for a single dataset).
-fn build_dataset_slices(
-    datasets: &[MeasurementSpec],
-    best_fit: &[f64],
-) -> Option<Vec<DatasetSliceSpec>> {
-    if datasets.len() > 1 {
-        let mut offset = 0usize;
-        let slices: Vec<DatasetSliceSpec> = datasets
-            .iter()
-            .map(|ds| {
-                let n = ds.y.len();
-                let bf_slice = best_fit[offset..offset + n].to_vec();
-                let ds_chi2: f64 =
-                    ds.y.iter()
-                        .zip(bf_slice.iter())
-                        .map(|(obs, pred)| (obs - pred).powi(2))
-                        .sum();
-                let res_slice: Vec<f64> =
-                    ds.y.iter()
-                        .zip(bf_slice.iter())
-                        .map(|(obs, pred)| obs - pred)
-                        .collect();
-                offset += n;
-                DatasetSliceSpec {
-                    label: ds.label.clone(),
-                    n_points: n,
-                    best_fit: bf_slice,
-                    residuals: res_slice,
-                    chi2: ds_chi2,
-                }
-            })
-            .collect();
-        Some(slices)
-    } else {
-        None
-    }
+/// Flag every free parameter (in `free_keys` order) that ends on a finite
+/// bound: `at_bound` set and `stderr_reason = at_bound`. Returns the flags in
+/// `free_keys` order.
+fn mark_at_bound(
+    parameters: &mut BTreeMap<String, ParameterResultSpec>,
+    free_keys: &[String],
+) -> Vec<bool> {
+    free_keys
+        .iter()
+        .map(|key| {
+            let Some(p) = parameters.get_mut(key) else {
+                return false;
+            };
+            let side = BoundSide::of(
+                p.value,
+                p.min.unwrap_or(f64::NEG_INFINITY),
+                p.max.unwrap_or(f64::INFINITY),
+            );
+            p.at_bound = side;
+            p.stderr_reason = side.map(|_| ParameterStderrReason::AtBound);
+            side.is_some()
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -533,6 +830,61 @@ fn build_dataset_slices(
 
 #[cfg(test)]
 mod tests {
+    /// A failed inner run is a numerical failure (a `numerical_error`
+    /// result) only for `Numerical(..)` and `User(..)`; every other stop
+    /// reason stays an error.
+    #[test]
+    fn numerical_failure_is_numerical_or_user_only() {
+        use super::is_numerical_failure as f;
+        assert!(f("Numerical(\"jacobian\")"));
+        assert!(f("User(\"residuals\")"));
+        for other in [
+            "LostPatience",
+            "NoImprovementPossible(\"gtol\")",
+            "NoParameters",
+            "NoResiduals",
+            "WrongDimensions(\"jacobian\")",
+            "",
+        ] {
+            assert!(!f(other), "{other} must stay an error");
+        }
+    }
+
+    /// The model error names what went wrong.
+    #[test]
+    fn graph_model_error_messages() {
+        use crate::model::GraphModelError;
+        use varpro::model::errors::ModelError;
+        assert_eq!(
+            GraphModelError::NonFiniteBasis.to_string(),
+            "the basis matrix is not finite at the current parameters"
+        );
+        let wrapped = GraphModelError::Model(ModelError::IncorrectParameterCount {
+            expected: 2,
+            actual: 1,
+        });
+        assert_eq!(wrapped.to_string(), "Model expects 2 parameters, but got 1");
+    }
+
+    /// The `Debug` texts below are pinned against the real enum in
+    /// `spectrafit-solver::dispatch::tests::legacy_termination_debug_text_is_what_varpro_parses`.
+    #[test]
+    fn varpro_termination_reads_the_variant_name() {
+        use super::varpro_termination_kind as k;
+        use spectrafit_types::TerminationKind as K;
+        assert_eq!(k("ResidualsZero"), K::ResidualsZero);
+        assert_eq!(k("Orthogonal"), K::ConvergedGtol);
+        assert_eq!(k("Converged { ftol: true, xtol: false }"), K::ConvergedFtol);
+        assert_eq!(k("Converged { ftol: true, xtol: true }"), K::ConvergedFtol);
+        assert_eq!(k("Converged { ftol: false, xtol: true }"), K::ConvergedXtol);
+        assert_eq!(k("LostPatience"), K::BudgetExhausted);
+        assert_eq!(k("NoImprovementPossible(\"gtol\")"), K::NoImprovement);
+        assert_eq!(k("Numerical(\"jacobian\")"), K::NumericalError);
+        assert_eq!(k("NoParameters"), K::NotConverged);
+        assert_eq!(k("User(\"x\")"), K::NotConverged);
+        assert_eq!(k(""), K::NotConverged);
+    }
+
     use super::*;
     use approx::assert_relative_eq;
     use spectrafit_types::{
@@ -559,7 +911,212 @@ mod tests {
             .collect()
     }
 
-    // ── R1c: solve_varpro recovers known amplitude + sigma from 1-Gaussian ───
+    /// One free Gaussian (amplitude linear; center, sigma nonlinear) on `n`
+    /// points of noiseless data.
+    fn three_free_gaussian(
+        n: usize,
+    ) -> (
+        FitGraphSpec,
+        MeasurementSpec,
+        HashMap<String, ParameterSpec>,
+    ) {
+        let x: Vec<f64> = (0..n)
+            .map(|i| -1.0 + 2.0 * i as f64 / (n - 1) as f64)
+            .collect();
+        let y = gaussian_data(&x, 2.0, 0.1, 0.8);
+        let mut node_parameters = HashMap::new();
+        node_parameters.insert("amplitude".to_string(), free_param(1.5));
+        node_parameters.insert("center".to_string(), free_param(0.0));
+        node_parameters.insert("sigma".to_string(), free_param(0.7));
+        let params: HashMap<String, ParameterSpec> = node_parameters
+            .iter()
+            .map(|(k, v)| (format!("g.{k}"), v.clone()))
+            .collect();
+        let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
+            schema_version: "0.1".into(),
+            nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
+                id: "g".into(),
+                model_type: ModelTypeStr::Gaussian,
+                dataset_index: None,
+                parameters: node_parameters.into_iter().collect(),
+                table: None,
+            }],
+            expr_edges: vec![],
+        };
+        let data = MeasurementSpec {
+            schema_version: None,
+            x: vec![x],
+            y,
+            sigma: None,
+            label: None,
+            mask: None,
+            nonfinite: None,
+            noise: None,
+        };
+        (graph, data, params)
+    }
+
+    /// The evaluations of a run of the `varpro` crate come back beside the result, with the limit of 100
+    /// for each nonlinear parameter and one more. The result itself reports none.
+    ///
+    /// | fit | evaluations | limit |
+    /// |---|---|---|
+    /// | a peak | some, below the limit | 300 |
+    /// | a peak whose shape is fixed | 1, a linear solve | 100 |
+    /// | a peak with a bound | none, the result has the counts | |
+    #[test]
+    fn the_effort_of_a_run_is_reported_beside_the_result() {
+        let effort_of = |change: &dyn Fn(&mut ParameterSpec)| {
+            let (mut graph, data, mut params) = three_free_gaussian(12);
+            for name in ["center", "sigma"] {
+                change(graph.nodes[0].parameters.get_mut(name).expect(name));
+                change(params.get_mut(&format!("g.{name}")).expect(name));
+            }
+            let mut effort = None;
+            let options = FitOptionsSpec::default();
+            let noise = NoiseModel::of(std::slice::from_ref(&data));
+            let r =
+                solve_varpro_with_noise(&graph, &[data], &noise, &params, &options, &mut effort)
+                    .expect("varpro");
+            (effort, r.n_func_evals)
+        };
+        let (effort, reported) = effort_of(&|_| ());
+        let effort = effort.expect("a run");
+        assert_eq!((effort.limit, reported), (300, None));
+        assert!((2..300).contains(&effort.evaluations), "{effort:?}");
+        let (effort, reported) = effort_of(&|p| p.vary = false);
+        let linear = Effort {
+            evaluations: 1,
+            limit: 100,
+        };
+        assert_eq!((effort, reported), (Some(linear), None));
+        let (effort, reported) = effort_of(&|p| p.max = 5.0);
+        assert!(effort.is_none() && reported.is_some());
+    }
+
+    /// [`PATIENCE`] is what the `varpro` crate sets by default, whatever the model.
+    #[test]
+    fn the_limit_of_a_run_is_the_default_of_the_crate() {
+        use varpro::model::SeparableModel;
+        let settings = format!("{:?}", LevMarSolver::<SeparableModel<f64>>::default());
+        assert!(
+            settings.contains(&format!("patience: {PATIENCE},")),
+            "{settings}"
+        );
+    }
+
+    /// A run that fails has an effort too: at a width of 0 the model is not finite at its centre.
+    #[test]
+    fn a_run_that_fails_reports_its_effort() {
+        let (graph, data, mut params) = three_free_gaussian(3);
+        params.get_mut("g.sigma").expect("sigma").value = 0.0;
+        let mut effort = None;
+        let options = FitOptionsSpec::default();
+        let noise = NoiseModel::of(std::slice::from_ref(&data));
+        let r = solve_varpro_with_noise(&graph, &[data], &noise, &params, &options, &mut effort)
+            .expect("a numerical failure is a result");
+        assert!(!r.success, "{}", r.message);
+        let effort = effort.expect("a run");
+        assert!(effort.evaluations >= 1 && effort.limit == 300, "{effort:?}");
+    }
+
+    /// The residuals are data less model, and the statistics follow from the model at
+    /// every free parameter, the projected amplitude included.
+    #[test]
+    fn residuals_and_statistics_follow_from_the_best_fit() {
+        let (graph, mut data, params) = three_free_gaussian(12);
+        data.y[4] += 0.5;
+        let r = solve_varpro(&graph, &[data.clone()], &params, &FitOptionsSpec::default())
+            .expect("varpro");
+        let (mut rss, mut largest) = (0.0, 0.0_f64);
+        for ((residual, y), f) in r.residuals.iter().zip(&data.y).zip(&r.best_fit) {
+            assert_eq!(*residual, y - f);
+            rss += residual * residual;
+            largest = largest.max(residual.abs());
+        }
+        assert!(largest > 0.1, "the outlier stays a residual");
+        assert_relative_eq!(r.rss, rss, max_relative = 1e-12);
+        let deviance = 12.0 * (rss / 12.0).ln();
+        assert_relative_eq!(r.aic, deviance + 6.0, max_relative = 1e-12);
+        assert_relative_eq!(r.bic, deviance + 3.0 * 12f64.ln(), max_relative = 1e-12);
+    }
+
+    /// Three points for three free parameters: dof is clamped to 1 and the
+    /// result says so; with more points there is no warning.
+    #[test]
+    fn dof_clamp_is_reported_as_a_typed_warning() {
+        use spectrafit_types::ResultWarningKind;
+        let (graph, data, params) = three_free_gaussian(3);
+        let r = solve_varpro(&graph, &[data], &params, &FitOptionsSpec::default())
+            .expect("varpro on three points");
+        assert_eq!(r.dof, 1);
+        assert_eq!((r.n_points, r.n_points_used), (Some(3), Some(3)));
+        assert_eq!(
+            r.warnings.iter().map(|w| w.kind).collect::<Vec<_>>(),
+            vec![ResultWarningKind::DofClamped]
+        );
+        let (graph, data, params) = three_free_gaussian(12);
+        let r = solve_varpro(&graph, &[data], &params, &FitOptionsSpec::default())
+            .expect("varpro on twelve points");
+        assert_eq!(r.dof, 9);
+        assert_eq!((r.n_points, r.n_points_used), (Some(12), Some(12)));
+        assert!(r.warnings.is_empty());
+    }
+
+    /// A finite bound on a free parameter is fitted, not ignored: the sigma
+    /// bound 0.7 (truth 0.8) is met exactly, the record carries the driver's
+    /// counts, and the options' budget is honoured.
+    #[test]
+    fn bounded_graph_is_fitted_inside_the_box() {
+        let (mut graph, data, mut params) = three_free_gaussian(12);
+        let sigma = graph.nodes[0].parameters.get_mut("sigma").expect("sigma");
+        sigma.max = 0.7;
+        params.get_mut("g.sigma").expect("sigma").max = 0.7;
+        let r = solve_varpro(
+            &graph,
+            std::slice::from_ref(&data),
+            &params,
+            &FitOptionsSpec::default(),
+        )
+        .expect("bounded varpro");
+        assert_eq!(r.parameters["g.sigma"].value, 0.7);
+        assert!(r.n_iter > 0);
+        assert!(r.n_func_evals.is_some_and(|n| n > 0));
+        assert!(r.n_jac_evals.is_some_and(|n| n > 0));
+        assert_eq!(r.cost_history.len(), r.gradient_norm_history.len());
+        assert!(!r.cost_history.is_empty());
+        assert!(r.success, "{} {:?}", r.message, r.termination);
+        let tight = FitOptionsSpec {
+            max_iterations: 1,
+            ..FitOptionsSpec::default()
+        };
+        let r = solve_varpro(&graph, &[data], &params, &tight).expect("one-iteration budget");
+        assert!(
+            r.n_func_evals.is_some_and(|n| n <= 3),
+            "budget max_iterations·(n_α+1) = 3"
+        );
+        assert_eq!(r.termination, Some(TerminationKind::BudgetExhausted));
+        assert_eq!(r.message, "max_iterations");
+        assert!(!r.success);
+    }
+
+    /// A masked dataset is refused here; masks are applied by the solver's `fit`.
+    #[test]
+    fn masked_dataset_is_refused() {
+        let (graph, mut data, params) = three_free_gaussian(12);
+        data.mask = Some(vec![false; 12]);
+        match solve_varpro(&graph, &[data], &params, &FitOptionsSpec::default()) {
+            Err(CoreError::Input(spectrafit_types::InputError::MaskNotApplied { dataset: 0 })) => {}
+            other => panic!("expected MaskNotApplied, got {other:?}"),
+        }
+    }
+
+    // ── solve_varpro recovers known amplitude + sigma from 1-Gaussian ───
     //
     // Truth: amplitude = 3.5, center = 0.0 (fixed), sigma = 1.2.
     // Initial guess: amplitude = 1.0, sigma = 0.8 (20% off truth).
@@ -618,12 +1175,18 @@ mod tests {
         node_parameters.insert("sigma".into(), free_param(0.8));
 
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".into(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: node_id.into(),
                 model_type: ModelTypeStr::Gaussian,
-                parameters: node_parameters,
+                parameters: node_parameters.into_iter().collect(),
                 dataset_index: None,
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -634,6 +1197,9 @@ mod tests {
             y,
             sigma: None,
             label: None,
+            mask: None,
+            nonfinite: None,
+            noise: None,
         };
 
         let options = FitOptionsSpec::default();
@@ -685,6 +1251,10 @@ mod tests {
     #[test]
     fn solve_varpro_errors_on_empty_datasets() {
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".into(),
             nodes: vec![],
             expr_edges: vec![],
@@ -740,12 +1310,18 @@ mod tests {
         node_parameters.insert("sigma".into(), free_param(0.8));
 
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".into(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: node_id.into(),
                 model_type: ModelTypeStr::Gaussian,
-                parameters: node_parameters,
+                parameters: node_parameters.into_iter().collect(),
                 dataset_index: None,
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -756,6 +1332,9 @@ mod tests {
             y,
             sigma: Some(sigma_vec),
             label: None,
+            mask: None,
+            nonfinite: None,
+            noise: None,
         };
 
         let options = FitOptionsSpec::default();
@@ -821,12 +1400,18 @@ mod tests {
         node_parameters.insert("sigma".into(), free_param(0.8));
 
         let graph = FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".into(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: node_id.into(),
                 model_type: ModelTypeStr::Gaussian,
-                parameters: node_parameters,
+                parameters: node_parameters.into_iter().collect(),
                 dataset_index: None,
+                table: None,
             }],
             expr_edges: vec![],
         };
@@ -837,6 +1422,9 @@ mod tests {
             y: y.clone(),
             sigma: None,
             label: Some(label.into()),
+            mask: None,
+            nonfinite: None,
+            noise: None,
         };
 
         let options = FitOptionsSpec::default();
@@ -854,124 +1442,9 @@ mod tests {
         assert_eq!(slices.len(), 2, "expected 2 slices, one per dataset");
         assert_eq!(slices[0].n_points, n);
         assert_eq!(slices[1].n_points, n);
-    }
-
-    // ── Regression: stderr must land on the parameter it belongs to ─────────
-    //
-    // VarPro optimises in an internal basis (nonlinear α first, then the linear
-    // amplitude coefficients). The reported covariance, however, comes from
-    // `jacobian_compiled`, whose columns follow `CompiledGraph::free_keys`
-    // (node-id sorted, then model-param order → amplitude, center, sigma).
-    // Writing the covariance diagonal back in α-then-amplitude order permuted
-    // every reported uncertainty; this test pins the correct mapping against a
-    // finite-difference covariance built independently, keyed by name.
-    #[test]
-    fn solve_varpro_stderr_is_not_permuted() {
-        use nalgebra::DMatrix;
-
-        let true_amp = 5.0_f64;
-        let true_center = 2.0_f64;
-        let true_sigma = 0.7_f64;
-        let n = 400usize;
-        let x: Vec<f64> = (0..n).map(|i| 4.0 * i as f64 / (n - 1) as f64).collect();
-
-        // Deterministic pseudo-noise (LCG) — real residuals are required or
-        // χ²/DOF collapses to zero and every stderr degenerates to ~0.
-        let mut seed = 12_345_u64;
-        let y: Vec<f64> = gaussian_data(&x, true_amp, true_center, true_sigma)
-            .into_iter()
-            .map(|yi| {
-                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                let u = (seed >> 11) as f64 / (1_u64 << 53) as f64; // [0,1)
-                yi + 0.08 * (u - 0.5)
-            })
-            .collect();
-
-        let node_id = "g0";
-        let mut node_parameters = HashMap::new();
-        node_parameters.insert("amplitude".to_string(), free_param(1.0));
-        node_parameters.insert("center".to_string(), free_param(1.8));
-        node_parameters.insert("sigma".to_string(), free_param(0.5));
-
-        let params_map: HashMap<String, ParameterSpec> = node_parameters
-            .iter()
-            .map(|(k, v)| (format!("{node_id}.{k}"), v.clone()))
-            .collect();
-
-        let graph = FitGraphSpec {
-            schema_version: "0.1".into(),
-            nodes: vec![ModelNodeSpec {
-                id: node_id.into(),
-                model_type: ModelTypeStr::Gaussian,
-                parameters: node_parameters,
-                dataset_index: None,
-            }],
-            expr_edges: vec![],
-        };
-
-        let dataset = MeasurementSpec {
-            schema_version: None,
-            x: vec![x.clone()],
-            y,
-            sigma: None,
-            label: None,
-        };
-
-        let result = solve_varpro(&graph, &[dataset], &params_map, &FitOptionsSpec::default())
-            .expect("VarPro must succeed on a clean 1-Gaussian dataset");
-
-        let compiled = CompiledGraph::compile(&graph).expect("graph must compile");
-        assert_eq!(
-            result.covariance_param_order, compiled.free_keys,
-            "reported column order must be the Jacobian's own free_keys order"
-        );
-
-        // Independent reference: central-difference Jacobian, columns keyed by
-        // name in `free_keys` order, then Σ = (JᵀJ)⁻¹ · (χ²/DOF).
-        let flat: HashMap<String, f64> = result
-            .parameters
-            .iter()
-            .map(|(k, v)| (k.clone(), v.value))
-            .collect();
-        let keys = &compiled.free_keys;
-        let mut j = DMatrix::<f64>::zeros(n, keys.len());
-        for (col, key) in keys.iter().enumerate() {
-            let v0 = flat[key];
-            let h = 1e-6 * v0.abs().max(1.0);
-            let mut up = flat.clone();
-            up.insert(key.clone(), v0 + h);
-            let mut dn = flat.clone();
-            dn.insert(key.clone(), v0 - h);
-            let fu = evaluate_compiled(&compiled, &up, &x).expect("eval up");
-            let fd = evaluate_compiled(&compiled, &dn, &x).expect("eval down");
-            for row in 0..n {
-                j[(row, col)] = (fu[row] - fd[row]) / (2.0 * h);
-            }
-        }
-        let cov = (j.transpose() * &j)
-            .try_inverse()
-            .expect("JᵀJ must be invertible")
-            * (result.chi2 / result.dof as f64);
-
-        for (col, key) in keys.iter().enumerate() {
-            let expected = cov[(col, col)].sqrt();
-            let got = result.parameters[key]
-                .stderr
-                .unwrap_or_else(|| panic!("{key} must carry a stderr"));
-            assert_relative_eq!(got, expected, max_relative = 1e-4, epsilon = 1e-12);
-        }
-
-        // Guard the specific symptom: amplitude and center had swapped errors,
-        // and on this fixture their magnitudes differ by ~2.6x.
-        let amp_err = result.parameters["g0.amplitude"]
-            .stderr
-            .expect("amp stderr");
-        let ctr_err = result.parameters["g0.center"]
-            .stderr
-            .expect("center stderr");
-        assert!(
-            amp_err > ctr_err,
-            "amplitude stderr ({amp_err}) must exceed center stderr ({ctr_err}) here"
-        );
+        assert_eq!(slices[0].n_points_used, Some(n));
+        assert_eq!(slices[1].n_points_used, Some(n));
+        assert_eq!(result.n_points, Some(2 * n));
+        assert_eq!(result.n_points_used, Some(2 * n));
     }
 }

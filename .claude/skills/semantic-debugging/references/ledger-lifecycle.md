@@ -1,9 +1,9 @@
 # Ledger Lifecycle
 
 ## Format
-One ledger per trunk at `.superpowers/ledgers/<YYYY-MM-DD>-<trunk-slug>.md`,
-from `.claude/skills/semantic-debugging/templates/ledger.md`. It parses two
-machine-read fields (on one line):
+One ledger per trunk, `<YYYY-MM-DD>-<trunk-slug>.md`, kept outside this repository
+(`CLAUDE.md` says where to look up the place) and written from
+`.claude/skills/semantic-debugging/templates/ledger.md`. It carries two fields (on one line):
 `**Branch:** <git-branch>   **Status:** open|converged`.
 
 ## Scales to complexity (one rule)
@@ -13,14 +13,13 @@ No mode switch, no threshold to argue about.
 
 ## Lifecycle
 - **Born** at Phase 0 (trunk planted), `Status: open`.
-- **Lives** committed in `.superpowers/ledgers/` for the trunk's life (may span
+- **Lives** outside this repository, never in git, for the trunk's life (may span
   sessions — that is why it is a file, not session-only TodoWrite).
-- **Reaped** at Phase 4 convergence: delete the file (the deletion is a commit), and
+- **Reaped** at Phase 4 convergence: delete the file, and
   graduate its one durable sentence (decision + any invariant added) to the decision log.
 
-## The reaper (automation, not memory)
-`.claude/hooks/guard-ledger-freshness.sh` runs at SessionStart. For every
-`Status: open` ledger whose `Branch:` is merged into main / deleted / absent, it
-prints a staleness warning (exit 0). `LEDGER_STRICT=block` makes it exit 2. It also
-flags a ledger that marks "merged to main" done while git disagrees (a lying DoD).
-This is what prevents the migration-baseline-h class of leftover from accumulating.
+## Stale ledgers
+Before planting a trunk, read the `Status: open` ledgers in that place. One whose
+`Branch:` is merged into main, deleted or absent is stale: reap it. One that marks "merged to
+main" done while git disagrees is a lying DoD: correct it. This is what prevents the migration-baseline-h
+class of leftover from accumulating.

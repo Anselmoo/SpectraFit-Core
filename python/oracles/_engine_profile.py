@@ -1,4 +1,4 @@
-"""Per-backend profile assembly for a featured benchmark case (G27 split).
+"""Per-backend profile assembly for a featured benchmark case.
 
 Extracted from ``oracles.engine``: the ``_build_profile`` cluster and its
 metric/timing/scaling helpers. It depends only on the frozen contract types,
@@ -187,6 +187,36 @@ def _theta_distance_to_truth(o: BackendOutcome, case: BenchCase) -> list[float] 
     return out
 
 
+def independent_true_params(case: BenchCase) -> dict[str, float]:
+    r"""Truth restricted to the independently estimated parameters of *case*.
+
+    A parameter tied by an ``expr_edges`` expression (e.g. ``p1.sigma = p0.sigma``
+    or ``p1.center = p0.center + gap``) is a deterministic function of its source,
+    so its fitted value, its propagated stderr and hence its pull
+    $(\hat\theta - \theta_{\text{true}})/\sigma$ are copies of the source's.
+    Pooling both counts one draw twice and treats correlated duplicates as
+    independent in the calibration and coverage statistics. This helper returns
+    ``case.true_params`` without the edge targets, so exactly one pull per
+    independent parameter is pooled, for every backend.
+
+    It is used for the profile's pull pool and for the audit sidecar's
+    ``true_params`` (the sidecar carries no tie information, so W2b cannot filter
+    later). Recovery and accuracy metrics keep the full ``case.true_params``.
+    Bench cases express ties only through ``CaseSpec.expr_edges``; there is no
+    per-parameter ``expr`` surface in the catalog.
+
+    Args:
+        case: The materialized case whose ties are read from ``spec.expr_edges``.
+
+    Returns:
+        A new dict of truth values keyed like ``case.true_params``, without the
+        ``"{target_node}.{target_param}"`` keys of the expression edges. Equal to
+        ``case.true_params`` for a case without ties.
+    """
+    tied = {f"{e['target_node']}.{e['target_param']}" for e in case.spec.expr_edges}
+    return {k: v for k, v in case.true_params.items() if k not in tied}
+
+
 def _build_profile(
     backend: Backend,
     o: BackendOutcome,
@@ -217,6 +247,7 @@ def _build_profile(
     ch = o.cost_history or [o.chi2 / 2]
     tdist = metrics.timing_dist(o.timing_ms)
     red, ests, ses, series = _monte_carlo(backend, case, ctx.n_mc)
+    pull_truth = independent_true_params(case)
     if raw_sink is not None:
         entry: dict[str, Any] = {
             "timing": [float(t) for t in o.timing_ms],
@@ -239,7 +270,7 @@ def _build_profile(
                 "mc_ses": [
                     {k: (None if v is None else float(v)) for k, v in s.items()} for s in ses
                 ],
-                "true_params": {k: float(v) for k, v in case.true_params.items()},
+                "true_params": {k: float(v) for k, v in pull_truth.items()},
                 "kappa": (
                     None
                     if o.jacobian_condition_number is None
@@ -279,7 +310,7 @@ def _build_profile(
         ecdf_time=metrics.ecdf(o.timing_ms),
         warmup=_warmup(cold_ms, tdist.median),
         scaling=_scaling(backend, case, ctx.ngrid),
-        uncertainty=metrics.pulls_from_mc(ests, ses, case.true_params),
+        uncertainty=metrics.pulls_from_mc(ests, ses, pull_truth),
         param_spread=_spread("perr"),
         stability=StabilityEntry(
             r2=_spread("r2"),

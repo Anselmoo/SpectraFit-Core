@@ -147,7 +147,7 @@ describe("PlotSpec — Invariant P", () => {
   });
 
   /**
-   * EF-PLOTS-03 — provenance:true is ENFORCED, not decorative.
+   * provenance:true is ENFORCED, not decorative.
    *
    * A spec with `provenance: true` claims "this plot distinguishes real vs
    * reconstructed/proxy data". The claim is only honest when the plot file
@@ -162,7 +162,7 @@ describe("PlotSpec — Invariant P", () => {
    *      .ts file in web/src/plots/), then read its source.
    *   4. Assert the source contains at least one provenance-affordance token.
    */
-  it("provenance:true plots must source the real/reconstructed affordance (EF-PLOTS-03)", () => {
+  it("provenance:true plots must source the real/reconstructed affordance", () => {
     const PLOTS_DIR = join(import.meta.dirname, "..", "plots");
     // Affordance tokens that prove the plot visually distinguishes real vs proxy.
     const AFFORDANCE = /\b(provStyle|RECON_OPACITY|historyMode)\b/;

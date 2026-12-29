@@ -60,7 +60,7 @@ REDIRECT_TEMPLATE = """<!doctype html>
 #
 # The #anchor matters. The card grid deliberately sits near the END of that
 # page, after the responsibility table and the dependency graph — an overview
-# page should orient you before it hands you eleven links, and eleven cards at
+# page should orient you before it hands you twelve links, and twelve cards at
 # the top would push the actual overview below the fold. But someone arriving
 # from a bare `/rust-api/` link wants the crate list, not an orientation. The
 # anchor serves both: the page reads in a sensible order, and the redirect

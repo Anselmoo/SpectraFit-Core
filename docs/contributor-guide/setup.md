@@ -8,7 +8,7 @@ tags:
 
 # Contributing to spectrafit-core
 
-Thanks for your interest in contributing. This project is in **beta** — APIs and
+Thanks for your interest in contributing. This project is before version 1.0: APIs and
 the benchmark contract may still change.
 
 ## Ground rules
@@ -21,7 +21,7 @@ the benchmark contract may still change.
 
 - Python $\geq$ 3.13, managed with [`uv`](https://docs.astral.sh/uv/); Rust toolchain (stable) + [`maturin`](https://www.maturin.rs/) for the PyO3 extension.
 - Build the wheel locally: `uv run maturin develop`.
-- Run the fast checks: `uv run poe lint_ci` (ruff CI-strict + ty), `uv run poe scenario_smoke`, `cargo test -p spectrafit-<crate>`.
+- Run the fast checks: `uv run poe lint_ci` (ruff CI-strict, ty, and the type stub against the extension, so build the extension first), `uv run poe scenario_smoke`, `cargo test -p spectrafit-<crate>`.
 
 ## Third-party development tools
 
@@ -103,9 +103,11 @@ A few of these are easy to miss because nothing above mentions them by name:
 ## Git remotes
 
 You may see up to four remotes configured (`gitlab`, `origin`, `github`,
-`SpectraFit-Core`). Only `gitlab` (GitLab MPCDF) matters for **merging** work:
-it's the primary remote and CI source of truth — every feature lands there as a
-GitLab MR, no exceptions. `origin`, `github`, and `SpectraFit-Core` all point at
+`SpectraFit-Core`). This section is for maintainers with access to GitLab; a pull request from
+outside is welcome on GitHub, see [GitHub mirror workflow](github-mirror-workflow.md).
+For maintainers only `gitlab` (GitLab MPCDF) matters for **merging** work:
+it's the primary remote and CI source of truth — every feature of theirs lands there as a
+GitLab MR. `origin`, `github`, and `SpectraFit-Core` all point at
 the same public GitHub mirror, and nobody pushes to them by hand — see
 "Pushing only to GitLab" below.
 
@@ -119,8 +121,7 @@ opens (or updates) a PR `sync/gitlab -> main` so the mirror's CI runs, and
 fast-forwards `main` to it once the required checks pass. GitHub `main`'s history
 now grows forward, one sync commit per GitLab publish, instead of being
 discarded each time — and, as before, other GitHub branches are never
-touched. In practice: don't open a PR *targeting* the GitHub mirror expecting
-a direct merge there to be the final word — any work merged straight into
+touched. In practice, a merge on the GitHub mirror is not the final step: any work merged straight into
 GitHub `main`, including a Dependabot PR, is picked up and carried over to
 GitLab automatically by the scheduled backport job (see the
 [GitHub mirror workflow](github-mirror-workflow.md) page), not silently
@@ -137,8 +138,7 @@ The GitHub mirror is written only by CI (`publish:github` ->
 `scripts/publish_sync.py`), which publishes GitLab's tree reduced to the
 include list in `scripts/publish_exclusions.py`. A hand-pushed branch would
 carry the full, unfiltered tree, so it is refused by the `guard-public-push`
-pre-push hook and by the mirror's server-side push rules (see
-[Who may write to the mirror](github-mirror-workflow.md#who-may-write-to-the-mirror)).
+pre-push hook and by the mirror's server-side push rules.
 Disabling the push URL of each GitHub remote closes the `--no-verify` gap too:
 
 ```bash

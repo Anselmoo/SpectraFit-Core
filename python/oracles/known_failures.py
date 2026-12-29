@@ -1,7 +1,7 @@
 """Shrink-only known-failure list for the ``benchmark_gate`` regression gate.
 
 An entry names one suite case whose regression is accepted as a correctly
-reported failure, the issue that tracks it, and the condition under which the
+reported failure, what is known about it, and the condition under which the
 entry must be removed. The gate treats each entry in one of three ways:
 
 - ``failing``: the case is in the run's regression list. It is reported as a
@@ -16,10 +16,10 @@ Gate thresholds are not affected by this list.
 
 Example:
     >>> [kf.case_id for kf in KNOWN_FAILURES]
-    ['CX-009', 'CX-010', 'CX-014', 'CX-015', 'CX-017', 'CX-020']
+    ['CX-014', 'CX-015', 'CX-017', 'CX-020', 'OF-008']
     >>> entry = KnownFailure(
     ...     case_id="OF-014",
-    ...     issue="#93",
+    ...     issue="#1",
     ...     failure_class="non_stationary_stop",
     ...     removal_condition="RSS within the gate tolerance",
     ... )
@@ -31,7 +31,7 @@ Example:
     >>> [(r.entry.case_id, r.status) for r in results]
     [('OF-014', 'failing')]
     >>> stale_entry_message(entry)
-    'remove OF-014 from the known-failure list (#93)'
+    'remove OF-014 from the known-failure list (#1)'
 """
 
 from __future__ import annotations
@@ -60,10 +60,6 @@ _NON_STATIONARY_REMOVAL = (
     "the default-path end point is stationary (Gauss-Newton predicted decrease <= 1e-6 "
     "of the RSS, active bounds by the 1e-4 rule) and the fit reports success=True"
 )
-_HELD_RULE_REMOVAL = (
-    "the success gate holds components at an active bound by the 1e-4 rule, so the "
-    "stationary end point reports success=True"
-)
 
 
 class KnownFailure(BaseModel):
@@ -79,47 +75,48 @@ class KnownFailure(BaseModel):
 
 KNOWN_FAILURES: tuple[KnownFailure, ...] = (
     KnownFailure(
-        case_id="CX-009",
-        issue="#93",
-        failure_class="non_stationary_stop",
-        removal_condition=_NON_STATIONARY_REMOVAL,
-    ),
-    KnownFailure(
-        case_id="CX-010",
-        issue="#93",
-        failure_class="stationary_refused_by_gate",
-        removal_condition=_HELD_RULE_REMOVAL,
-    ),
-    KnownFailure(
         case_id="CX-014",
-        issue="#93",
+        issue="a shape parameter creeps towards its bound or infinity",
         failure_class="non_stationary_stop",
         removal_condition=_NON_STATIONARY_REMOVAL,
     ),
     KnownFailure(
         case_id="CX-015",
-        issue="#93",
+        issue="a shape parameter creeps towards its bound or infinity",
         failure_class="non_stationary_stop",
         removal_condition=_NON_STATIONARY_REMOVAL,
     ),
     KnownFailure(
         case_id="CX-017",
-        issue="#93",
+        issue="a shape parameter creeps towards its bound or infinity",
         failure_class="non_stationary_stop",
         removal_condition=_NON_STATIONARY_REMOVAL,
     ),
     KnownFailure(
         case_id="CX-020",
-        issue="#93",
+        issue="a shape parameter creeps towards its bound or infinity",
         failure_class="non_stationary_stop",
         removal_condition=_NON_STATIONARY_REMOVAL,
     ),
+    KnownFailure(
+        case_id="OF-008",
+        issue="the search ends in a basin without a finite minimum",
+        failure_class="non_stationary_stop",
+        removal_condition=(
+            "the global solver at the benchmark seed (42) reaches the clean minimum "
+            "(chi2 within 1e-6 relative of 79.454, second centre outside the data) "
+            "and reports success=True; changing the benchmark seed does not count"
+        ),
+    ),
 )
 """The shrink-only list. An entry is added only by an explicit decision and is
-removed as soon as the gate reports it as passing. The six complex-category
+removed as soon as the gate reports it as passing. The complex-category
 entries are the cases whose default-path fits report ``success=False`` under the
-stationarity gate on ``success`` (#93); before that gate the same end points were
-reported as successes."""
+stationarity gate on ``success``; before that gate the same end points were
+reported as successes. OF-008 is the global solver at the benchmark seed:
+it prefers a clean converged refinement, and the basin that seed reaches has no
+finite minimum, so the fit reports ``success=False`` instead of a degenerate
+success (``tests/unit/benchmark/test_global_clean_pick.py``)."""
 
 
 class KnownFailureResult(BaseModel):

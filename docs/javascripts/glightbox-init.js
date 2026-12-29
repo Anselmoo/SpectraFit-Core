@@ -28,7 +28,7 @@
 // later build drops the guard again; it only acts when such a <link> appears.
 (function () {
   var vendored = document.querySelector(
-    'link[rel="stylesheet"][href$="stylesheets/glightbox.min.css"]',
+    'link[rel="stylesheet"][href*="stylesheets/glightbox.min.css"]',
   );
   if (!vendored) return;
   var localHref = vendored.href;

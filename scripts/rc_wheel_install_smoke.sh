@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Install a release-candidate wheel from this project's PyPI package registry
-# into a fresh venv and run the smoke tests against it (#93). Run by the manual
+# into a fresh venv and run the smoke tests against it. Run by the manual
 # CI job `rc-wheel:install-smoke` (.gitlab/72-rc-wheel.yml) from the repository
 # root, after `rc-wheel:publish` in the same pipeline.
 #

@@ -2,21 +2,20 @@
 set -euo pipefail
 
 # PreToolUse — BLOCKING (exit 2).
-# Guards tests/fixtures/nist_strd/**  against accidental edits.
+# Guards python/oracles/nist_strd/** and its copy for the Rust tests against accidental edits.
 #
 # Context: NIST StRD (Statistical Reference Datasets) fixture files contain
 # verbatim certified numerical data sourced from itl.nist.gov. Any
 # "formatting improvement" or reformatting corrupts the V&V chain used to
 # certify spectrafit's solver accuracy.
 #
-# Cycle 16 ADR (Eckerle4) and Cycle 16.C/D/E (Gauss2, Gauss3, Lanczos1)
-# document why these files must only change via a controlled fresh fetch from
-# the NIST server — never by hand-editing.
+# These files must only change via a
+# controlled fresh fetch from the NIST server — never by hand-editing.
 #
 # The only fields allowed to change (and only via fresh NIST fetch) are:
 #   _RAW, CERTIFIED, START1, START2, RSS, DOF, N_OBS
 #
-# Direct the user to the `nist-strd-runner` skill for any update workflow.
+# The way to update them is in .claude/skills/verification/references/nist.md.
 
 _tmpf=$(mktemp)
 trap 'rm -f "$_tmpf"' EXIT
@@ -51,39 +50,25 @@ path_value = (tool_input.get("file_path") or tool_input.get("path")) if isinstan
 if not isinstance(path_value, str):
     allow()
 
-path = Path(path_value)
-normalized = path.as_posix()
+# Without this a detour such as audit/../nist_strd/ would pass
+normalized = Path(os.path.normpath(path_value)).as_posix()
 
-# Match tests/fixtures/nist_strd/ (relative or absolute)
-is_nist = (
-    "tests/fixtures/nist_strd/" in normalized
-    or normalized.startswith("tests/fixtures/nist_strd/")
-)
-if not is_nist:
+# A relative or an absolute path
+COPY = "crates/spectrafit-solver/tests/fixtures/nist_strd_regression.json"
+if "python/oracles/nist_strd/" not in normalized and not normalized.endswith(COPY):
     allow()
 
 # It is a NIST fixture file — block the edit.
 msg = (
     "[protect-nist-fixtures] BLOCKED: {path}\n"
     "\n"
-    "  tests/fixtures/nist_strd/ contains *verbatim NIST StRD certified data*\n"
-    "  (itl.nist.gov). Editing these files by hand corrupts the spectrafit V&V\n"
+    "  This file contains *verbatim NIST StRD certified data*\n"
+    "  (itl.nist.gov). Editing it by hand corrupts the spectrafit V&V\n"
     "  chain (solver accuracy certification).\n"
     "\n"
-    "  Only the following fields may change, and ONLY via a fresh fetch from\n"
-    "  itl.nist.gov (never hand-edited):\n"
-    "    _RAW, CERTIFIED, START1, START2, RSS, DOF, N_OBS\n"
+    "  Its values change only via a fresh fetch from itl.nist.gov.\n"
     "\n"
-    "  Relevant ADRs:\n"
-    "    - Cycle 16 (Eckerle4): first NIST fixture hardening\n"
-    "    - Cycle 16.C/D/E (Gauss2, Gauss3, Lanczos1): fixture chain extended\n"
-    "\n"
-    "  To update NIST data legitimately, use the `nist-strd-runner` skill\n"
-    "  which fetches fresh data from itl.nist.gov and regenerates the fixtures\n"
-    "  under a controlled diff review.\n"
-    "\n"
-    "  If you are CERTAIN this edit is a controlled NIST data refresh, confirm\n"
-    "  explicitly in your next message and the hook will not re-block."
+    "  How to update them: .claude/skills/verification/references/nist.md"
 ).format(path=normalized)
 
 print(msg, file=sys.stderr)

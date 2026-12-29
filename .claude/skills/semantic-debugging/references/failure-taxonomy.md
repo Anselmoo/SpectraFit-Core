@@ -6,7 +6,7 @@ Classify EVERY find before fixing — this is what stops thrashing on the wrong 
 |------|----------------------|----------|
 | `infra-flake` | CI/Docker/network non-determinism; passes on retry; unrelated to the diff | retry / report; do NOT edit code. Confirm by re-running. |
 | `env-limit` | runner timeout cap, disk ENOSPC, OOM-kill, cgroup limit | config/infra fix (split the job, raise/relocate budget), not logic |
-| `instance` | one wrong value/line; root cause is local; no siblings | → `superpowers:systematic-debugging` (4 phases) |
+| `instance` | one wrong value/line; root cause is local; no siblings | → `loom:debug` (numerics: agent `mechanism-first`) |
 | `class` | symptom of a missing/violated invariant; siblings exist elsewhere | → `big-picture-driven-development` (MAP→…→SWEEP) |
 | `stale-contract` | generated artifact drift (openapi.gen.ts, schema, baseline) | regenerate from source; never hand-edit the generated file |
 | `external` | upstream dependency bug; reproduces in a minimal repro outside our code | pin/workaround + report upstream; do not contort our code around it |

@@ -235,13 +235,16 @@ def test_asset_digests_and_sizes_match_disk() -> None:
         assert path.stat().st_size == entry["bytes"]
 
 
-def test_a_tampered_asset_is_caught(tmp_path: Path) -> None:
-    """The gate must fail on a changed byte, not merely on a missing file."""
+def test_a_tampered_asset_is_caught(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gate must fail on a changed byte, not merely on a missing file.
+
+    It reads a copy: a change of the tracked file would fail other tests that run at the same time.
+    """
     entry = _load_assets()[0]
     original = (REPO / entry["path"]).read_bytes()
-    try:
-        (REPO / entry["path"]).write_bytes(original + b"\n# tampered\n")
-        assert _run("asset").returncode == 1
-    finally:
-        (REPO / entry["path"]).write_bytes(original)
-    assert _run("asset").returncode == 0
+    copy = tmp_path / "asset"
+    monkeypatch.setattr(fair, "_load_assets", lambda: [{**entry, "path": str(copy)}])
+    copy.write_bytes(original)
+    assert fair.main(["asset"]) == 0
+    copy.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+    assert fair.main(["asset"]) == 1

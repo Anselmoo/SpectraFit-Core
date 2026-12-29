@@ -1,4 +1,4 @@
-r"""Shrink-only known-failure list for the regression gate (#93).
+r"""Shrink-only known-failure list for the regression gate.
 
 A case on the list that still regresses is reported as a known failure and does
 not fail the gate. A case on the list that ran and did not regress fails the gate
@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -45,11 +44,11 @@ from oracles.known_failures import (
 from typer.testing import CliRunner
 
 OF014_REMOVAL = "SFC default path reaches RSS within the gate tolerance on OF-014"
-OF014_STALE = "remove OF-014 from the known-failure list (#93)"
+OF014_STALE = "remove OF-014 from the known-failure list (#1)"
 RUN_IDS = frozenset({"EZ-001", "OF-001", "OF-014"})
 OF014 = KnownFailure(
     case_id="OF-014",
-    issue="#93",
+    issue="#1",
     failure_class="non_stationary_stop",
     removal_condition=OF014_REMOVAL,
 )
@@ -131,7 +130,7 @@ def test_shipped_entries_carry_issue_class_and_removal_condition() -> None:
     ids = [kf.case_id for kf in KNOWN_FAILURES]
     assert len(ids) == len(set(ids))
     for kf in KNOWN_FAILURES:
-        assert re.fullmatch(r"#\d+", kf.issue), kf
+        assert len(kf.issue.split()) > 3, f"say what is known, not a number: {kf}"
         assert kf.failure_class in {"non_stationary_stop", "stationary_refused_by_gate"}, kf
         assert kf.removal_condition.strip(), kf
 
@@ -346,7 +345,7 @@ def test_cli_listed_and_failing_passes_and_reports(
     assert result.exit_code == 0, result.output
     assert "regression gate passed" in result.output
     assert (
-        f"known failure OF-014 (#93): still failing, not counted as a regression; "
+        f"known failure OF-014 (#1): still failing, not counted as a regression; "
         f"remove when: {OF014_REMOVAL}"
     ) in result.output
 
@@ -376,7 +375,7 @@ def test_cli_listed_case_not_in_run_is_reported_without_failing(
 ) -> None:
     result = _run_gate(monkeypatch, tmp_path, [], suite_ids=frozenset({"EZ-001"}))
     assert result.exit_code == 0, result.output
-    assert "known failure OF-014 (#93): not in this run" in result.output
+    assert "known failure OF-014 (#1): not in this run" in result.output
 
 
 def test_cli_json_reports_known_failures(
@@ -392,7 +391,7 @@ def test_cli_json_reports_known_failures(
     assert payload["known_failures"] == [
         {
             "case_id": "OF-014",
-            "issue": "#93",
+            "issue": "#1",
             "failure_class": "non_stationary_stop",
             "removal_condition": OF014_REMOVAL,
             "status": "passing",

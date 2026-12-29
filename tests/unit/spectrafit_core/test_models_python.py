@@ -1,4 +1,4 @@
-"""Phase 8 — test_models_python.py
+"""Tests of the Python side of the models.
 
 Tests for the Python schema layer: Parameter, ModelNodeSpec, FitGraph,
 FitOptions, MeasurementData, and dump_measurement_json.
@@ -18,6 +18,7 @@ from spectrafit_core import (
     ModelNodeSpec,
     ModelType,
     Parameter,
+    ReferenceTable,
 )
 from spectrafit_core.data import dump_measurement_json
 
@@ -112,7 +113,8 @@ def test_modelnode_unknown_type_raises() -> None:
 def test_modelnode_known_types_all_work() -> None:
     for mt in ModelType:
         # Just validate construction — param dict can be empty for schema test
-        node = ModelNodeSpec(id="n", model_type=mt, parameters={})
+        table = ReferenceTable(x=[0.0, 1.0], y=[0.0, 1.0]) if mt is ModelType.REFERENCE else None
+        node = ModelNodeSpec(id="n", model_type=mt, parameters={}, table=table)
         assert node.model_type == mt
 
 
@@ -159,7 +161,7 @@ def test_fitoptions_defaults() -> None:
     opts = FitOptions()
     assert opts.solver == "lm"
     assert opts.max_iterations == 200
-    assert opts.tolerance == pytest.approx(1e-8)
+    assert opts.tolerance == 1e-12
 
 
 # ---------------------------------------------------------------------------

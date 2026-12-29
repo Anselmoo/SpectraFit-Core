@@ -1,7 +1,7 @@
 /**
  * openapiSync.test.ts
  *
- * Guards seam meta-gap M1: openapi.gen.ts must stay in sync with the checked-in
+ * Guards one seam: openapi.gen.ts must stay in sync with the checked-in
  * OpenAPI snapshot (openapi.snapshot.json). If someone edits python/oracles/contract.py
  * and forgets to regenerate the TS types, this test fails.
  *
@@ -52,7 +52,7 @@ function stripHeader(src: string): string {
   return src.replace(/^\/\*\*[\s\S]*?\*\/\s*\n/, "");
 }
 
-describe("openapi-sync guard (meta-gap M1)", () => {
+describe("openapi-sync guard", () => {
   it("openapi.snapshot.json exists", () => {
     expect(
       existsSync(SNAPSHOT_PATH),

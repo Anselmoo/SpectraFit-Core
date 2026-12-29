@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Asymmetric IR band: a Gaussian multiplied by a logistic sigmoid.
 ///
@@ -19,19 +21,52 @@ impl Model for AsymIr {
         g / (1.0 + arg.exp())
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let mut p = params.to_vec();
-        (0..params.len())
-            .map(|i| {
-                let h = 1e-7_f64 * params[i].abs().max(1e-7);
-                p[i] = params[i] + h;
-                let f_plus = self.eval(x, &p);
-                p[i] = params[i] - h;
-                let f_minus = self.eval(x, &p);
-                p[i] = params[i];
-                (f_plus - f_minus) / (2.0 * h)
-            })
-            .collect()
+    /// With `d = x − c`, `G` the Gaussian factor, `S = 1/(1 + e)`, `e = exp(−kd)` and
+    /// `t = A·G·S(1 − S) = A·G·e·S²`:
+    ///
+    /// - `∂f/∂c = A·G·S·d/σ² − k·t`, `∂f/∂σ = A·G·S·d²/σ³`, `∂f/∂k = d·t`
+    ///
+    /// `t` is 0 where the exponent `−kd` is held at 50, since the sigmoid is constant there.
+    #[inline]
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
+        let (a, c, sigma, k) = (params[0], params[1], params[2], params[3]);
+        let d = x[0] - c;
+        let z = d / sigma;
+        let gauss = (-0.5 * z * z).exp();
+        let exponent = -(k * d);
+        let e = exponent.min(50.0).exp();
+        let sigmoid = 1.0 / (1.0 + e);
+        let t = if exponent > 50.0 {
+            0.0
+        } else {
+            a * gauss * e * sigmoid * sigmoid
+        };
+        let gs = gauss * sigmoid;
+        out.set(0, || gs);
+        out.set(1, || a * gs * z / sigma - t * k);
+        out.set(2, || a * gs * z * z / sigma);
+        out.set(3, || t * d);
+    }
+
+    /// The sigmoid is `1/|k|` wide. Over one `sigma` it changes with `k` on the length
+    /// `1/sigma`, also at `k = 0`.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma, k) = (params[0], params[2].abs(), params[3].abs());
+        vec![
+            size_or(a, 1.0),
+            sigma / (1.0 + k * sigma),
+            sigma,
+            1.0 / sigma,
+        ]
+    }
+
+    /// The band is between half and once `amplitude` high.
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -95,5 +130,17 @@ mod tests {
                 epsilon = 1e-12
             );
         }
+    }
+
+    #[test]
+    fn the_sigmoid_has_no_derivative_where_its_exponent_is_held() {
+        // With k = 1 the exponent is −x: 50 at x = −50, the last point that still moves.
+        let p = [1.0, 0.0, 30.0, 1.0];
+        let held = (-50.0_f64).next_down();
+        assert_eq!(AsymIr.jacobian(&[held], &p)[3], 0.0);
+        assert!(AsymIr.jacobian(&[-50.0], &p)[3] < 0.0);
+        assert!(AsymIr.jacobian(&[(-50.0_f64).next_up()], &p)[3] < 0.0);
+        // The Gaussian factor still moves the curve there.
+        assert!(AsymIr.jacobian(&[held], &p)[2] > 0.0);
     }
 }

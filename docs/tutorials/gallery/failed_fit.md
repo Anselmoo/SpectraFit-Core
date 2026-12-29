@@ -46,7 +46,7 @@ Printed output:
 
 ```text
 case         success       r^2  amplitude  |A|/max|y|  message
-reported       False   -0.5252    -0.0032      0.0011  degenerate_fit (r2=-5.252e-1 < 0, peak amplitude collapsed)
+reported       False   -0.5252     0.0095      0.0032  degenerate_fit (r2=-5.252e-1 < 0, peak amplitude collapsed); rank_deficient (numerical rank 1 of 3 free parameters)
 silent          True   -0.5250    -0.0820      0.0273  converged_ftol
 recovered       True    0.9982     2.9977      0.9988  converged_ftol
 ```
@@ -60,7 +60,7 @@ stops.
 
 | case | outcome |
 |---|---|
-| `reported` | `success=False`, and the message names the reason |
+| `reported` | `success=False`, and the message names the reason; the part after the semicolon adds that the data fix only one of the three parameters there |
 | `silent` | `success=True` with $r^2 = -0.53$ — worse than a flat line |
 | `recovered` | `success=True`, truth recovered, from `silent`'s own bad guess |
 
@@ -70,16 +70,20 @@ sufficient. Read `r_squared` and the recovered parameters as well.
 ### Why one failure is reported and the other is not
 
 The demotion rule is in `crates/spectrafit-solver/src/postfit.rs`. When a fit
-converges with $r^2 < 0$, it is turned into a failure **only if** some free
-`.amplitude` or `.height` parameter has fallen below **1% of max |y|**:
+converges with $r^2 \le 10^{-6}$, so that it explains nothing, it is turned into a failure
+**only if** some free `.amplitude` or `.height` parameter has fallen below **1% of max |y|**
+(where the model is linear in everything that moves and no noise level is estimated per dataset,
+a height of 0 can be the right answer, and $r^2$ has to be below $-10^{-6}$). A second rule, in
+`lost_peak.rs`, asks the same of the curve of the peak at the samples, for a width that ran to zero between
+two of them. The rule for the height:
 
 ```rust
 (lk.ends_with(".amplitude") || lk.ends_with(".height"))
-    && final_flat.get(k).is_some_and(|&v| v.abs() / y_max_abs < 1e-2)
+    && final_flat.get(k).is_some_and(|&v| v.abs() / y_max_abs < COLLAPSED_REL)  // 1e-2
 ```
 
 That single threshold is the entire difference between the first two rows. The
-`|A|/max|y|` column straddles it — `0.0011` against `0.0273` — while $r^2$ is
+`|A|/max|y|` column straddles it — `0.0032` against `0.0273` — while $r^2$ is
 identical to three decimal places. The `silent` fit converged to a narrow
 *negative* Gaussian sitting at $x \approx -2.7$, about 2.7% of the true peak
 height: collapsed by any ordinary reading, but above the line the guard draws.
@@ -91,10 +95,14 @@ arbitrarily wrong and still report `success=True`.**
 
 ## What just happened
 
-1. **`reported` — the guard fires.** Starting at `amplitude=50, center=-3.9,
-   sigma=0.05`, the fit drove the amplitude to $-0.0032$, or 0.1% of max |y|.
-   Below the 1% threshold with $r^2 < 0$, so it is demoted and the message says
-   `degenerate_fit`.
+1. **`reported` — the guard fires.** Starting from a tiny, narrow peak
+   (`amplitude=0.02, center=3.5, sigma=0.1`) near the edge of the data, where
+   there is only noise, the fit ends with the amplitude at $0.0095$, or 0.3% of
+   max |y|. Below the 1% threshold with $r^2 < 0$, so it is demoted and the
+   message says `degenerate_fit`. This outcome depends on the start: the
+   collapsing peak lands on a single noise sample, and that sample's height
+   sets the ratio to max |y|, so a nearby start can land on a sample above
+   the threshold instead.
 
 2. **`silent` — the guard stays quiet.** From `amplitude=3.0, center=-3.9,
    sigma=0.8` the fit settled at $-0.082$, 2.7% of max |y|. It terminated
@@ -119,7 +127,13 @@ arbitrarily wrong and still report `success=True`.**
   `max_iterations`, `no_improvement_possible` and `degenerate_fit`. No $r^2$
   rule promotes either soft condition: `max_iterations` is never a success,
   and `no_improvement_possible` is one only when the end point is verified as
-  stationary.
+  stationary. A failed one that ends in `tie_not_evaluable (…)` names a tie
+  that had no value at one or more of the steps tried since the last accepted
+  one, which need not be the only reason for the end. `flat_region` means that no free parameter moved the model at the
+  point where the solver stopped, as for a peak that starts far outside the
+  data: nothing was fitted, `termination` is `not_converged`, and the remedy is
+  a start closer to the data. A start only a little closer can still come back
+  unchanged with `success=True` (see [Limitations](../../limitations.md)).
 - **The recovered parameters themselves** — a negative amplitude on a peak
   model, or a centre outside the measured range, is a wrong answer no scalar
   score will announce for you.

@@ -1,5 +1,5 @@
 /**
- * TDD: LivenessBanner — warn on dead dev-stack or newer run (G13).
+ * TDD: LivenessBanner — warn on dead dev-stack or newer run.
  *
  * Cases:
  *   1. fetch rejects → after poll timer, a "down" banner appears.

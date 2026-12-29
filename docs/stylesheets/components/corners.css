@@ -1,0 +1,66 @@
+/*
+ * Corners of the theme's own parts.
+ *
+ * The theme sets its corners in rem, so they grow with the root font size on
+ * wide screens, and it uses seven different sizes. This file maps them to the
+ * three steps of the design system: sm for small parts inside a line, md for
+ * controls and blocks, lg for surfaces that lie over the page.
+ */
+.md-typeset code,
+.md-typeset kbd,
+.md-typeset table:not([class]),
+.md-skip,
+.md-clipboard,
+.md-code__nav,
+.md-draft,
+.md-pagination > *,
+.md-search__button::after,
+.md-typeset .md-tag,
+.doc-label code,
+code.doc-symbol,
+.highlight .gd,
+.highlight .gi {
+  border-radius: var(--radius-sm);
+}
+
+.md-typeset pre > code,
+.md-typeset .md-button,
+.md-content__button,
+.md-nav__link,
+.md-nav__source,
+.md-search__button,
+.md-select__inner,
+.md-select__list,
+.md-version__list,
+.md-tooltip,
+.md-tooltip2__inner,
+.md-top,
+.md-sidebar--secondary .md-sidebar__inner,
+.md-sidebar--secondary .md-sidebar-button,
+.md-typeset .admonition,
+.md-typeset details,
+.md-typeset details:not([open]) > summary,
+.md-typeset .tabbed-set {
+  border-radius: var(--radius-md);
+}
+
+.highlight span.filename,
+.md-typeset .tabbed-labels > label {
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+.md-typeset .tabbed-block > .highlight:first-child > .filename {
+  border-radius: 0;
+}
+
+.md-typeset details[open] > summary {
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+.md-dialog,
+.md-consent__form,
+.md-typeset .grid.cards > ol > li,
+.md-typeset .grid.cards > ul > li,
+.md-typeset .grid > .card {
+  border-radius: var(--radius-lg);
+}

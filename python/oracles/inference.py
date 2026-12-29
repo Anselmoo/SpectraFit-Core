@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
 
 CI = tuple[float, float]
 
@@ -337,11 +341,49 @@ class CalibrationStat(BaseModel):
     equivalence_margin: float
     passed: bool
     skipped: bool
+    n_fits: int | None = None
+
+
+def _coverage_interval_over_fits(
+    inside: npt.NDArray[np.bool_],
+    fit_ids: Sequence[int],
+    case_ids: Sequence[int],
+    *,
+    alpha: float,
+    draws: int,
+    seed: int,
+) -> tuple[float, float]:
+    """Percentile bootstrap interval of a coverage, drawing whole fits within each case.
+
+    The pulls of one fit share its noise, so the fit is the unit that is drawn. The cases
+    are fixed (the catalog is not a sample), so each case keeps its number of fits. A case
+    with a single usable fit, or with equal fits, adds nothing to the width; the caller
+    therefore never takes an interval narrower than that of independent pulls.
+    """
+    fits, position = np.unique(np.asarray(fit_ids), return_inverse=True)
+    hits = np.bincount(position, weights=inside)
+    sizes = np.bincount(position)
+    case_of_fit = np.zeros(len(fits), dtype=int)
+    case_of_fit[position] = np.asarray(case_ids)
+    rng = np.random.default_rng(seed)
+    drawn_hits = np.zeros(draws)
+    drawn_sizes = np.zeros(draws)
+    for case in np.unique(case_of_fit):
+        members = np.flatnonzero(case_of_fit == case)
+        picks = members[rng.integers(0, len(members), size=(draws, len(members)))]
+        drawn_hits += hits[picks].sum(axis=1)
+        drawn_sizes += sizes[picks].sum(axis=1)
+    lo, hi = np.quantile(drawn_hits / drawn_sizes, [alpha / 2, 1 - alpha / 2])
+    return float(lo), float(hi)
 
 
 def coverage_test(
     pulls: Sequence[float],
     *,
+    fit_ids: Sequence[int] | None = None,
+    case_ids: Sequence[int] | None = None,
+    draws: int = 2000,
+    seed: int = 20260612,
     nominal: float = 0.6827,
     alpha: float = 0.025,
     min_pulls: int = 20,
@@ -353,7 +395,7 @@ def coverage_test(
     pulls $\sim \mathcal{N}(0, 1)$, so $\approx 68.27\%$ should fall within $[-1, 1]$.
 
     The gating verdict (``passed``) uses a practical-equivalence rule: the
-    Clopper–Pearson CI of the empirical coverage must lie entirely within
+    interval of the empirical coverage must lie entirely within
     ``[nominal - equivalence_margin, nominal + equivalence_margin]``.  This is
     the standard CI-inclusion TOST for a one-sample proportion — it avoids the
     classic statistical-vs-practical-significance trap at large n where a
@@ -364,10 +406,25 @@ def coverage_test(
     audit wire evidence string) so the dashboard can still report "coverage
     0.668 vs nominal 0.6827, strict p < 0.001" — only the binary gate changes.
 
+    Pulls of one fit share its noise and are not independent. With ``fit_ids`` and
+    ``case_ids`` the interval is therefore a bootstrap over whole fits within each case,
+    and never narrower than the one for independent pulls.
+    Without them every pull counts as a fit of its own and the interval is the
+    Clopper–Pearson one, which is too narrow for pulls of several parameters. The
+    binomial and Kolmogorov–Smirnov p-values always treat the pulls as independent; they
+    are diagnostics and decide nothing.
+
+    What this test cannot see: errors that cancel between cases, a wrong standard error in a
+    small part of the cases, and how far outside the misses lie.
+
     Args:
         pulls (Sequence[float]): Sequence of parameter pulls.
+        fit_ids (Sequence[int] | None): Number of the fit of each pull.
+        case_ids (Sequence[int] | None): Number of the case of each pull.
+        draws (int): Bootstrap draws.
+        seed (int): Seed of the bootstrap.
         nominal (float): Target coverage (default 68.27%, the 1-$\sigma$ interval).
-        alpha (float): Significance level for the Clopper-Pearson CI (default 0.025,
+        alpha (float): Significance level for the interval (default 0.025,
                giving a 97.5% CI used for the equivalence inclusion test).
         min_pulls (int): Minimum pulls to avoid skipping (default 20).
         equivalence_margin (float): Half-width of the pre-registered equivalence band
@@ -376,16 +433,22 @@ def coverage_test(
                ``coverage_ci_hi <= nominal + margin``.
 
     Returns:
-        CalibrationStat with coverage point estimate, Clopper-Pearson CI,
+        CalibrationStat with coverage point estimate, its interval,
         binomial p-value (honest strict diagnostic), KS test vs N(0,1),
         equivalence_margin, and pass/skip verdict.
         If n < min_pulls, skipped=True and passed=False (insufficient data).
     """
     from scipy import stats
 
+    if (fit_ids is None) != (case_ids is None):
+        msg = "coverage_test needs fit_ids and case_ids together"
+        raise ValueError(msg)
+
     # Filter out non-finite values
-    finite = [p for p in pulls if math.isfinite(p)]
+    keep = [i for i, p in enumerate(pulls) if math.isfinite(p)]
+    finite = [pulls[i] for i in keep]
     n = len(finite)
+    n_fits = None if fit_ids is None else len({fit_ids[i] for i in keep})
 
     # Insufficient data → skip
     if n < min_pulls:
@@ -402,6 +465,7 @@ def coverage_test(
             equivalence_margin=equivalence_margin,
             passed=False,
             skipped=True,
+            n_fits=n_fits,
         )
 
     # Coverage: fraction of pulls within [-1, 1]
@@ -414,17 +478,26 @@ def coverage_test(
     # practically negligible deviations — we keep it for reporting but do NOT
     # use it for the gate verdict.
     bt = stats.binomtest(k, n, nominal)
-    ci = bt.proportion_ci(confidence_level=1 - alpha, method="exact")
 
     # Kolmogorov-Smirnov test: pulls vs N(0, 1)
     ks = stats.kstest(finite, "norm")
 
     # Gate verdict: CI-inclusion TOST for a one-sample proportion.
-    # passed iff the (1-alpha) Clopper-Pearson CI lies entirely within
+    # passed iff the (1-alpha) interval lies entirely within
     # [nominal - margin, nominal + margin].  This is the standard equivalence
     # test for a proportion: both endpoints of the CI must fall inside the band.
-    lo = float(ci.low)
-    hi = float(ci.high)
+    ci = bt.proportion_ci(confidence_level=1 - alpha, method="exact")
+    lo, hi = float(ci.low), float(ci.high)
+    if fit_ids is not None and case_ids is not None:
+        fits_lo, fits_hi = _coverage_interval_over_fits(
+            np.abs(np.asarray(finite)) < 1.0,
+            [fit_ids[i] for i in keep],
+            [case_ids[i] for i in keep],
+            alpha=alpha,
+            draws=draws,
+            seed=seed,
+        )
+        lo, hi = min(lo, fits_lo), max(hi, fits_hi)
     passed = bool(
         lo >= nominal - equivalence_margin and hi <= nominal + equivalence_margin,
     )
@@ -442,6 +515,7 @@ def coverage_test(
         equivalence_margin=equivalence_margin,
         passed=passed,
         skipped=False,
+        n_fits=n_fits,
     )
 
 

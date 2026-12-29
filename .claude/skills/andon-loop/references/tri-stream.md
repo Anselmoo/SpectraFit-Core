@@ -70,7 +70,7 @@ parallel fan-out is the only way to keep wall-clock down.
 Each sub-loop is a real `andon-loop` invocation in its own subagent, with
 the same Phases 1–5. The parent loop:
 
-1. Forks via `superpowers:dispatching-parallel-agents`.
+1. Forks via the Workflow tool, only with the owner's yes.
 2. Aggregates child ledgers into a parent v3 ledger
    (`cursors: [{stream, stage, pass}, …]`).
 3. Refuses to mark the cycle converged until inter-stream wires are 🟢.

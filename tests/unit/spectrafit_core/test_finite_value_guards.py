@@ -23,6 +23,7 @@ from spectrafit_core.result import FitResult
 
 def _valid_kwargs(**overrides: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
+        "schema_version": "0.2",
         "chi2": 1.2,
         "reduced_chi2": 0.6,
         "r_squared": 0.999,

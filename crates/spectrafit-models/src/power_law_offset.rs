@@ -1,4 +1,7 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::partials::{for_rows, Partials, Tangent};
+use crate::reach::change;
+use crate::{Break, DerivativeRule, Model};
 
 /// Power-law with offset: `amplitude · (offset + x)^(−1/shape)`
 ///
@@ -37,42 +40,45 @@ impl Model for PowerLawOffset {
         amplitude * u.powf(exponent)
     }
 
-    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut Partials<'_>) {
         let amplitude = p[0];
         let offset = p[1];
         let shape = p[2];
         let u = offset + x[0];
         if u <= 0.0 {
-            out[0] = f64::NAN;
-            out[1] = f64::NAN;
-            out[2] = f64::NAN;
+            out.fill(f64::NAN);
             return;
         }
         let exponent = -1.0 / shape;
         let u_pow = u.powf(exponent); // u^(−1/shape)
         let u_pow_m1 = u_pow / u; // u^(−1/shape − 1) = u_pow / u
 
-        out[0] = u_pow; // ∂y/∂amplitude
-        out[1] = amplitude * exponent * u_pow_m1; // ∂y/∂offset
-        out[2] = amplitude * u_pow * u.ln() / (shape * shape); // ∂y/∂shape
+        out.set(0, || u_pow); // ∂y/∂amplitude
+        out.set(1, || amplitude * exponent * u_pow_m1); // ∂y/∂offset
+        out.set(2, || amplitude * u_pow * u.ln() / (shape * shape)); // ∂y/∂shape
     }
 
-    fn jacobian(&self, x: &[f64], p: &[f64]) -> Vec<f64> {
-        let amplitude = p[0];
-        let offset = p[1];
-        let shape = p[2];
-        let u = offset + x[0];
-        if u <= 0.0 {
-            return vec![f64::NAN, f64::NAN, f64::NAN];
-        }
-        let exponent = -1.0 / shape;
-        let u_pow = u.powf(exponent);
-        let u_pow_m1 = u_pow / u;
-        vec![
-            u_pow,                                        // ∂y/∂amplitude
-            amplitude * exponent * u_pow_m1,              // ∂y/∂offset
-            amplitude * u_pow * u.ln() / (shape * shape), // ∂y/∂shape
-        ]
+    fn feature_scales(&self, p: &[f64]) -> Vec<f64> {
+        vec![size_or(p[0], 1.0), size_or(p[1], 1.0), p[2].abs()]
+    }
+
+    /// The curve has no position of its own, so the reach is the change of `(offset + x)^(−1/shape)`
+    /// over the axis.
+    fn linear_reach(&self, params: &[f64], axis: &[f64]) -> Vec<Option<f64>> {
+        let column = axis.iter().map(|x| (params[1] + x).powf(-1.0 / params[2]));
+        vec![Some(change(column)), None, None]
+    }
+
+    /// The end of the domain.
+    fn breaks(&self, params: &[f64], _moves: &[bool]) -> Vec<Break> {
+        vec![Break {
+            at: -params[1],
+            steep: true,
+        }]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -95,33 +101,32 @@ impl Model for PowerLawOffset {
         }
     }
 
-    fn jac_slice_into(&self, xs: &[f64], params: &[f64], out: &mut [f64]) {
-        debug_assert_eq!(out.len(), xs.len() * 3);
+    fn jac_slice_into(&self, xs: &[f64], params: &[f64], tangents: &[Tangent], out: &mut [f64]) {
+        debug_assert_eq!(out.len(), xs.len() * tangents.len());
         let amplitude = params[0];
         let offset = params[1];
         let shape = params[2];
         let exponent = -1.0 / shape;
         let inv_shape2 = 1.0 / (shape * shape);
-        for (i, &xi) in xs.iter().enumerate() {
+        for_rows::<3, _>(xs.iter(), tangents, out, |&xi, out| {
             let u = offset + xi;
             if u <= 0.0 {
-                out[i * 3] = f64::NAN;
-                out[i * 3 + 1] = f64::NAN;
-                out[i * 3 + 2] = f64::NAN;
+                out.fill(f64::NAN);
             } else {
                 let u_pow = u.powf(exponent);
                 let u_pow_m1 = u_pow / u;
-                out[i * 3] = u_pow;
-                out[i * 3 + 1] = amplitude * exponent * u_pow_m1;
-                out[i * 3 + 2] = amplitude * u_pow * u.ln() * inv_shape2;
+                out.set(0, || u_pow);
+                out.set(1, || amplitude * exponent * u_pow_m1);
+                out.set(2, || amplitude * u_pow * u.ln() * inv_shape2);
             }
-        }
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     fn model() -> PowerLawOffset {
@@ -157,12 +162,7 @@ mod tests {
         );
     }
 
-    // Central-difference (O(h^2)) sweep over three parameter regimes and
-    // several x-points, replacing the old single-point forward differences
-    // (h=1e-4..1e-7, max_relative=1e-4). Each test keeps its name
-    // (traceability) but now checks only its own parameter index across the
-    // full regime/x-point grid. Regimes and x-points keep u = offset + x
-    // strictly positive (the domain-guard boundary).
+    // Regimes and x points keep offset + x positive.
     const POWER_LAW_OFFSET_REGIMES: [[f64; 3]; 3] = [
         [-2500.0, 46.7, 0.93], // nominal (near-certified Bennett5 fit)
         [1e-3, 1.0, 0.5],      // small amplitude, unit offset
@@ -173,14 +173,8 @@ mod tests {
     fn check_power_law_offset_param_central_diff(idx: usize) {
         for p in POWER_LAW_OFFSET_REGIMES {
             for &x in &POWER_LAW_OFFSET_XS {
-                let j = model().jacobian(&[x], &p);
-                let h = 1e-6 * p[idx].abs().max(1.0);
-                let mut pp = p;
-                pp[idx] += h;
-                let mut pm = p;
-                pm[idx] -= h;
-                let fd = (model().eval(&[x], &pp) - model().eval(&[x], &pm)) / (2.0 * h);
-                assert_relative_eq!(j[idx], fd, epsilon = 1e-7, max_relative = 1e-6);
+                let errors = difference_errors(&model(), &[x], &p);
+                assert!(errors[idx] < 1e-6, "{p:?} at {x:?}: {errors:?}");
             }
         }
     }
@@ -204,18 +198,6 @@ mod tests {
     }
 
     #[test]
-    fn jacobian_into_matches_jacobian() {
-        let x = &[10.0_f64];
-        let p = [-2500.0_f64, 46.7, 0.93];
-        let j_vec = model().jacobian(x, &p);
-        let mut out = [0.0_f64; 3];
-        model().jacobian_into(x, &p, &mut out);
-        assert_relative_eq!(out[0], j_vec[0], epsilon = 1e-12);
-        assert_relative_eq!(out[1], j_vec[1], epsilon = 1e-12);
-        assert_relative_eq!(out[2], j_vec[2], epsilon = 1e-12);
-    }
-
-    #[test]
     fn eval_slice_matches_scalar() {
         let xs: Vec<f64> = (0..10).map(|i| 7.0 + i as f64 * 0.5).collect();
         let p = [-2500.0_f64, 46.7, 0.93];
@@ -232,7 +214,7 @@ mod tests {
         let p = [-2500.0_f64, 46.7, 0.93];
         let n = xs.len();
         let mut out = vec![0.0_f64; n * 3];
-        model().jac_slice_into(&xs, &p, &mut out);
+        model().jac_slice_into(&xs, &p, &[Tangent::Unit; 3], &mut out);
         for (i, xi) in xs.iter().enumerate() {
             let j = model().jacobian(&[*xi], &p);
             for k in 0..3 {

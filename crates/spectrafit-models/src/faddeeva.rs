@@ -20,6 +20,9 @@
 //! - `erfcx` and `w_im`: Johnson's continued fractions plus 100-interval
 //!   Chebyshev tables.
 //!
+//! SciPy's copy goes back to Johnson's version of November 2012. What SciPy changed
+//! in the ported functions since is the C++ around them, and none of it is here.
+//!
 //! The original code is distributed under the MIT licence; its notice is
 //! reproduced below as the licence requires.
 //!
@@ -57,8 +60,9 @@
 //! **Not part of the port.** The Faddeeva Package has no derivative.
 //! [`w_with_derivative`] and the three functions it dispatches to
 //! (`w_prime_continued_fraction`, `w_prime_sums`, `w_prime_two_sided`) are
-//! original code of this crate (spectrafit-core, #106): term-by-term
-//! derivatives of the ported representations, derived in their doc comments.
+//! original code of this crate (spectrafit-core): term-by-term
+//! derivatives of the ported representations, derived in their doc comments. So is
+//! [`Line`], the same representations for many points with one `Im z`.
 
 /// `1/√π`.
 const ISPI: f64 = std::f64::consts::FRAC_2_SQRT_PI / 2.0;
@@ -2150,7 +2154,7 @@ fn horner(coeffs: &[f64], t: f64) -> f64 {
 }
 
 /// `erfcx(x) = exp(x²)·erfc(x)` for real `x`.
-fn erfcx(x: f64) -> f64 {
+pub(crate) fn erfcx(x: f64) -> f64 {
     if x >= 0.0 {
         if x > 50.0 {
             // Continued fraction: 1 term above 5e7 (avoids overflow), else 5 terms.
@@ -2646,6 +2650,182 @@ fn w_prime_two_sided(zr: f64, y: f64, x: f64) -> (f64, f64) {
     (re, C * d_im)
 }
 
+/// `Re w`, `Re w'` and `Im w'` of one point: all that the Voigt profile and its derivatives need.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LinePoint {
+    pub(crate) re_w: f64,
+    pub(crate) re_dw: f64,
+    pub(crate) im_dw: f64,
+}
+
+/// The terms the Algorithm 916 sums can need: `aₙ ≤ x + 6.1 + a` with `x < 10`.
+const LINE_TERMS: usize = 32;
+
+/// Below this `|Re z|` the differences `e^{2aₙx} − e^{−2aₙx}` lose digits; [`w_prime_sums`] takes
+/// their Taylor series there.
+const LINE_X_MIN: f64 = 1e-2;
+
+/// `w` and `w'` along a line of constant `y = Im z`, for many values of `Re z`. For `y ≤ 0` every
+/// point is left to [`w_with_derivative`].
+///
+/// **Own code, not part of the MIT port.** The representations, the split of the plane and the
+/// numbers of terms are those of [`w`] and [`w_with_derivative`]; what depends on `y` alone is
+/// calculated once, and value and derivative share one pass. Every point is calculated by itself:
+/// its result does not depend on the other points of the line.
+///
+/// Sums (`0.01 ≤ x < 10`, `x = |Re z|`). In the notation of [`w_prime_sums`], with
+/// `qₙ = exp(−aₙ²)/(aₙ² + y²)` and `P± = e^{±2aₙx}`, every term has the factor `E = exp(−x²)`:
+///
+/// - `coef1 = E·k`, `k = erfcx(y) − c·y·Σ qₙ`, which depends on `y` alone;
+/// - `S2 + S3 = E·D0`, `S5 − S4 = E·D1`, `D0 = Σ qₙ(P₊ + P₋)`, `D1 = Σ qₙaₙ(P₊ − P₋)`;
+/// - `½·∂(S2 + S3)/∂x = E·(D1 − x·D0)` and `½·∂(S5 − S4)/∂x = E·(D2 − x·D1)`,
+///   `D2 = Σ qₙaₙ²(P₊ + P₋)`.
+///
+/// Continued fraction. The levels `T ← z − ν/T` are run on `T = N/M`,
+/// `(N, M) ← (z·N − ν·M, N)`, which needs no division. With `D = z − ½/T` this gives
+/// `w = (i/√π)·N/(z·N − ½M)` and `w' = −(i/√π)·M/(z·N − ½M)`. The numbers stay far inside
+/// the range of `f64`: there are fewer levels the larger `|z|` is, and above `|x| + y = 1e7` the
+/// functions for one point are used.
+pub(crate) struct Line {
+    y: f64,
+    k: f64,
+    /// `1/y`
+    inv_y: f64,
+    /// `qₙ`, `qₙ·aₙ` and `qₙ·aₙ²`.
+    q: [[f64; 3]; LINE_TERMS],
+    /// Whether `y` is one the shared sums are made for.
+    sums: bool,
+}
+
+impl Line {
+    pub(crate) fn new(y: f64) -> Self {
+        // 1/y has to be finite; above 7 every point is in the continued-fraction region.
+        let sums = (1e-100..=7.0).contains(&y);
+        let mut line = Line {
+            y,
+            k: 0.0,
+            inv_y: 1.0 / y,
+            q: [[0.0; 3]; LINE_TERMS],
+            sums,
+        };
+        if sums {
+            let mut sum1 = 0.0;
+            for ((n, &e), q) in (1_u32..).zip(EXPA2N2.iter()).zip(&mut line.q) {
+                let an = A * f64::from(n);
+                let term = e / (an * an + y * y);
+                sum1 += term;
+                *q = [term, term * an, term * an * an];
+            }
+            line.k = erfcx(y) - C * y * sum1;
+        }
+        line
+    }
+
+    /// Whether the shared continued fraction holds: in its region of the upper half plane.
+    fn by_fraction(&self, x: f64) -> bool {
+        self.y >= 0.0 && in_continued_fraction_region(x, self.y) && x + self.y <= 1e7
+    }
+
+    /// `Re w(zr + iy)`.
+    pub(crate) fn value(&self, zr: f64) -> f64 {
+        let (x, y) = (zr.abs(), self.y);
+        if self.by_fraction(x) {
+            let ((nr, ni), _, (dr, di)) = self.fraction(x, 0.0);
+            // Re[(i/√π)·N/D]
+            return ISPI * (nr * di - ni * dr) / (dr * dr + di * di);
+        }
+        if !self.sums || !(LINE_X_MIN..10.0).contains(&x) {
+            return w(zr, y).0;
+        }
+        let mut d0 = 0.0;
+        self.for_terms(x, |q, plus, minus| d0 += q[0] * (plus + minus));
+        let sin1 = (x * y).sin();
+        let sin1_2 = sin1 * sin1;
+        let sum = self.k * (1.0 - 2.0 * sin1_2) + C * sin1_2 * self.inv_y + (0.5 * C) * y * d0;
+        (-(x * x)).exp() * sum
+    }
+
+    /// `Re w`, `Re w'` and `Im w'` at `zr + iy`.
+    pub(crate) fn with_derivative(&self, zr: f64) -> LinePoint {
+        let (x, y) = (zr.abs(), self.y);
+        // Re w' is odd in Re z, the other two are even.
+        let sign = 1.0_f64.copysign(zr);
+        if self.by_fraction(x) {
+            let ((nr, ni), (mr, mi), (dr, di)) = self.fraction(x, DERIVATIVE_EXTRA_TERMS);
+            let scale = ISPI / (dr * dr + di * di);
+            return LinePoint {
+                re_w: scale * (nr * di - ni * dr),
+                re_dw: -scale * (mr * di - mi * dr) * sign,
+                im_dw: -scale * (mr * dr + mi * di),
+            };
+        }
+        if !self.sums || !(LINE_X_MIN..10.0).contains(&x) {
+            let ((re_w, _), (re_dw, im_dw)) = w_with_derivative(zr, y);
+            return LinePoint { re_w, re_dw, im_dw };
+        }
+        let [mut d0, mut d1, mut d2] = [0.0; 3];
+        self.for_terms(x, |q, plus, minus| {
+            let (sum, difference) = (plus + minus, plus - minus);
+            d0 += q[0] * sum;
+            d1 += q[1] * difference;
+            d2 += q[2] * sum;
+        });
+        let expx2 = (-(x * x)).exp();
+        let (sin1, cos1) = (x * y).sin_cos();
+        // sin²θ/y, sin 2θ and cos 2θ
+        let sin1_2_y = sin1 * sin1 * self.inv_y;
+        let (sin2, cos2) = (2.0 * sin1 * cos1, 1.0 - 2.0 * sin1 * sin1);
+        let re_w = self.k * cos2 + C * sin1_2_y + (0.5 * C) * y * d0;
+        let re_dw = -2.0 * self.k * (x * cos2 + y * sin2)
+            + C * (sin2 - 2.0 * x * sin1_2_y)
+            + C * y * (d1 - x * d0);
+        // For y > 5 these terms cancel and are dropped, as in `w_prime_sums`.
+        let beside = if y > 5.0 {
+            0.0
+        } else {
+            C * (cos2 - x * sin2 * self.inv_y) + 2.0 * self.k * (x * sin2 - y * cos2)
+        };
+        LinePoint {
+            re_w: expx2 * re_w,
+            re_dw: expx2 * re_dw * sign,
+            im_dw: expx2 * (beside + C * (d2 - x * d1)),
+        }
+    }
+
+    /// Call `add(qₙ, e^{2aₙx}, e^{−2aₙx})` for every term up to `aₙ − x > 6.1`.
+    #[inline(always)]
+    fn for_terms(&self, x: f64, mut add: impl FnMut(&[f64; 3], f64, f64)) {
+        let plus = ((2.0 * A) * x).exp();
+        let minus = 1.0 / plus;
+        let (mut plus_n, mut minus_n) = (1.0, 1.0);
+        // Truncation toward zero, as in `w_prime_sums`; x < 10, so at most LINE_TERMS.
+        let n_max = ((x + 6.1) / A) as usize + 1;
+        for q in self.q.iter().take(n_max) {
+            plus_n *= plus;
+            minus_n *= minus;
+            add(q, plus_n, minus_n);
+        }
+    }
+
+    /// `(N, M, z·N − ½M)` of the continued fraction at `x + iy`, with `extra` levels more than
+    /// Johnson's fit.
+    #[inline(always)]
+    fn fraction(&self, x: f64, extra: f64) -> ((f64, f64), (f64, f64), (f64, f64)) {
+        let y = self.y;
+        // At least the tail T = z, which alone is the truncation of `w` for |x| + y > 4000.
+        let mut nu = 0.5 * (continued_fraction_terms(x, y) + extra - 1.0);
+        let ((mut nr, mut ni), (mut mr, mut mi)) = ((x, y), (1.0, 0.0));
+        while nu > 0.6 {
+            let next = (x * nr - y * ni - nu * mr, x * ni + y * nr - nu * mi);
+            (mr, mi) = (nr, ni);
+            (nr, ni) = next;
+            nu -= 0.5;
+        }
+        let d = (x * nr - y * ni - 0.5 * mr, x * ni + y * nr - 0.5 * mi);
+        ((nr, ni), (mr, mi), d)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2655,7 +2835,7 @@ mod tests {
     /// `tests/data/gen_faddeeva_reference.py` (see that script for the grid).
     const REFERENCE: &str = include_str!("../tests/data/faddeeva_reference.csv");
 
-    /// Acceptance bound of #106: relative error against mpmath.
+    /// Accepted relative error against mpmath.
     const RTOL: f64 = 1e-12;
 
     fn reference_rows() -> Vec<[f64; 6]> {
@@ -2685,6 +2865,31 @@ mod tests {
         assert!(rows.iter().any(|r| r[0] == 0.0), "imaginary axis");
         assert!(rows.iter().any(|r| r[1] < 0.0), "lower half plane");
         assert!(rows.iter().any(|r| r[0].hypot(r[1]) > 1e7), "large |z|");
+    }
+
+    /// References from mpmath with 30 digits. 0.46875, 4 and 50 lie at the ends of the intervals of
+    /// common approximations.
+    #[test]
+    fn erfcx_matches_mpmath() {
+        for (x, want) in [
+            (0.0, 1.0),
+            (0.1, 0.896_456_979_969_126_7),
+            (0.25, 0.770_346_547_730_996_8),
+            (0.46875, 0.632_069_689_249_556_1),
+            (0.5, 0.615_690_344_192_925_9),
+            (1.0, 0.427_583_576_155_807),
+            (2.0, 0.255_395_676_310_505_75),
+            (4.0, 0.136_999_457_625_061_38),
+            (5.0, 0.110_704_637_733_068_63),
+            (26.5, 0.021_275_046_685_371_106),
+            (50.0, 0.011_281_536_265_323_773),
+            (60.0, 0.009_401_854_275_176_388),
+            (100.0, 0.005_641_613_782_989_433),
+            (1e8, 5.641_895_835_477_562e-9),
+        ] {
+            let error = (erfcx(x) / want - 1.0).abs();
+            assert!(error <= 1e-15, "erfcx({x}) = {}, {error:e}", erfcx(x));
+        }
     }
 
     #[test]
@@ -2720,6 +2925,47 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Both parts of `w` over 40 logarithmic values of `y` in `[1e-6, 1e3]` times 50
+    /// values of `x` in `[0, 100]`: each within `1e-12 |w| + 1e-16 erfcx(y)` of mpmath,
+    /// with `erfcx(y) = w(iy)` from the row at `x = 0`.
+    #[test]
+    fn value_matches_mpmath_on_the_grid() {
+        let rows = reference_rows();
+        let on_grid = |v: f64, last: f64, steps: f64| {
+            let k = v * steps / last;
+            (0.0..=last).contains(&v) && (k - k.round()).abs() < 1e-9
+        };
+        let log_step = |y: f64| (y.log10() + 6.0) * 39.0 / 9.0;
+        let is_y = |y: f64| y > 0.0 && on_grid(log_step(y), 39.0, 39.0);
+        let mut ys: Vec<f64> = rows.iter().map(|r| r[1]).filter(|&y| is_y(y)).collect();
+        ys.sort_by(f64::total_cmp);
+        ys.dedup();
+        let mut full = 0;
+        for y in ys {
+            let row = rows.iter().filter(|r| r[1] == y);
+            let line: Vec<_> = row.filter(|r| on_grid(r[0], 100.0, 49.0)).collect();
+            let Some(axis) = line
+                .iter()
+                .find(|r| r[0] == 0.0)
+                .filter(|_| line.len() >= 50)
+            else {
+                continue;
+            };
+            full += 1;
+            for &&[zr, zi, re_w, im_w, _, _] in &line {
+                let got = w(zr, zi);
+                let bound = 1e-12 * re_w.hypot(im_w) + 1e-16 * axis[2];
+                let errors = ((got.0 - re_w).abs(), (got.1 - im_w).abs());
+                assert!(
+                    errors.0 <= bound && errors.1 <= bound,
+                    "w({zr}+{zi}i) = {got:?}, mpmath ({re_w}, {im_w}), bound {bound:e}"
+                );
+            }
+        }
+        assert_eq!(full, 40, "complete lines of the grid");
+        assert!(rows.len() >= 2000, "{} reference rows", rows.len());
     }
 
     #[test]
@@ -2857,6 +3103,99 @@ mod tests {
             }
         }
         eprintln!("identity cross-check: {n} points with |z| <= 1/sqrt(2); max rel diff {worst:e}");
+    }
+
+    /// The points of both reference tables in the upper half plane: `zr, zi, Re w, Re w', Im w'`,
+    /// and `|w'|`.
+    fn line_references() -> Vec<[f64; 6]> {
+        let mut rows: Vec<[f64; 8]> = Vec::new();
+        for r in reference_rows() {
+            rows.push([r[0], r[1], r[2], r[4], r[5], 0.0, 0.0, 0.0]);
+        }
+        for line in BOUNDARIES.lines().filter(|l| !l.starts_with('#')) {
+            let v: Vec<f64> = line
+                .split(',')
+                .skip(1)
+                .map(|s| s.parse().expect("boundary value parses"))
+                .collect();
+            if let [a, b, c, d, w1, _, r1, i1, w2, _, r2, i2, ..] = v[..] {
+                rows.push([a, b, w1, r1, i1, 0.0, 0.0, 0.0]);
+                rows.push([c, d, w2, r2, i2, 0.0, 0.0, 0.0]);
+            }
+        }
+        let upper = rows.into_iter().filter(|r| r[1] >= 0.0);
+        upper
+            .map(|r| [r[0], r[1], r[2], r[3], r[4], r[3].hypot(r[4])])
+            .collect()
+    }
+
+    #[test]
+    fn a_line_matches_mpmath_at_every_reference_point() {
+        let rows = line_references();
+        assert!(rows.len() > 1500, "only {} points", rows.len());
+        for [zr, zi, re_w, re_dw, im_dw, size] in rows {
+            let line = Line::new(zi);
+            let got = line.with_derivative(zr);
+            let bound = RTOL * re_w.abs();
+            for value in [line.value(zr), got.re_w] {
+                assert!((value - re_w).abs() <= bound, "{zr}+{zi}i: {value} {re_w}");
+            }
+            let error = (got.re_dw - re_dw).hypot(got.im_dw - im_dw);
+            assert!(error <= RTOL * size, "{zr}+{zi}i: {got:?} {re_dw} {im_dw}");
+        }
+    }
+
+    /// Two ways to the same function, on a grid over every region and both sides of `Re z = 0`.
+    #[test]
+    fn a_line_agrees_with_the_functions_for_one_point() {
+        let mut regions = [0; 3];
+        for i in 0..120 {
+            let y = 10f64.powf(-12.0 + 0.125 * f64::from(i));
+            let line = Line::new(y);
+            for j in 0..400 {
+                let x = 0.075 * f64::from(j) + 0.0101;
+                let one = w_with_derivative(x, y);
+                let size = one.1 .0.hypot(one.1 .1);
+                let region = match x {
+                    x if in_continued_fraction_region(x, y) => 0,
+                    x if x < 10.0 => 1,
+                    _ => 2,
+                };
+                regions[region] += 1;
+                let (right, left) = (line.with_derivative(x), line.with_derivative(-x));
+                for value in [right.re_w, line.value(x), line.value(-x), left.re_w] {
+                    assert!((value / one.0 .0 - 1.0).abs() <= RTOL, "{x}+{y}i");
+                }
+                let error = (right.re_dw - one.1 .0).hypot(right.im_dw - one.1 .1);
+                assert!(error <= RTOL * size, "{x}+{y}i: {right:?} {:?}", one.1);
+                assert_eq!((left.re_dw, left.im_dw), (-right.re_dw, right.im_dw));
+            }
+        }
+        assert!(regions.iter().all(|&n| n > 500), "{regions:?}");
+    }
+
+    #[test]
+    fn a_line_has_the_special_values_of_the_function() {
+        let upper = [0.0, 1e-300, 1.0, 6.9, 7.1, 1e8, f64::INFINITY, f64::NAN];
+        // In the lower half plane `w` grows like exp(y² − x²).
+        for y in upper.into_iter().chain([-1e-9, -0.5, -8.0, -31.0]) {
+            let line = Line::new(y);
+            for x in [0.0, 1e-9, 1.0, 9.0, 30.0, 1e6, 1e9, f64::NAN] {
+                let ((re_w, _), (re_dw, im_dw)) = w_with_derivative(x, y);
+                let got = line.with_derivative(x);
+                let pairs = [(line.value(x), re_w), (got.re_w, re_w)];
+                for (a, b) in pairs
+                    .into_iter()
+                    .chain([(got.re_dw, re_dw), (got.im_dw, im_dw)])
+                {
+                    let same = a == b || (a.is_nan() && b.is_nan());
+                    assert!(
+                        same || (a - b).abs() <= RTOL * b.abs().max(re_dw.hypot(im_dw)),
+                        "{x}+{y}i: {a} {b}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

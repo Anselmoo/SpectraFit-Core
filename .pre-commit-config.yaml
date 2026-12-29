@@ -6,16 +6,7 @@
 #   the enforce-*/guard-*/protect-* hooks under .claude/hooks/, registered there.
 # - CI/CD: Can use either bash (fast) or Python (semantic verification)
 #
-# GOV-06 (2026-08-21): this file previously claimed three times that a
-# `.claude/validators/pydantic_edit.py` "semantic analysis" layer backed the
-# shell checks below. It never was registered in .claude/settings.json (grep
-# it for `pydantic_edit` — zero hits) and has been deleted, along with
-# `.claude/tool-registry.json`'s validator block, rather than wired in: it
-# duplicated logic the pre-merge-pyO3/-dag/-schema-sync shell hooks already
-# enforce live, which is exactly the two-copies-drift failure mode this repo
-# is trying to eliminate elsewhere (see GOV-07 below). The record of this
-# removal, along with the architecture rationale and trade-offs behind it,
-# lives in the project's decision log, which is not part of this repository.
+# The checks that guard the product are in scripts/checks/ and run in CI too.
 
 default_install_hook_types: [pre-commit, commit-msg, pre-push]
 
@@ -27,7 +18,7 @@ repos:
       - id: debug-statements
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.9
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         # pre-commit: attempt to auto-fix what ruff can
@@ -37,7 +28,7 @@ repos:
         # pre-push: strict (no --fix) — mirrors .gitlab/20-lint.yml `lint:python`
         # so a commit that bypassed pre-commit (--no-verify, fresh worktree
         # without `pre-commit install`, agent-side edit) still gets caught
-        # client-side before the push reaches the GWDG runner. Cycle 30L.
+        # client-side before the push reaches the GWDG runner.
         alias: ruff-check-strict
         stages: [pre-push]
       - id: ruff-format
@@ -56,16 +47,14 @@ repos:
     # Version note: this rev pins ty independently of the project's own `ty`
     # dev dependency, so the two must be bumped together or the hook and
     # `uv run poe lint_ci` / CI check with different rule sets. Both are
-    # 0.0.84 (bumped together from 0.0.69).
-    rev: v0.0.84
+    # 1.5.0 (bumped together from 0.0.84).
+    rev: v1.5.0
     hooks:
       - id: ty
 
   - repo: https://github.com/Anselmoo/repo-release-tools
     # Kept in step with the uv-managed CLI (currently 1.18.0) so the hook and
-    # `uv run rrt` cannot disagree about a rule. Bumped 1.8.1 -> 1.14.1
-    # (2026-08-10) to unlock rrt-doctor/rrt-release-check, then -> 1.15.0,
-    # then -> 1.18.0.
+    # `uv run rrt` cannot disagree about a rule.
     #
     # NOT wired here (tested, both have real problems for this repo):
     # rrt-tree-check — `rrt-hooks tree-check` (the pre-commit entry) takes
@@ -112,9 +101,8 @@ repos:
       # official `astral-sh/ty-pre-commit` repo above -- see that block for
       # the scoping/version-skew rationale.
       #
-      # NOTE: the `mypy-check` hook was removed. mypy is not a project dependency
-      # (not in [dependency-groups].dev) so it failed to spawn on every run, and
-      # `ty` (Astral's checker, configured above) is the project's type checker.
+      # NOTE: there is no mypy hook. `ty` (Astral's checker, configured above) is the
+      # project's type checker; mypy is installed for `poe stubtest` only.
 
       - id: cargo-fmt
         name: rustfmt (rust)
@@ -130,7 +118,9 @@ repos:
       - id: cargo-clippy
         name: cargo clippy (rust)
         description: Run clippy as a safety check (warn-level).
-        entry: uv run cargo clippy --workspace --all-targets --all-features
+        # Every feature by name except `ode`, which would compile the ODE solver
+        # (its own CI job covers it). tests/meta/test_ode_feature.py keeps the list complete.
+        entry: uv run cargo clippy --workspace --exclude spectrafit-ode --all-targets --features spectrafit-core/panic-probe,spectrafit-graph/testing,spectrafit-models/testing,spectrafit-types/schema
         language: system
         pass_filenames: false
         files: '\.rs$'
@@ -138,7 +128,7 @@ repos:
       - id: cargo-check
         name: cargo check (rust)
         description: Run cargo check for fast Rust compile validation.
-        entry: uv run cargo check --workspace
+        entry: uv run cargo check --workspace --exclude spectrafit-ode
         language: system
         pass_filenames: false
         files: '\.rs$'
@@ -163,9 +153,9 @@ repos:
       - id: pre-merge-pyO3
         name: PyO3 Boundary Validator (Shell)
         description: |
-          [GIT PRE-COMMIT] Validate all #[pyfunction] decorators return JSON strings only.
+          [GIT PRE-COMMIT] Validate all #[pyfunction] decorators return JSON strings only (two allowlisted exemptions: fit_arrays_numpy, kernel_jacobian).
           Uses bash regex pattern matching (fast, <50ms).
-        entry: .claude/hooks/pre-merge-pyO3.sh
+        entry: scripts/checks/pre-merge-pyO3.sh
         language: script
         stages: [pre-commit, pre-push]
         fail_fast: false
@@ -177,7 +167,7 @@ repos:
         description: |
           [GIT PRE-COMMIT] Validate crate dependency graph follows the allowed DAG.
           Uses cargo tree + bash checks (fast, <100ms).
-        entry: .claude/hooks/pre-merge-dag.sh
+        entry: scripts/checks/pre-merge-dag.sh
         language: script
         stages: [pre-commit, pre-push]
         fail_fast: false
@@ -189,11 +179,11 @@ repos:
         description: |
           [GIT PRE-COMMIT/PRE-PUSH] Compare serde wire field names in
           crates/spectrafit-types/src/types.rs against their Pydantic mirrors
-          in python/spectrafit_core/ (9 registered pairings; stdlib python3
+          in python/spectrafit_core/ (27 registered pairings; stdlib python3
           parse, ~0.6s). Honours serde rename/rename_all/skip and Pydantic
           serialization_alias. An unregistered serde struct, or a target file
           with no struct bodies, FAILS — an inert gate must never report PASS.
-        entry: .claude/hooks/pre-merge-schema-sync.sh
+        entry: scripts/checks/pre-merge-schema-sync.sh
         language: script
         stages: [pre-commit, pre-push]
         fail_fast: false
@@ -205,12 +195,12 @@ repos:
         description: |
           [GIT PRE-COMMIT/PRE-PUSH] Fail if .claude/skills/INDEX.yaml points at a
           CLAUDE.md heading that no longer exists. Every anchor was dangling when
-          this was added (GOV-04), which silently fed spawned sub-agents an empty
+          this was added, which silently fed spawned sub-agents an empty
           context slice.
         entry: uv run python .claude/skills/scripts/validate_index.py
         language: system
         stages: [pre-commit, pre-push]
-        files: '^(\.claude/skills/INDEX\.yaml|\.claude/skills/INDEX\.schema\.json|CLAUDE\.md|\.claude/hooks/)'
+        files: '^(\.claude/skills/INDEX\.yaml|\.claude/skills/INDEX\.schema\.json|CLAUDE\.md|\.claude/hooks/|scripts/checks/)'
         pass_filenames: false
 
       - id: pre-merge-binding-audit
@@ -221,7 +211,7 @@ repos:
           directly against source — no docs/ dependency. Run
           `uv run poe audit_bindings_regen` to also refresh the optional
           docs/reference/rust/binding-audit.md page.
-        entry: .claude/hooks/pre-merge-binding-audit.sh
+        entry: scripts/checks/pre-merge-binding-audit.sh
         language: script
         files: '^(crates/spectrafit-core/src/lib\.rs|crates/spectrafit-solver/src/dispatch\.rs|scripts/binding_audit_notes\.toml)$'
         stages: [pre-commit, pre-push]
@@ -238,7 +228,7 @@ repos:
           tests/audit/golden/openapi_normalised.json + web/src/openapi.gen.ts
           + web/openapi.snapshot.json. Run `uv run poe contract_regen` to fix
           — never revert the docstring's LaTeX notation instead.
-        entry: .claude/hooks/pre-merge-contract-golden.sh
+        entry: scripts/checks/pre-merge-contract-golden.sh
         language: script
         files: '^python/oracles/(bench_contract|trust_ledger|contract)\.py$'
         stages: [pre-commit, pre-push]
@@ -275,6 +265,21 @@ repos:
         entry: scripts/check_crate_conventions.py
         language: system
         files: '^crates/.*/(Cargo\.toml|src/lib\.rs)$'
+        stages: [pre-commit, pre-push]
+        fail_fast: false
+        pass_filenames: false
+        timeout: 30
+
+      - id: no-new-unwrap
+        name: No unwrap/expect in non-test Rust code
+        description: |
+          [GIT PRE-COMMIT] Fail on a call of unwrap, expect, unwrap_err or
+          expect_err under crates/*/src outside of test code. Today there is
+          none, so there is no list of old cases. A call that cannot fail may
+          stay with `// unwrap-ok: <reason>` on its line or the line above.
+        entry: scripts/check_no_new_unwrap.py
+        language: system
+        files: '^(crates/.*\.rs|scripts/check_no_new_unwrap\.py)$'
         stages: [pre-commit, pre-push]
         fail_fast: false
         pass_filenames: false
@@ -326,25 +331,6 @@ repos:
         pass_filenames: false
         types: [python]
 
-      # NOTE: `validate-docstrings-script` was removed 2026-07-14. It invoked
-      # .claude/skills/docstring-enforcer/scripts/validate_docstrings.py, which
-      # no longer exists — that skill was folded into the 7-skill consolidation
-      # (CLAUDE.md "Skill catalog") and `ruff-docstring-check` above (D-codes,
-      # project-wide via pyproject.toml's extend-select) already covers every
-      # check it did (the same reasoning that dropped the separate GitHub
-      # "Docstring Check" workflow 2026-07-12, see ci.yml). The hook was
-      # silently failing every run (`No such file or directory`) until caught
-      # by the andon-loop-style CI investigation that added this note.
-
-      # NOTE: `validate-scenarios` and `validate-model-stub` were removed. They
-      # validated artifacts from a SUPERSEDED architecture: YAML benchmark
-      # scenarios (the rebuild moved to Python CaseSpec/CaseFamily in
-      # python/extras/bench/cases.py) and a `ModelKernel`/`fn evaluate` Rust stub
-      # (the real kernels implement the `Model` trait with `fn eval`). They ran
-      # against non-existent formats and failed every CI run. The generator skills
-      # under .claude/skills/{benchmark-scenario-generator,rust-model-scaffolder}/
-      # still ship their own example validators for ad-hoc use.
-
       - id: pre-merge-arch-tree
         name: architecture.md directory tree (regenerate + block on drift)
         description: |
@@ -354,14 +340,14 @@ repos:
           `lint:python` already does exactly this in CI, and nothing did it
           client-side — so the only signal was a red pipeline minutes after a
           push. Because ANY file added or removed at depth <= 2 changes the
-          tree, that recurred four times (366818, 366826, 366889, 366934),
+          tree, that recurred four times,
           each fixed by hand and each returning with the next new file.
 
           Runs unconditionally rather than behind a `files:` pattern: the
           triggering change is "a path appeared or vanished", which no glob
           expresses — one of the four failures was caused by adding
           scripts/vendored_assets.toml.
-        entry: .claude/hooks/pre-merge-arch-tree.sh
+        entry: scripts/checks/pre-merge-arch-tree.sh
         language: script
         stages: [pre-commit, pre-push]
         fail_fast: false
@@ -376,9 +362,9 @@ repos:
         entry: uv run python scripts/self_heal_automation.py --mode fix-safe
         language: system
         stages: [pre-commit, pre-push]
-        files: '^(\.claude/hooks/|\.claude/settings\.json|\.claude/agents/|\.claude/skills/|\.claude/instructions/)'
+        files: '^(\.claude/hooks/|scripts/checks/|\.claude/settings\.json|\.claude/agents/|\.claude/skills/|\.claude/instructions/)'
 
-      # GOV-07. Blocking-equivalent of enforce-match-dispatch.sh (the Claude
+      # Blocking-equivalent of enforce-match-dispatch.sh (the Claude
       # Code PreToolUse hook) for the escape hatch CLAUDE.md itself documents:
       # editing through a Bash heredoc instead of Edit/Write silently bypasses
       # every PreToolUse guard, including this repo's most-cited "mechanically
@@ -386,7 +372,7 @@ repos:
       # hook via .claude/hooks/lib/match_dispatch_check.py (single source of
       # truth) rather than re-implementing the regex here.
       #
-      # WARN-ONLY FOR NOW, deliberately: a 2026-08-21 sweep of the live tree
+      # WARN-ONLY FOR NOW, deliberately: a sweep of the live tree
       # found 5 pre-existing violations (see the hook's own header for the
       # file list). Flip to blocking once those are fixed — see the hook
       # script for the exact steps.
@@ -405,7 +391,7 @@ repos:
         verbose: true
         timeout: 30
 
-      # GOV-14. No prior hook stopped internal tracking tags (EF-XX-NN, a
+      # No prior hook stopped internal tracking tags (EF-XX-NN, a
       # Cycle/Plan label, a Gnn scan-generation id) from reaching shipped
       # source comments — two dedicated sweeps each closed their own
       # enumerated list and 23 tags across 21 files still survived, because

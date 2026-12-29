@@ -1,5 +1,5 @@
 ---
-icon: lucide/lock
+icon: core/holding-a-parameter-fixed
 description: Holding a background level fixed at a value known from an independent measurement, instead of fitting it.
 tags:
   - Models

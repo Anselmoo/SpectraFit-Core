@@ -121,8 +121,9 @@ def report_expr_edge_result(result: FitResult) -> None:
 
     ``result.parameters`` includes both ``peak1.sigma`` and ``peak2.sigma``,
     but they are numerically identical because the tie is enforced. A tied
-    parameter reports ``stderr=None`` since it is not independently varied
-    by the solver, so it prints "tied" instead of a numeric standard error.
+    parameter is not varied by the solver; its standard error is propagated
+    through the tie (``stderr_method="delta_method_analytic"``), so for this
+    identity tie it equals that of ``peak1.sigma``. Tied parameters are marked.
     """
     print(f"Success: {result.success}")
     print(f"R²: {result.r_squared:.6f}")
@@ -130,8 +131,9 @@ def report_expr_edge_result(result: FitResult) -> None:
 
     print("Fitted parameters:")
     for param_name, param in sorted(result.parameters.items()):
-        stderr_str = f"{param.stderr:8.4f}" if param.stderr is not None else "    tied"
-        print(f"{param_name:20s} = {param.value:8.4f} ± {stderr_str}")
+        stderr_str = f"{param.stderr:8.4f}" if param.stderr is not None else "     n/a"
+        tied = "  (tied)" if param.stderr_method == "delta_method_analytic" else ""
+        print(f"{param_name:20s} = {param.value:8.4f} ± {stderr_str}{tied}")
     print()
 
 

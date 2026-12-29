@@ -1,5 +1,5 @@
 /**
- * Global-fit showcase plots (G18) — one shared model jointly fitted across a
+ * Global-fit showcase plots — one shared model jointly fitted across a
  * multi-dataset series (`GlobalFitGraph`).
  *
  *  - `globalFitSlicesPlot`: every slice's observed points (dots) + the joint

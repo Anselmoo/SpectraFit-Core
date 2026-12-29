@@ -22,7 +22,7 @@ but not guaranteed (XFAIL confirms the "Higher" difficulty label).
 a convergence test, i.e. the termination reason ``result.message`` is one of
 ``_CONVERGENCE_TERMINATIONS`` (the keys of the gtol, ftol, xtol and
 zero-residual tests of the ``solver="lm"`` path), and recovered the certified
-values. It does not read ``result.success``: since #93 that flag also requires
+values. It does not read ``result.success``: that flag also requires
 a Gauss-Newton stationary end point and admits a ``no_improvement_possible``
 stop, so it is no convergence signal. ``tests/meta/test_nist_convergence_tracking.py``
 fails if the tracking reads it again.
@@ -60,7 +60,13 @@ from spectrafit_core import (
 
 _LM_OPTS = FitOptions(solver="lm", max_iterations=10000, tolerance=1e-12)
 _CONVERGENCE_TERMINATIONS: frozenset[str] = frozenset(
-    {"converged_ftol", "converged_gtol", "converged_xtol", "residuals_zero"},
+    {
+        "converged_ftol",
+        "converged_gtol",
+        "converged_xtol",
+        "residuals_zero",
+        "converged_at_floor",
+    },
 )
 
 

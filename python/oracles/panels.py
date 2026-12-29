@@ -170,7 +170,9 @@ DEFAULT_PANELS: tuple[PanelSpec, ...] = (
     PanelSpec(
         id="accuracy-dist",
         title="Accuracy distribution",
-        desc="Reduced-χ² spread over repetitions; a narrow violin near 1 is a stable, well-scaled fit.",
+        desc="Reduced-χ² spread over repetitions; the narrower violin of two solvers is the more stable "
+        "fit. "
+        "The value is not divided by the noise, so nearness to 1 says nothing.",
         chart_kind="violin",
         source="accuracyRows",
     ),

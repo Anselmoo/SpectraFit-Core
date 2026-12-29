@@ -1,5 +1,5 @@
 ---
-icon: lucide/ruler
+icon: core/confidence-intervals
 description: Turning each fitted parameter's stderr into a 95% confidence interval, annotated directly on the plot.
 tags:
   - Uncertainty

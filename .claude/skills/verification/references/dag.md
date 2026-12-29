@@ -15,7 +15,7 @@ The Rust workspace under `crates/` has architectural constraints:
 
 ## How to run
 
-Pre-merge gate: `.claude/hooks/pre-merge-dag.sh` runs the validation
+Pre-merge gate: `scripts/checks/pre-merge-dag.sh` runs the validation
 on any branch about to merge. Local dev:
 
 ```bash

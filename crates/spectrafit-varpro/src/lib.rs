@@ -1,20 +1,40 @@
 //! spectrafit-varpro — Variable Projection (VarPro) solver for separable models.
 //!
-//! A graph is **separable** when every model node has exactly one linear
-//! parameter (`amplitude`) and the remaining parameters are nonlinear shape
-//! parameters.  Examples: Gaussian, Lorentzian, Voigt, step functions, Fano.
+//! A graph is **separable** when every model node is a sum of linear parameters times
+//! functions of its remaining (shape) parameters, and its kernel offers these linear parameters:
+//! one `amplitude` for Gaussian, Lorentzian, Voigt, step functions and Fano, every
+//! coefficient for a polynomial background.
 //!
-//! For such graphs varpro eliminates the linear amplitude dimensions from the
+//! For such graphs varpro eliminates the linear dimensions from the
 //! optimisation, reducing it to a pure nonlinear problem over the shape params.
 //! This gives faster convergence and better numerical conditioning vs vanilla LM.
 //!
 //! # Bounds
-//! varpro has no native bounds support.  When any nonlinear parameter has finite
-//! bounds **and** `options.solver == "varpro"`, we fall back to LM and log a
-//! warning.  With `options.solver == "auto"` we transparently fall back.
+//! A graph with a finite bound on any free parameter (see
+//! [`has_finite_bound`]) is fitted by this crate's bounded variable
+//! projection: the linear coefficients by bounded-variable least squares
+//! (Stark and Parker 1995), a coefficient on its bound becoming an offset
+//! that moves with the shape parameters, and the shape parameters by the
+//! workspace's faer Levenberg-Marquardt driver, which projects every trial
+//! point onto the box and holds a parameter on a bound whose descent
+//! direction leaves it, on the exact Golub-Pereyra Jacobian of the projected
+//! residual (module `projected`). Every result lies inside the box; there is
+//! no fallback to another solver. A graph without a finite bound runs on the
+//! `varpro` crate, unless it has ties, nodes of one dataset, a
+//! `kinetic_species`, a ridge or a budget, which need this solver too. `solver = "auto"` sends a bounded graph here only
+//! with a ridge; without one it fits it with `trf`.
 //!
-//! # Jacobian variant: Kaufman approximation, not full Golub-Pereyra
-//! The projected-residual Jacobian that drives the nonlinear optimisation
+//! # Several datasets
+//! Datasets that share their shape parameters and have linear parameters of their own (nodes with a
+//! `dataset_index`) form one projection each, joined by the shape parameters. The cost of a step is
+//! that of small least-squares problems, one per dataset, and not that of one with the linear parameters
+//! of all of them (G. Golub, V. Pereyra, "Separable nonlinear least squares: the variable projection method and
+//! its applications", Inverse Problems 19(2):R1-R26, 2003).
+//! Such a graph, and one with ties or a `kinetic_species` node, runs on the bounded projection above, with or without
+//! a bound.
+//!
+//! # Jacobian variant of the unbounded path: Kaufman approximation
+//! On the unbounded path, the projected-residual Jacobian that drives the nonlinear optimisation
 //! step is supplied by the `varpro` crate (the `[dependencies] varpro`
 //! entry in this crate's `Cargo.toml`), not by this crate's own code. That
 //! crate implements the **Kaufman (1975)** approximation to the classic
@@ -47,55 +67,142 @@
 // Modules are private: the crate's public surface is the curated `pub use`
 // list below (house rule 26). Nothing outside this crate reached
 // `model::`/`solver::` by module path.
+mod bvls;
+mod lstsq;
 mod model;
+mod projected;
 mod solver;
+mod ties;
 
+pub use bvls::{bvls, BoundState, BvlsSolution};
 pub use model::GraphSeparableModel;
-pub use solver::solve_varpro;
+pub use projected::lm_termination;
+pub use solver::{solve_varpro, solve_varpro_with_noise, Effort};
+pub use ties::unsupported_tie;
 
-use spectrafit_types::FitGraphSpec;
+use std::collections::HashSet;
 
-/// Set of model types whose `amplitude` is the single linear coefficient.
+use spectrafit_graph::CompiledGraph;
+use spectrafit_types::{FitGraphSpec, ModelNodeSpec, ModelTypeStr};
+
+/// The linear parameters of `node`, by name, as its kernel offers them to variable projection
+/// ([`Model::varpro_columns`](spectrafit_models::Model::varpro_columns)); `None` for a kernel that
+/// does not and for a node without a valid kernel.
+fn linear_parameters(node: &ModelNodeSpec) -> Option<Vec<String>> {
+    let kernel = spectrafit_graph::node_kernel(node).ok()?;
+    let names = kernel.param_names();
+    let linear = kernel.varpro_columns()?;
+    linear
+        .into_iter()
+        .map(|i| names.get(i).map(ToString::to_string))
+        .collect()
+}
+
+/// The keys `"node_id.param_name"` of all parameters of `graph` that this crate solves for linearly, those
+/// that are held included.
+pub fn linear_keys(graph: &FitGraphSpec) -> HashSet<String> {
+    let of_node = |node: &ModelNodeSpec| {
+        let id = node.id.clone();
+        let names = linear_parameters(node).unwrap_or_default().into_iter();
+        names.map(move |name| format!("{id}.{name}"))
+    };
+    graph.nodes.iter().flat_map(of_node).collect()
+}
+
+/// Returns `true` when the kernel of every node offers its linear parameters to
+/// variable projection.
 ///
-/// Polynomial models (`constant`, `linear`) are excluded because they have no
-/// nonlinear parameters at all, so they contribute *invariant* basis functions
-/// (no gain from VarPro).  Mixed graphs (e.g. Gaussian + constant) are
-/// supported via invariant basis functions; see [`model::GraphSeparableModel`].
-const SEPARABLE_MODEL_TYPES: &[&str] = &[
-    "gaussian",
-    "lorentzian",
-    "voigt",
-    "arctan_step",
-    "tanh_step",
-    "erfc_step",
-    "pseudo_voigt",
-    "fano",
-];
-
-/// Invariant (purely linear) model types — contribute a basis function that
-/// does not depend on any nonlinear parameter.
-const INVARIANT_MODEL_TYPES: &[&str] = &["constant", "linear"];
-
-/// Returns `true` when every node in the graph is either separable (has an
-/// `amplitude` linear param + nonlinear shape params) or invariant (all params
-/// linear).  Returns `false` for unknown or non-conforming node types.
-///
-/// The wire-format string for each `ModelTypeStr` is read from the canonical
-/// `ModelTypeStr::as_str()` in `spectrafit-types`; VarPro separability is then
-/// a membership check against [`SEPARABLE_MODEL_TYPES`] /
-/// [`INVARIANT_MODEL_TYPES`]. Non-separable variants (true Voigt, skewed
-/// Gaussian, EMG, log-normal, Pearson VII, Tauc, Cauchy, KWW, …) fall through
-/// here untouched — they are simply absent from `SEPARABLE_MODEL_TYPES`, so
-/// callers see them as non-VarPro candidates and route to the general solver.
+/// A height times a shape is the usual case; a polynomial background offers all its
+/// coefficients. Which kernels do is their own statement
+/// ([`Model::varpro_columns`](spectrafit_models::Model::varpro_columns)); a graph with any other node
+/// or an operator goes to the general solvers.
 pub fn is_separable(graph: &FitGraphSpec) -> bool {
-    for node in &graph.nodes {
-        let type_str = node.model_type.as_str();
-        if !SEPARABLE_MODEL_TYPES.contains(&type_str) && !INVARIANT_MODEL_TYPES.contains(&type_str)
-        {
+    graph.operators.is_empty() && not_separable(graph).is_none()
+}
+
+/// The first node whose kernel does not offer its linear parameters to variable projection, or `None`.
+pub fn not_separable(graph: &FitGraphSpec) -> Option<&ModelNodeSpec> {
+    let not_offered = |node: &&ModelNodeSpec| linear_parameters(node).is_none();
+    graph.nodes.iter().find(not_offered)
+}
+
+/// The id of the first node with a fixed (or absent) linear parameter while one of its
+/// shape parameters is free, or `None`.
+///
+/// Variable projection fits `y − offset ≈ Φ(α)·c`, where the offset may not
+/// depend on α. A fixed amplitude times a shape with a free parameter is such
+/// an α-dependent term, so a graph with one cannot be solved by this crate:
+/// explicit `solver = "varpro"` refuses it and `solver = "auto"` routes it to
+/// the joint solvers. A node without shape parameters (`constant`, `linear`, `polynomial2`, whose
+/// `x0` no fit may vary) is never reported: its fixed parameters are a constant offset.
+pub fn fixed_amplitude_with_free_shape(graph: &FitGraphSpec) -> Option<String> {
+    let tied = !graph.expr_edges.is_empty()
+        || graph
+            .nodes
+            .iter()
+            .any(|n| n.parameters.values().any(|p| p.expr.is_some()));
+    let compiled = tied.then(|| CompiledGraph::compile(graph).ok()).flatten();
+    let aliases = compiled
+        .as_ref()
+        .map(|cg| ties::aliases(&cg.tied_plan))
+        .unwrap_or_default();
+    let free: HashSet<&str> = compiled
+        .iter()
+        .flat_map(|cg| cg.free_keys.iter().map(String::as_str))
+        .collect();
+    let blocked = |node: &&ModelNodeSpec| {
+        let Some(linear) = linear_parameters(node) else {
             return false;
-        }
+        };
+        let varies = |name: &String| node.parameters.get(name).is_some_and(|p| p.vary);
+        let shape_is_free = node.parameters.iter().any(|(name, p)| {
+            let key = format!("{}.{name}", node.id);
+            let moves = match aliases.get(&key) {
+                Some(root) => free.contains(root.as_str()),
+                None => p.vary,
+            };
+            moves && !linear.contains(name)
+        });
+        shape_is_free && !linear.iter().all(varies)
+    };
+    graph.nodes.iter().find(blocked).map(|n| n.id.clone())
+}
+
+/// The id of the first node that keeps a graph with nodes of single datasets out of this crate: one that
+/// contributes to every dataset with a free linear parameter, or `None`.
+///
+/// The datasets are projected one by one, and such a parameter would belong to all of them. Nodes for every
+/// dataset may share their shape parameters and hold their linear ones fixed.
+pub fn linear_across_datasets(graph: &FitGraphSpec) -> Option<String> {
+    if graph.nodes.iter().all(|n| n.dataset_index.is_none()) {
+        return None;
     }
-    true
+    let across = |node: &&ModelNodeSpec| {
+        let free = |name: &String| node.parameters.get(name).is_some_and(|p| p.vary);
+        node.dataset_index.is_none() && linear_parameters(node).is_some_and(|l| l.iter().any(free))
+    };
+    graph.nodes.iter().find(across).map(|n| n.id.clone())
+}
+
+/// Whether any free (`vary = true`) parameter of the graph has a finite
+/// `min` or `max`, whatever its role: an `amplitude`, a background
+/// coefficient (`c`, `slope`, `intercept`) or a shape parameter.
+///
+/// Fixed parameters are not counted: their value is held, so their bounds
+/// constrain nothing.
+pub fn has_finite_bound(graph: &FitGraphSpec) -> bool {
+    graph.nodes.iter().any(|n| {
+        n.parameters
+            .values()
+            .any(|p| p.vary && (p.min.is_finite() || p.max.is_finite()))
+    })
+}
+
+/// Whether `graph` has a node that gives no value at some of its parameters, wherever the data lie: a
+/// `kinetic_species` with rates that have no sum of decays. A fit must be able to reject a step there.
+pub(crate) fn can_refuse_rates(graph: &FitGraphSpec) -> bool {
+    let kinetic = |node: &ModelNodeSpec| node.model_type == ModelTypeStr::KineticSpecies;
+    graph.nodes.iter().any(kinetic)
 }
 
 // ---------------------------------------------------------------------------
@@ -105,7 +212,7 @@ pub fn is_separable(graph: &FitGraphSpec) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use spectrafit_types::{FitGraphSpec, ModelNodeSpec, ModelTypeStr, ParameterSpec};
+    use spectrafit_types::{ParameterSpec, TableSpec};
     use std::collections::HashMap;
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -122,6 +229,16 @@ mod tests {
     }
 
     /// Build a minimal single-node FitGraphSpec.
+    /// The table of a node of `kind`, for a kind that needs one: a peak of width 1.
+    fn table_of(kind: &ModelTypeStr) -> Option<TableSpec> {
+        let x: Vec<f64> = (-20..=20).map(|i| 0.4 * f64::from(i)).collect();
+        (*kind == ModelTypeStr::Reference).then(|| TableSpec {
+            y: x.iter().map(|x| (-0.5 * x * x).exp()).collect(),
+            x,
+            extrapolate: false,
+        })
+    }
+
     fn single_node_graph(model_type: ModelTypeStr) -> FitGraphSpec {
         let mut parameters = HashMap::new();
         match &model_type {
@@ -143,19 +260,50 @@ mod tests {
                 parameters.insert("amplitude".into(), make_param(1.0, true));
             }
         }
+        let table = table_of(&model_type);
         FitGraphSpec {
+            relations: Default::default(),
+            operators: Default::default(),
+            parameters: Default::default(),
+            derived: Default::default(),
             schema_version: "0.1".into(),
             nodes: vec![ModelNodeSpec {
+                shared: Default::default(),
                 id: "n0".into(),
                 model_type,
-                parameters,
+                parameters: parameters.into_iter().collect(),
                 dataset_index: None,
+                table,
             }],
             expr_edges: vec![],
         }
     }
 
-    // ── R1a: is_separable returns true for a pure-Gaussian graph ─────────────
+    // ── has_finite_bound: every role of a free parameter counts ──────────────
+
+    #[test]
+    fn has_finite_bound_counts_every_free_parameter_and_no_fixed_one() {
+        let graph = single_node_graph(ModelTypeStr::Gaussian);
+        assert!(!has_finite_bound(&graph), "an unbounded graph");
+        for name in ["amplitude", "center", "sigma"] {
+            for (min, max) in [(0.0, f64::INFINITY), (f64::NEG_INFINITY, 1.5)] {
+                let mut g = single_node_graph(ModelTypeStr::Gaussian);
+                let p = g.nodes[0].parameters.get_mut(name).expect("param");
+                p.min = min;
+                p.max = max;
+                assert!(has_finite_bound(&g), "{name} in [{min}, {max}]");
+                g.nodes[0].parameters.get_mut(name).expect("param").vary = false;
+                assert!(!has_finite_bound(&g), "fixed {name} in [{min}, {max}]");
+            }
+        }
+        let mut g = single_node_graph(ModelTypeStr::Linear);
+        let mut slope = make_param(0.1, true);
+        slope.min = -1.0;
+        g.nodes[0].parameters.insert("slope".into(), slope);
+        assert!(has_finite_bound(&g), "a bounded background coefficient");
+    }
+
+    // ── is_separable returns true for a pure-Gaussian graph ──────────────────
 
     #[test]
     fn is_separable_true_for_gaussian() {
@@ -166,54 +314,18 @@ mod tests {
         );
     }
 
-    // ── R1a variant: all SEPARABLE_MODEL_TYPES return true ───────────────────
-
-    #[test]
-    fn is_separable_true_for_all_declared_separable_types() {
-        for &type_str in SEPARABLE_MODEL_TYPES {
-            // Reconstruct a graph from the wire string via the ModelTypeStr list.
-            // We use serde_json to deserialise so we don't need to enumerate manually.
-            let json = format!("\"{}\"", type_str);
-            let model_type: ModelTypeStr = serde_json::from_str(&json).unwrap_or_else(|_| {
-                panic!("Could not deserialise ModelTypeStr from SEPARABLE_MODEL_TYPES entry: {type_str}")
-            });
-            let graph = single_node_graph(model_type);
-            assert!(
-                is_separable(&graph),
-                "is_separable should return true for SEPARABLE_MODEL_TYPES entry: {type_str}"
-            );
-        }
-    }
-
-    // ── R1b: is_separable returns false for a non-separable model ────────────
+    // ── is_separable returns false for a non-separable model ────────────
 
     #[test]
     fn is_separable_false_for_true_voigt() {
         let graph = single_node_graph(ModelTypeStr::TrueVoigt);
         assert!(
             !is_separable(&graph),
-            "true_voigt is not in SEPARABLE_MODEL_TYPES and must return false"
+            "true_voigt offers no linear parameter"
         );
     }
 
-    // ── R1b variant: INVARIANT_MODEL_TYPES are separable ─────────────────────
-
-    #[test]
-    fn is_separable_true_for_invariant_types() {
-        for &type_str in INVARIANT_MODEL_TYPES {
-            let json = format!("\"{}\"", type_str);
-            let model_type: ModelTypeStr = serde_json::from_str(&json).unwrap_or_else(|_| {
-                panic!("Could not deserialise ModelTypeStr from INVARIANT_MODEL_TYPES entry: {type_str}")
-            });
-            let graph = single_node_graph(model_type);
-            assert!(
-                is_separable(&graph),
-                "is_separable should return true for INVARIANT_MODEL_TYPES entry: {type_str}"
-            );
-        }
-    }
-
-    // ── R1b variant: mixed separable+non-separable graph is non-separable ────
+    // ── Mixed separable+non-separable graph is non-separable ────
 
     #[test]
     fn is_separable_false_for_mixed_graph() {
@@ -225,10 +337,12 @@ mod tests {
         params.insert("sigma".into(), make_param(1.0, true));
         params.insert("gamma".into(), make_param(1.0, true));
         graph.nodes.push(ModelNodeSpec {
+            shared: Default::default(),
             id: "tv0".into(),
             model_type: ModelTypeStr::TrueVoigt,
-            parameters: params,
+            parameters: params.into_iter().collect(),
             dataset_index: None,
+            table: None,
         });
         assert!(
             !is_separable(&graph),
@@ -236,30 +350,40 @@ mod tests {
         );
     }
 
-    // ── R2: every ModelTypeStr variant is classified in one of three buckets ─
-    //
-    // This test enumerates ALL ModelTypeStr variants exhaustively and asserts
-    // each is either in SEPARABLE_MODEL_TYPES, in INVARIANT_MODEL_TYPES, or
-    // explicitly in the NON_VARPRO allow-list below.  Any newly-added variant
-    // that is not placed in one of the three buckets fails the test, preventing
-    // silent VarPro-miss (the model would forever be routed to the general solver
-    // without the developer noticing).
-    //
-    // Mirror of `model_type_as_str_matches_serde_wire_for_every_variant` in
-    // spectrafit-types (which tests the serde↔as_str parity); this test adds
-    // the VarPro-eligibility layer.
+    // ── every kernel either offers linear parameters or is listed with a reason ─
+
+    /// The kernels that offer linear parameters, and which; every other one is listed with the reason
+    /// why not. A new kernel is in neither list and fails, so nobody routes it
+    /// away from variable projection without noticing.
     #[test]
-    fn model_type_str_varpro_parity_guard() {
-        // Variants that are intentionally absent from SEPARABLE/INVARIANT lists.
-        // Each exclusion must be explained.
-        //
-        // Non-VarPro: these models cannot be expressed as amplitude × shape(α)
-        // because their formulas are non-separable (multiple amplitude-like roles,
-        // asymmetric integrals, etc.), or they live in multi-dimensional space.
+    fn every_kernel_is_offered_or_left_out_for_a_reason() {
+        let offered: &[(&str, &[&str])] = &[
+            ("gaussian", &["amplitude"]),
+            ("lorentzian", &["amplitude"]),
+            ("voigt", &["amplitude"]),
+            ("arctan_step", &["amplitude"]),
+            ("tanh_step", &["amplitude"]),
+            ("erfc_step", &["amplitude"]),
+            ("pseudo_voigt", &["amplitude"]),
+            ("fano", &["amplitude"]),
+            ("constant", &["c"]),
+            ("linear", &["slope", "intercept"]),
+            ("polynomial2", &["c0", "c1", "c2"]),
+            ("irf_exp", &["amplitude"]),
+            // Without parameters the node has one species.
+            ("kinetic_species", &["amplitude_0"]),
+            // Without parameters the node has the smallest series and spline.
+            ("chebyshev", &["c0"]),
+            ("bspline", &["c0", "c1", "c2", "c3"]),
+            ("reference", &["amplitude"]),
+        ];
         let non_varpro: &[&str] = &[
             // --- N-D kernels: no 1-D VarPro basis-column concept applies ----------
             "gaussian2d",
             "gaussian_nd", // parametric N-D Gaussian; multi-dimensional, like gaussian2d
+            "gaussian2d_corr", // two coordinates, like gaussian2d
+            "kinetic_ode", // a curve of a solver, which every step of the projection would solve anew
+            "poly2d", // two coordinates; linear in every coefficient, so a joint solver takes one step
             // --- Quadratic has no amplitude as a pure linear scaler ---------------
             "quadratic",
             // --- Non-separable asymmetric/complex lineshapes ----------------------
@@ -282,53 +406,74 @@ mod tests {
             "kww",                // stretched-exponential; beta exponent non-separable
             "rational_cubic", // 4 independent linear numerator coeffs (a0..a3), no single amplitude
             "exp_over_linear", // lin_const/lin_slope both reshape the curve, not just scale it
-            // --- Separable-ELIGIBLE but not (yet) VarPro-enrolled -----------------
-            // These four have `amplitude` as a single linear scaler × shape(α), so
-            // they COULD join SEPARABLE_MODEL_TYPES. They are intentionally left on
-            // the general-LM path for now: enrolling them flips solver routing and
-            // shifts benchmark numbers, so it is a deliberate, benchmarked change —
-            // not a guard-coverage fix. Listed here (honestly: deferred, not
-            // "non-separable") so the parity guard covers all VARIANT_COUNT variants.
-            "saturating_exponential", // BoxBOD: amplitude·(1−exp(−rate·x)) — eligible, deferred
-            "power_saturation",       // Misra1b: amplitude·(1−(1+rate·x/2)^−2) — eligible, deferred
-            "power_law_offset", // Bennett5: amplitude·(offset+x)^(−1/shape) — eligible, deferred
-            "mgh09_rational",   // MGH09: amplitude·rational(x;α) — eligible, deferred
-            "generalised_logistic", // Rat43: amplitude/(1+exp(shift-rate·x))^(1/shape) — eligible, deferred
+            // --- Separable, but not offered to VarPro ------------------------------
+            // These have `amplitude` as a single linear scaler × shape(α), so
+            // they could be offered. They are not, since that would change which
+            // solver `auto` picks for them.
+            "saturating_exponential", // BoxBOD: amplitude·(1−exp(−rate·x))
+            "power_saturation",       // Misra1b: amplitude·(1−(1+rate·x/2)^−2)
+            "power_law_offset",       // Bennett5: amplitude·(offset+x)^(−1/shape)
+            "mgh09_rational",         // MGH09: amplitude·rational(x;α)
+            "generalised_logistic",   // Rat43: amplitude/(1+exp(shift-rate·x))^(1/shape)
+            "pci_approx",             // amplitude·shape
+            "exp_conv_exp",           // amplitude·shape
+            "exp_gaussian_left",      // amplitude·shape
+            "exp_conv_exp_step",      // amplitude·shape
+            "exp_gaussian_step",      // amplitude·shape
+            "hill",                   // amplitude·shape
+            "logarithmic",            // amplitude·shape
+            "sinusoid",               // amplitude·shape
         ];
 
-        // Iterate the manifest source of truth directly — `ModelTypeStr::ALL`
-        // (generated by `model_manifest!` in spectrafit-types). There is no
-        // hand-maintained variant list here to drift: a new manifest row is
-        // automatically classified-or-fails below, which is the exact silent
-        // drift this guard exists to prevent (it itself once suffered it —
-        // 4 NIST kernels went unchecked behind a stale hand-list).
         for variant in ModelTypeStr::ALL {
             let wire = variant.as_str();
-            let in_separable = SEPARABLE_MODEL_TYPES.contains(&wire);
-            let in_invariant = INVARIANT_MODEL_TYPES.contains(&wire);
-            let in_non_varpro = non_varpro.contains(&wire);
-
-            assert!(
-                in_separable || in_invariant || in_non_varpro,
-                "ModelTypeStr variant {:?} (wire=\"{}\") is not classified in \
-                SEPARABLE_MODEL_TYPES, INVARIANT_MODEL_TYPES, or the NON_VARPRO \
-                allow-list. Add it to one of the three buckets and explain why.",
-                variant,
-                wire
-            );
-
-            // Mutual exclusion: a variant must not appear in two buckets.
-            let bucket_count = [in_separable, in_invariant, in_non_varpro]
-                .iter()
-                .filter(|&&b| b)
-                .count();
+            let got = linear_parameters(&single_node_graph(variant.clone()).nodes[0]);
+            let expected = offered.iter().find(|(kind, _)| *kind == wire);
             assert_eq!(
-                bucket_count, 1,
-                "ModelTypeStr variant {:?} (wire=\"{}\") appears in more than one \
-                classification bucket (separable={}, invariant={}, non_varpro={}). \
-                Each variant must belong to exactly one bucket.",
-                variant, wire, in_separable, in_invariant, in_non_varpro
+                expected.is_none(),
+                non_varpro.contains(&wire),
+                "{wire} belongs in exactly one of the two lists"
             );
+            let expected = expected.map(|(_, names)| names.iter().map(ToString::to_string));
+            assert_eq!(got, expected.map(Iterator::collect), "{wire}");
+        }
+    }
+
+    /// The curve is the sum of the linear parameters times their columns, without a further
+    /// term: what the projection assumes of every kernel that offers columns.
+    #[test]
+    fn an_offered_kernel_is_the_sum_of_its_columns() {
+        for variant in ModelTypeStr::ALL {
+            let node = &single_node_graph(variant.clone()).nodes[0];
+            let kernel = spectrafit_graph::node_kernel(node).expect("a kernel");
+            let Some(linear) = kernel.varpro_columns() else {
+                continue;
+            };
+            // Any values with positive widths; the linear ones differ from each other.
+            let n = kernel.param_names().len();
+            let params: Vec<f64> = (0..n).map(|i| 0.7 + 0.31 * i as f64).collect();
+            for x in [-3.0, -0.4, 0.0, 1.1, 2.6] {
+                let unit = |one: usize| {
+                    let mut p = params.clone();
+                    for &i in &linear {
+                        p[i] = f64::from(i == one);
+                    }
+                    kernel.eval(&[x], &p)
+                };
+                let sum: f64 = linear.iter().map(|&i| params[i] * unit(i)).sum();
+                let curve = kernel.eval(&[x], &params);
+                assert!(
+                    (sum - curve).abs() <= 1e-14 * curve.abs().max(1.0),
+                    "{variant:?}"
+                );
+                // The derivative over a linear parameter is its column, to the last bit.
+                let slopes = kernel.jacobian(&[x], &params);
+                for &i in &linear {
+                    assert_eq!(slopes[i], unit(i), "{variant:?}, parameter {i} at {x}");
+                }
+            }
+            let reach = kernel.linear_reach(&params, &[-3.0, 2.6]);
+            assert!(linear.iter().all(|&i| reach[i].is_some()), "{variant:?}");
         }
     }
 }

@@ -1,5 +1,5 @@
 """PyO3 binding-coverage tests for the remaining uncovered branches in
-``crates/spectrafit-core/src/lib.rs`` (Task #85 binding-coverage follow-up).
+``crates/spectrafit-core/src/lib.rs``.
 
 ``test_core_error_paths.py`` already exercises most of the explicit
 validation branches; this file targets the handful that were still
@@ -25,12 +25,10 @@ through ``fit_arrays``/``fit_arrays_numpy`` in ``test_binding_array_paths.py``
 instead ("array/shape/transpose/split paths" scope) — they are not repeated
 here to avoid two files asserting the same Rust lines.
 
-The Rust-panic branch inside ``guard`` (L74-82) is intentionally NOT
-exercised here: see ``test_panic_boundary.py``'s
-``test_fit_arrays_maps_a_rust_panic_to_valueerror`` (skipped, with a
-recorded reasoning) for why no legitimate Python-reachable panic input is
-currently known. That analysis was re-verified while writing this file (see
-open_issues in the accompanying report) and still holds.
+The Rust-panic branch inside ``guard`` is not exercised here: it is covered
+by ``test_panic_boundary.py``'s
+``test_fit_arrays_maps_a_rust_panic_to_internal_error``, which drives a real
+panic through ``fit_arrays``.
 """
 
 from __future__ import annotations
@@ -200,6 +198,6 @@ def test_fit_json_boundary_success_path_serialises_result() -> None:
     result = _core.fit(graph_j, data_j, options_j)
 
     decoded = json.loads(result)
-    assert decoded["schema_version"] == "0.1"
+    assert decoded["schema_version"] == "0.2"
     assert decoded["success"] is True
     assert set(decoded["parameters"]) == {"g.amplitude", "g.center", "g.sigma"}

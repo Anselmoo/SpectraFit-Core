@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute a SpectraFit-Core graph JSON file with lmfit (#93).
+"""Execute a SpectraFit-Core graph JSON file with lmfit.
 
 A ``FitGraph`` serialized to JSON (``FitGraph.model_dump_json()``, schema in
 ``python/spectrafit_core/graph.schema.json``) is read as plain JSON, without importing
@@ -44,13 +44,13 @@ from lmfit import lineshapes as ls
 from pydantic import BaseModel, ConfigDict
 from scipy.special import gamma as gamma_fn
 
-SCHEMA_VERSIONS = ("0.1",)
+SCHEMA_VERSIONS = ("0.1", "0.2")
 SEP = "__"
 S2PI = math.sqrt(2.0 * math.pi)
 SQRT2 = math.sqrt(2.0)
 
 GRAPH_KEYS = frozenset({"schema_version", "nodes", "expr_edges"})
-NODE_KEYS = frozenset({"id", "model_type", "parameters", "dataset_index"})
+NODE_KEYS = frozenset({"id", "model_type", "parameters", "dataset_index", "table"})
 PARAM_KEYS = frozenset({"value", "min", "max", "vary", "expr", "scale"})
 EDGE_KEYS = frozenset({"target_node", "target_param", "expression"})
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -87,6 +87,11 @@ def linear(x, slope=1.0, intercept=0.0):
 def quadratic(x, amplitude=1.0, center=0.0, offset=0.0):
     """Engine $A (x - c)^2 + o$; lmfit ``parabolic`` with $a = A$, $b = -2Ac$, $c = Ac^2 + o$."""
     return ls.parabolic(x, amplitude, -2.0 * amplitude * center, amplitude * center**2 + offset)
+
+
+def polynomial2(x, c0=0.0, c1=0.0, c2=0.0, x0=0.0):
+    """Engine $c_0 + c_1 u + c_2 u^2$, $u = x - x_0$; lmfit ``parabolic`` of the shifted axis."""
+    return ls.parabolic(x - x0, c2, c1, c0)
 
 
 def gaussian(x, amplitude=1.0, center=0.0, sigma=1.0):
@@ -162,6 +167,16 @@ def exp_gaussian(x, amplitude=1.0, center=0.0, sigma=1.0, gamma=1.0):
     return ls.expgaussian(x, amplitude, center, sigma, gamma)
 
 
+def exp_gaussian_left(x, amplitude=1.0, center=0.0, sigma=1.0, gamma=1.0):
+    """Mirror image of ``exp_gaussian``; lmfit ``expgaussian`` of ``-x`` at ``-center``."""
+    return ls.expgaussian(-x, amplitude, -center, sigma, gamma)
+
+
+def sinusoid(x, amplitude=1.0, omega=1.0, phase=0.0):
+    """Identical to lmfit ``sine`` (``frequency`` is the angular one there too)."""
+    return ls.sine(x, amplitude, omega, phase)
+
+
 def doniach_sunjic(x, amplitude=1.0, center=0.0, sigma=1.0, gamma=0.0):
     r"""Engine folds $\sigma^{\gamma-1}$ into $A$; lmfit ``doniach`` with $A\sigma^{1-\gamma}$."""
     return ls.doniach(x, amplitude * sigma ** (1.0 - gamma), center, sigma, gamma)
@@ -202,6 +217,7 @@ _KERNEL_FUNCS = (
     constant,
     linear,
     quadratic,
+    polynomial2,
     gaussian,
     lorentzian,
     voigt,
@@ -215,6 +231,8 @@ _KERNEL_FUNCS = (
     saturating_exponential,
     skewed_gaussian,
     exp_gaussian,
+    exp_gaussian_left,
+    sinusoid,
     doniach_sunjic,
     pearson7,
     moffat,
@@ -226,10 +244,18 @@ KERNELS: dict[str, Kernel] = {
 }
 K = SimpleNamespace(**{name: k.func for name, k in KERNELS.items()})
 
+MODEL_CONSTANTS: dict[str, tuple[str, ...]] = {"polynomial2": ("x0",)}
+"""Parameters the engine refuses to vary or tie."""
+
 _NO_SHAPE = "no lmfit lineshape of this form"
 UNMAPPED: dict[str, str] = {
     "gaussian2d": "n-D coordinates; the translation is 1-D",
+    "gaussian2d_corr": "n-D coordinates; the translation is 1-D",
+    "poly2d": "n-D coordinates; the translation is 1-D",
     "gaussian_nd": "n-D coordinates; the translation is 1-D",
+    "reference": "a tabulated curve; lmfit has no lineshape of a table",
+    "chebyshev": "its number of terms varies; lmfit has no lineshape of a series",
+    "bspline": "its number of knots varies; lmfit has a SplineModel in another basis",
     "true_voigt": "the engine normalises to peak height (divides by Re w(z0), a function of "
     "sigma and gamma), lmfit voigt is area-normalised (amplitude / (sigma sqrt(2 pi)))",
     "log_normal": "lmfit lognormal carries a 1/x normalisation and a log-space centre",
@@ -246,6 +272,15 @@ UNMAPPED: dict[str, str] = {
     "rational_cubic": _NO_SHAPE,
     "generalised_logistic": _NO_SHAPE,
     "exp_over_linear": _NO_SHAPE,
+    "pci_approx": _NO_SHAPE,
+    "exp_conv_exp": _NO_SHAPE,
+    "exp_conv_exp_step": _NO_SHAPE,
+    "exp_gaussian_step": _NO_SHAPE,
+    "irf_exp": _NO_SHAPE,
+    "kinetic_ode": "its curve is the solution of rate equations",
+    "kinetic_species": "its scheme is stated by the node",
+    "hill": _NO_SHAPE,
+    "logarithmic": _NO_SHAPE,
 }
 
 
@@ -265,6 +300,9 @@ _OPS = "+-*/()."
 # Rust ``char::is_whitespace`` is the Unicode White_Space property; Python's
 # ``str.isspace`` additionally accepts the information separators U+001C to U+001F.
 _NOT_RUST_WS = frozenset("\x1c\x1d\x1e\x1f")
+# The limits of the engine for one expression: its tokens, and the parentheses and signs open at once.
+_MAX_TOKENS = 2000
+_MAX_NESTING = 100
 
 
 def _is_ascii_digit(ch: str) -> bool:
@@ -316,6 +354,17 @@ class _Parser:
     def __init__(self, tokens: list[tuple[str, Any]]) -> None:
         self.tokens = tokens
         self.pos = 0
+        self.nesting = 0
+
+    def nested(self, parse: Callable[[], tuple]) -> tuple:
+        """Parse what follows a parenthesis or a sign, one level deeper."""
+        self.nesting += 1
+        if self.nesting > _MAX_NESTING:
+            msg = f"more than {_MAX_NESTING} nested parentheses or signs"
+            raise TranslationError(msg)
+        inner = parse()
+        self.nesting -= 1
+        return inner
 
     def peek(self) -> str | None:
         return self.tokens[self.pos][0] if self.pos < len(self.tokens) else None
@@ -346,9 +395,9 @@ class _Parser:
             case "num":
                 return ("num", value)
             case "-":
-                return ("neg", self.factor())
+                return ("neg", self.nested(self.factor))
             case "(":
-                inner = self.expr()
+                inner = self.nested(self.expr)
                 if self.take()[0] != ")":
                     msg = "expected ')'"
                     raise TranslationError(msg)
@@ -372,6 +421,9 @@ def parse_expression(src: str) -> tuple:
     tokens = _tokenize(src)
     if not tokens:
         msg = "empty expression"
+        raise TranslationError(msg)
+    if len(tokens) > _MAX_TOKENS:
+        msg = f"the expression has {len(tokens)} tokens, more than {_MAX_TOKENS}"
         raise TranslationError(msg)
     parser = _Parser(tokens)
     tree = parser.expr()
@@ -465,7 +517,11 @@ def _bound(value: object, default: float, where: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         msg = f"{where} must be a number or null, got {value!r}"
         raise TranslationError(msg)
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError:
+        msg = f"{where} is too large for a floating-point number"
+        raise TranslationError(msg) from None
 
 
 def _num(value: float) -> str:
@@ -508,6 +564,9 @@ def _nodes(graph: dict) -> list[dict]:
             raise TranslationError(msg)
         if kind in UNMAPPED:
             msg = f"node {nid!r}: kernel {kind!r} has no lmfit counterpart ({UNMAPPED[kind]})"
+            raise TranslationError(msg)
+        if "table" in node:
+            msg = f"node {nid!r}: a {kind!r} takes no table"
             raise TranslationError(msg)
         if kind not in KERNELS:
             msg = f"node {nid!r}: unknown kernel {kind!r}"
@@ -569,21 +628,23 @@ def _ties(graph: dict, nodes: list[dict], known: set[str]) -> dict[str, tuple[st
 
 
 def _check_acyclic(ties: dict[str, tuple[str, tuple]]) -> None:
-    state: dict[str, int] = {}
-
-    def visit(key: str) -> None:
-        if state.get(key) == 2 or key not in ties:
-            return
-        if state.get(key) == 1:
-            msg = f"expression cycle through {key}"
-            raise TranslationError(msg)
-        state[key] = 1
-        for ref in references(ties[key][1]):
-            visit(ref)
-        state[key] = 2
-
-    for key in ties:
-        visit(key)
+    """Refuse a cycle between ties; the search is a loop, so a long chain is no problem."""
+    done: set[str] = set()
+    for start in ties:
+        # The keys from ``start`` to the current one, each with its unvisited references.
+        path = {} if start in done else {start: iter(references(ties[start][1]))}
+        while path:
+            key = next(reversed(path))
+            for ref in path[key]:
+                if ref in path:
+                    msg = f"expression cycle through {ref}"
+                    raise TranslationError(msg)
+                if ref in ties and ref not in done:
+                    path[ref] = iter(references(ties[ref][1]))
+                    break
+            else:
+                done.add(key)
+                path.popitem()
 
 
 def lmfit_source(graph: Mapping[str, Any]) -> tuple[str, dict[str, str], list[str]]:
@@ -610,6 +671,12 @@ def lmfit_source(graph: Mapping[str, Any]) -> tuple[str, dict[str, str], list[st
                 raise TranslationError(msg)
             names[key] = name
     ties = _ties(graph, nodes, set(names))
+    for node in nodes:
+        for pname in MODEL_CONSTANTS.get(node["model_type"], ()):
+            key = f"{node['id']}.{pname}"
+            if key in ties or node["parameters"][pname].get("vary", True) is not False:
+                msg = f"{key} is a constant of the model and must be fixed (vary false, no tie)"
+                raise TranslationError(msg)
 
     notes: list[str] = []
     lines = [
@@ -628,9 +695,13 @@ def lmfit_source(graph: Mapping[str, Any]) -> tuple[str, dict[str, str], list[st
             spec = node["parameters"][pname]
             lo = _bound(spec.get("min"), -math.inf, f"{key}.min")
             hi = _bound(spec.get("max"), math.inf, f"{key}.max")
-            if spec.get("scale") is not None:
+            scale = spec.get("scale")
+            if scale is not None and not 0.0 < _bound(scale, math.nan, f"{key}.scale") < math.inf:
+                msg = f"{key}.scale must be positive and finite, got {scale!r}"
+                raise TranslationError(msg)
+            if scale is not None:
                 notes.append(
-                    f"{key}: scale={spec['scale']} is a conditioning factor of the "
+                    f"{key}: scale={scale} is a conditioning factor of the "
                     "SpectraFit-Core solver, not part of the model; lmfit has no counterpart",
                 )
             if key in ties:
@@ -676,9 +747,20 @@ def execute_source(source: str) -> tuple[lmfit.Model, lmfit.Parameters]:
 
 
 def translate(graph: Mapping[str, Any]) -> Translation:
-    """Translate a parsed graph JSON object into an lmfit model and parameters."""
-    source, names, notes = lmfit_source(graph)
-    model, params = execute_source(source)
+    """Translate a parsed graph JSON object into an lmfit model and parameters.
+
+    Raises:
+        TranslationError: If the graph has something lmfit cannot carry. That includes an
+            expression with some hundred terms, though the engine takes up to 1000, and a graph
+            with more than about a thousand nodes: a sum is a tree as deep as it is long, and
+            Python and lmfit descend into it by recursion.
+    """
+    try:
+        source, names, notes = lmfit_source(graph)
+        model, params = execute_source(source)
+    except RecursionError:
+        msg = "too many nodes, or too many terms in an expression, for the recursion of Python and lmfit"
+        raise TranslationError(msg) from None
     return Translation(model=model, params=params, source=source, names=names, notes=notes)
 
 
@@ -687,10 +769,24 @@ def _reject_constant(token: str) -> float:
     raise TranslationError(msg)
 
 
+def _integer(token: str) -> int:
+    """Read a JSON integer; Python itself refuses one of more than 4300 digits."""
+    try:
+        return int(token)
+    except ValueError:
+        msg = f"an integer of {len(token)} digits is too large for a floating-point number"
+        raise TranslationError(msg) from None
+
+
 def translate_file(path: str | Path) -> Translation:
     """Read a graph JSON file and translate it (see :func:`translate`)."""
     text = Path(path).read_text(encoding="utf-8")
-    return translate(json.loads(text, parse_constant=_reject_constant))
+    try:
+        graph = json.loads(text, parse_constant=_reject_constant, parse_int=_integer)
+    except RecursionError:
+        msg = "the JSON is nested too deeply for a graph"
+        raise TranslationError(msg) from None
+    return translate(graph)
 
 
 def main(argv: list[str] | None = None) -> int:

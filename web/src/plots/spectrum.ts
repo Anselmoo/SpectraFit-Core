@@ -47,7 +47,7 @@ export function spectrumPlot(
  * Residuals strip — small horizontal strip below the spectrum overlay.
  * Empty-safe: renders a baseline rule even with no rows.
  */
-/* Ive: residual strip height — content-derived, readable (was crushed) */
+/* Residual strip height — content-derived, readable (was crushed) */
 const RESIDUAL_HEIGHT = 120;
 
 export function residualPlot(

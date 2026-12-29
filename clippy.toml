@@ -1,0 +1,15 @@
+# Clippy configuration for the workspace.
+
+# The seven input structs derive with `#[serde(remote = "Self")]`, which leaves the
+# derived code as an inherent `T::deserialize` that still reads a positional JSON
+# array. Only the trait impl written by `object_only!` refuses arrays, so every
+# caller must go through the trait.
+disallowed-methods = [
+    { path = "spectrafit_types::types::ParameterSpec::deserialize", reason = "reads a positional array; decode through `<ParameterSpec as serde::Deserialize>::deserialize` or `serde_json::from_*`" },
+    { path = "spectrafit_types::types::ModelNodeSpec::deserialize", reason = "reads a positional array; decode through `<ModelNodeSpec as serde::Deserialize>::deserialize` or `serde_json::from_*`" },
+    { path = "spectrafit_types::types::TableSpec::deserialize", reason = "reads a positional array; decode through `<TableSpec as serde::Deserialize>::deserialize` or `serde_json::from_*`" },
+    { path = "spectrafit_types::types::ExprEdge::deserialize", reason = "reads a positional array; decode through `<ExprEdge as serde::Deserialize>::deserialize` or `serde_json::from_*`" },
+    { path = "spectrafit_types::types::FitGraphSpec::deserialize", reason = "reads a positional array; decode through `<FitGraphSpec as serde::Deserialize>::deserialize` or `serde_json::from_*`" },
+    { path = "spectrafit_types::types::MeasurementSpec::deserialize", reason = "reads a positional array; decode through `<MeasurementSpec as serde::Deserialize>::deserialize` or `serde_json::from_*`" },
+    { path = "spectrafit_types::types::FitOptionsSpec::deserialize", reason = "reads a positional array; decode through `<FitOptionsSpec as serde::Deserialize>::deserialize` or `serde_json::from_*`" },
+]

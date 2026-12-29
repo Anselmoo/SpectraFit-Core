@@ -1,4 +1,4 @@
-"""The shipped graph JSON Schema matches ``FitGraph.model_json_schema()`` (#93).
+"""The shipped graph JSON Schema matches ``FitGraph.model_json_schema()``.
 
 ``python/spectrafit_core/graph.schema.json`` is written by
 ``scripts/export_graph_schema.py``. A change to ``FitGraph``, ``ModelNodeSpec``,

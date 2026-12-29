@@ -1,4 +1,4 @@
-"""Task 5.6 — RUNG_5 now requires the inferential wires W10 ∧ W11.
+"""RUNG_5 now requires the inferential wires W10 ∧ W11.
 
 RUNG_5 was previously gated on W8 (NIST StRD) alone.  After this cycle it
 additionally requires W10 (σ-calibration) and W11 (speed inference) to pass.

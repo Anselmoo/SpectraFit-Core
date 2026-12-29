@@ -66,6 +66,10 @@ as an independent oracle and run as part of `poe docs_build`. Without it a
 docs-only sync — which is what both CI docs jobs and `poe docs_build` actually
 run — hits `ModuleNotFoundError: lmfit` mid-build.
 
+`test-oracles` holds programs that a test compares numbers with and nothing else uses. `pybaselines` is pinned to one
+version, because the baselines are compared with its defaults and its rule for the end of a fit. `dev` includes the group, so every
+job that runs the tests has it. It must never be a dependency of the package.
+
 Notes on individual `dev` entries:
 
 - **`pytest-cov`** covers Python-side branches. The Rust-side `llvm-cov` merge
@@ -105,7 +109,7 @@ module already built; a source install needs a Rust toolchain.
 `rrt` supports multi-component versioning: several `[[tool.rrt.version_groups]]`,
 each with its own targets, changelog and release branch, bumped independently.
 This repository has three plausible components — the Python package, the
-eleven-crate Rust workspace, the web dashboard — so the option is real and was
+twelve-crate Rust workspace, the web dashboard — so the option is real and was
 considered.
 
 It is rejected because those three do not release independently. They ship as
@@ -151,13 +155,17 @@ PEP 440 style, or `rrt bump` breaks again the moment it is written.
 | `CITATION.cff` | pattern | machine-read citation metadata |
 | `codemeta.json` | pattern | machine-read citation metadata |
 | `web/package.json` | `kind = "package_json"` | the dashboard's surfaced version |
-| 5 × "Status: beta (VERSION)" | pattern | live user-facing status text |
+
+The sentences on the status in `README.md`, `LIMITATIONS.md`, `docs/index.md` and
+`docs/getting-started/installation.md` are no targets: for a pre-release they name two versions, in the
+spelling of `pip`, which the release tool does not write. `tests/meta/test_status_texts.py` fails until they fit
+the version.
 
 **The Rust workspace** was previously untracked, which is exactly why the three
 ecosystems drifted: `rrt bump` moved the Python side and left the crates behind.
 It uses `section`/`field` rather than `kind = "cargo_toml"` because that kind
 targets a plain `[package].version`, and this is a *virtual* workspace root whose
-version lives under `[workspace.package]` and is inherited by all eleven member
+version lives under `[workspace.package]` and is inherited by all twelve member
 crates via `version = { workspace = true }`. One target therefore pins the whole
 tree. This is the same shape `rrt`'s own autodetect emits for a workspace root.
 
@@ -179,16 +187,10 @@ publication-readiness checklist flags its absence; that flag is wrong for this
 file, and inventing a version to satisfy it would add a number nothing consumes
 and everything could drift from.
 
-**The five status claims** — the README status line, the docs hero badge and
-announce banner, `LIMITATIONS.md`'s beta disclosure and the installation-guide
-blurb — are live user-facing text. None were tracked, so `rrt bump` would have
-left them claiming an old version after a real bump.
-
-Deliberately not tracked: `CHANGELOG.md` (a historical per-release record that
+Also not tracked: `CHANGELOG.md` (a historical per-release record that
 must never be rewritten), `tests/meta/test_version_beta.py` (an intentional
 manual regression guard against an accidental alpha revert, not a live claim),
-`.claude/docs/**` (frozen point-in-time snapshots), `uv.lock`
-(auto-synced by `uv lock`), and the installation guide's two illustrative
+`uv.lock` (auto-synced by `uv lock`), and the installation guide's two illustrative
 CLI-transcript lines (static example output, not a status assertion).
 
 ### Folder contract
@@ -232,12 +234,16 @@ on `(job, ref)`. Adding a new cross-pipeline fetch means adding an entry, or
 It means the feature landed and the stale marker is hiding the test, leaving zero
 regression protection.
 
-`addopts = "-m 'not slow'"`: the default run excludes `slow` tests. The
+`addopts = "-m 'not slow and not bench'"`: the default run excludes `slow` and
+`bench` tests. The
 full-history `results.json` round-trip is ~46 MB per run on disk and OOM-kills
-the suite. Opt in on an ample-RAM machine with `pytest -m slow`.
+the suite. Opt in on an ample-RAM machine with `pytest -m slow`. A `bench` test
+measures a speed-up, which a loaded machine cannot show; run it on a quiet host with
+`pytest -m bench`.
 
-Markers: `speedboat` (performance assertions that go red on regression) and
-`slow` (end-to-end checks against the real latest benchmark run).
+Markers: `speedboat` (performance assertions that go red on regression),
+`slow` (end-to-end checks against the real latest benchmark run) and `bench`
+(speed-up measurements).
 
 ---
 
@@ -277,8 +283,8 @@ core import still errors. The lighter optional dependencies are installed via
 
 Every rule below was verified live against **ty 0.0.65** with
 `ty check -c 'rules.<name>="warn"'` before landing, and each is advisory rather
-than an error because ty is still pre-1.0. All of them are still recognized by
-**ty 0.0.84**: an unknown name in `[tool.ty.rules]` raises an `unknown-rule`
+than an error because ty was not at 1.0 then. **ty 1.5.0** knows all of them, one
+under its new name `unused-coroutine`: an unknown name in `[tool.ty.rules]` raises an `unknown-rule`
 warning, and a plain `uv run ty check` raises none.
 
 From Astral's own "coming from mypy/pyright" guide, both pure future-guards:
@@ -292,7 +298,7 @@ Additional rules, each at zero diagnostics once enabled:
 | rule | why it matters here |
 |---|---|
 | `pydantic-discarded-extra-argument` | a `BaseModel(...)` call with a typo'd kwarg silently swallowed: a real silent-data-loss class in a Pydantic-first codebase |
-| `unused-awaitable` | only `oracles/api.py` is async; a missed `await` returns a coroutine silently |
+| `unused-coroutine` | only `oracles/api.py` is async; a missed `await` returns a coroutine silently |
 | `possibly-missing-attribute` | typo'd or renamed attribute access surfacing only at runtime |
 | `possibly-missing-import` | the same class for module-level imports and re-exports |
 | `unsupported-dynamic-base` | a class base ty cannot resolve statically, rare in a `BaseModel`-first codebase |
@@ -434,6 +440,12 @@ integrity check of the vendored web assets (mermaid, KaTeX, GLightbox), hash-onl
 by default so the lint gate stays network-free — so a contributor can catch most
 of what GitLab would catch without the runner round-trip.
 
+`lint_ci` also runs `poe stubtest`, which imports the compiled extension and
+compares it with `_core.pyi` through mypy's `stubtest`. `lint:python` has no
+extension, so CI runs that check in `test:python:pytest` and `lint:stubtest`
+(GitLab) and in `test-matrix` (GitHub). mypy is pinned for this check alone; `ty` stays the type
+checker. The allowlist `scripts/stubtest_allowlist.txt` is empty and stays so.
+
 It is **not** byte-for-byte, and the gap is worth knowing: `lint:python` also
 runs `poe audit_latex`, then `rrt tree --root . --max-depth 2 --snapshot` and
 `scripts/render_architecture_tree.py` followed by a
@@ -484,13 +496,13 @@ ssh the job dies with the connection. The host name is read from `.env`
 
 `reproducibility/` holds ~16 MB of published measurement artifacts that the
 documentation and `LIMITATIONS.md` cite as evidence for specific claims.
-`scripts/reproducibility_checksums.py` describes the whole tree in one manifest
-and runs `--check` in both pipelines:
+`scripts/fair.py` describes the whole tree in one manifest
+and checks it in both pipelines:
 
 | task | does |
 |---|---|
-| `python scripts/reproducibility_checksums.py` | regenerate `reproducibility/checksums.sha256` |
-| `python scripts/reproducibility_checksums.py --check` | verify, exit 1 on drift |
+| `uv run poe fair checksums` | regenerate `reproducibility/checksums.sha256` |
+| `uv run poe fair checksums --check` | verify, exit 1 on drift |
 
 The check is deliberately wider than a digest comparison: it also fails on a
 file that is present but unlisted, and on a listed file git does not track —

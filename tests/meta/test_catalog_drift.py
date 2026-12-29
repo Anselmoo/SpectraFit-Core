@@ -1,7 +1,7 @@
 """Doc-drift guard: the catalog markdown must stay in sync with the live registries.
 
-``docs/reference/models/catalog-roadmap.md`` carries a human-readable
-"Current implementation snapshot" of which kernels / optimization landscapes ship. That
+``docs/contributor-guide/benchmark-engine.md`` carries a human-readable
+"What the suite contains" section on which kernels / optimization landscapes ship. That
 prose has historically gone stale — claiming "16 kernels / 12 landscapes" and marking
 already-shipped shapes as not-done — while ``MODEL_REGISTRY`` / ``LANDSCAPE_REGISTRY``
 grew underneath it.
@@ -23,8 +23,7 @@ source of truth each:
   ``_core.model_type_wire_strings()``,
 * shape factories — ``spectrafit_core.compose.__all__``,
 * benchmark cases and categories — ``oracles.cases.CATEGORY_REGISTRY``,
-* kernels on a finite-difference Jacobian — the ``impl Model for`` blocks in
-  ``crates/spectrafit-models/src/``,
+* kernels with reference derivatives — the kinds ``_core.kernel_jacobian`` accepts,
 * solvers — the ``enum Solver`` in ``crates/spectrafit-solver/src/dispatch.rs``.
 
 Every expected value below is *derived* from one of those sources. Hard-coding it
@@ -42,16 +41,22 @@ import json
 import re
 from pathlib import Path
 
+import numpy as np
+import pytest
 from oracles.cases import CATEGORY_REGISTRY
 from oracles.models import LANDSCAPE_REGISTRY, MODEL_REGISTRY
 
 _ROOT = Path(__file__).resolve().parents[2]
-_CATALOG = _ROOT / "docs" / "reference" / "models" / "catalog-roadmap.md"
+_CATALOG = _ROOT / "docs" / "contributor-guide" / "benchmark-engine.md"
+_SECTION = "## What the suite contains\n"
 
 
 def _catalog_text() -> str:
+    """The section on the suite only: a kernel named elsewhere on the page does not count."""
     assert _CATALOG.exists(), f"catalog doc missing: {_CATALOG}"
-    return _CATALOG.read_text(encoding="utf-8")
+    text = _CATALOG.read_text(encoding="utf-8")
+    assert text.count(_SECTION) == 1, f"{_CATALOG.name} needs the section {_SECTION.strip()!r} once"
+    return text.split(_SECTION)[1].split("\n## ")[0]
 
 
 def _doc(relative: str) -> str:
@@ -78,8 +83,8 @@ def test_every_model_registry_key_is_named_in_catalog() -> None:
     tokens = _named_tokens(_catalog_text())
     missing = sorted(k for k in MODEL_REGISTRY if k not in tokens)
     assert not missing, (
-        f"docs/reference/models/catalog-roadmap.md does not name these MODEL_REGISTRY kernels: {missing}. "
-        "Add them (mark ✅) and update the snapshot count."
+        f"docs/contributor-guide/benchmark-engine.md does not name these MODEL_REGISTRY kernels: {missing}. "
+        "Add them and update the count."
     )
 
 
@@ -88,8 +93,8 @@ def test_every_landscape_registry_key_is_named_in_catalog() -> None:
     tokens = _named_tokens(_catalog_text())
     missing = sorted(k for k in LANDSCAPE_REGISTRY if k not in tokens)
     assert not missing, (
-        f"docs/reference/models/catalog-roadmap.md does not name these LANDSCAPE_REGISTRY landscapes: {missing}. "
-        "Add them (mark ✅) and update the snapshot count."
+        f"docs/contributor-guide/benchmark-engine.md does not name these LANDSCAPE_REGISTRY landscapes: {missing}. "
+        "Add them and update the count."
     )
 
 
@@ -101,7 +106,7 @@ def test_snapshot_kernel_count_matches_registry() -> None:
     documented = int(m.group(1))
     assert documented == len(MODEL_REGISTRY), (
         f"snapshot says {documented} kernels but MODEL_REGISTRY has {len(MODEL_REGISTRY)}; "
-        "update the 'Current implementation snapshot' count in docs/reference/models/catalog-roadmap.md"
+        "update the 'What the suite contains' count in docs/contributor-guide/benchmark-engine.md"
     )
 
 
@@ -113,7 +118,7 @@ def test_snapshot_landscape_count_matches_registry() -> None:
     documented = int(m.group(1))
     assert documented == len(LANDSCAPE_REGISTRY), (
         f"snapshot says {documented} landscapes but LANDSCAPE_REGISTRY has "
-        f"{len(LANDSCAPE_REGISTRY)}; update the snapshot count in docs/reference/models/catalog-roadmap.md"
+        f"{len(LANDSCAPE_REGISTRY)}; update the count in docs/contributor-guide/benchmark-engine.md"
     )
 
 
@@ -129,9 +134,9 @@ _WIRE_VARIANT_SITES = (
     ("docs/reference/rust/overview.md", r"the full (\d+)-kernel catalog"),
     ("docs/glossary.md", r"macro's (\d+) canonical"),
     ("docs/reference/models/index.md", r"wire strings for all (\d+) models in spectrafit-core"),
-    ("docs/reference/models/index.md", r"src/types\.rs` — (\d+) wire variants"),
-    ("docs/reference/models/index.md", r"\(all (\d+) variants below\)"),
-    ("docs/why-spectrafit-core.md", r"eleven of the \*\*(\d+)\*\* Rust kernels registered in"),
+    ("docs/reference/models/index.md", r'!!! note "All (\d+) functions"'),
+    ("docs/why-spectrafit-core.md", r"All \*\*(\d+)\*\* Rust kernels have exact derivatives"),
+    ("docs/contributor-guide/benchmark-engine.md", r"All \*\*(\d+)\*\* Rust kernels registered in"),
 )
 
 
@@ -215,7 +220,10 @@ def test_shape_factory_page_documents_every_factory() -> None:
 # --------------------------------------------------------------------------------------
 
 _CASE_COUNT_SITES = (
-    ("docs/reference/models/catalog-roadmap.md", r"\*\*Catalog:\*\* (\d+) diversity-driven cases"),
+    (
+        "docs/contributor-guide/benchmark-engine.md",
+        r"\*\*Catalog:\*\* (\d+) diversity-driven cases",
+    ),
     ("docs/contributor-guide/architecture.md", r"run_suite \(all (\d+)\)"),
 )
 
@@ -249,12 +257,9 @@ def test_catalog_names_every_suite_category() -> None:
 
 
 # --------------------------------------------------------------------------------------
-# Analytical Jacobians — source of truth: the `impl Model for` blocks under
-# `crates/spectrafit-models/src/`. A kernel is "FD" when its `jacobian` override is the
-# hand-written central-difference loop (`f_plus`/`f_minus`) rather than a closed form.
+# Exact Jacobians — every kernel gives one. `tests/meta/test_single_fd_step.py` holds the
+# kernels to that; here the pages must not say otherwise.
 # --------------------------------------------------------------------------------------
-
-_MODELS_SRC = _ROOT / "crates" / "spectrafit-models" / "src"
 
 
 def _balanced_body(text: str, open_brace: int) -> str:
@@ -276,75 +281,42 @@ def _kebab_to_snake(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
 
 
-def _finite_difference_kernels() -> set[str]:
-    """Kernels whose `Model::jacobian` is a hand-written finite-difference loop."""
-    fd: set[str] = set()
-    for source in sorted(_MODELS_SRC.glob("*.rs")):
-        text = source.read_text(encoding="utf-8")
-        for impl in re.finditer(r"impl\s+Model\s+for\s+([A-Za-z0-9_]+)\s*\{", text):
-            body = _balanced_body(text, impl.end() - 1)
-            jacobian = re.search(r"fn jacobian\b", body)
-            # No override at all also means finite differences (the trait default).
-            if jacobian is None:
-                fd.add(_kebab_to_snake(impl.group(1)))
-                continue
-            override = _balanced_body(body, body.index("{", jacobian.end()))
-            if "f_plus" in override or "f_minus" in override:
-                fd.add(_kebab_to_snake(impl.group(1)))
-    assert fd, "found no `impl Model for` blocks — did crates/spectrafit-models move?"
-    return fd
+_JACOBIAN_PAGES = (
+    "ARCHITECTURE.md",
+    "docs/contributor-guide/architecture.md",
+    "docs/contributor-guide/extending.md",
+    "docs/explanation/parameter-model.md",
+    "docs/how-to/adding-a-model.md",
+    "docs/contributor-guide/benchmark-engine.md",
+    "docs/reference/rust/overview.md",
+    "docs/why-spectrafit-core.md",
+)
+_KERNEL_DIFFERENCES = re.compile(
+    r"FD (?:fallback|loop|Jacobian)|analytical/FD|eleven (?:kernels|exceptions)"
+    r"|each hand-roll|own central[ -]difference|forward-difference default",
+)
 
 
-def test_finite_difference_kernel_names_are_real_wire_strings() -> None:
-    """Pin the struct-name -> wire-string convention the FD roster is derived through."""
-    unknown = sorted(_finite_difference_kernels() - _wire_strings())
-    assert not unknown, (
-        "these finite-difference kernels do not map onto a manifest wire string: "
-        f"{unknown}; the snake_case convention assumed by this guard no longer holds"
-    )
+def test_no_page_says_that_a_kernel_differences_its_own_values() -> None:
+    """Every kernel has an exact derivative, so no page may name one that has not."""
+    for relative in _JACOBIAN_PAGES:
+        found = _KERNEL_DIFFERENCES.findall(" ".join(_doc(relative).split()))
+        assert not found, f"{relative}: {found}"
 
 
-def test_architecture_lists_every_finite_difference_kernel() -> None:
-    """The `Model` trait sketch must name exactly the kernels still on FD Jacobians."""
-    text = _doc("docs/contributor-guide/architecture.md")
-    match = re.search(
-        r"override with an analytical formula; (\d+) currently don't \((.*?)— each",
-        text,
-        re.DOTALL,
-    )
-    assert match, "could not find the 'N currently don't (...)' line in the Model trait sketch"
-    expected = _finite_difference_kernels()
-    documented_count = int(match.group(1))
-    documented = set(re.findall(r"[a-z][a-z0-9_]*", match.group(2)))
-    assert documented_count == len(expected), (
-        f"architecture.md says {documented_count} kernels lack an analytical Jacobian but "
-        f"crates/spectrafit-models has {len(expected)}; update the prose "
-        "(this is the count that drifted 6 -> 11)"
-    )
-    assert not expected - documented, (
-        f"architecture.md does not name these finite-difference kernels: {sorted(expected - documented)}"
-    )
-    assert not documented - expected, (
-        "architecture.md names these as finite-difference, but they now have an analytical "
-        f"Jacobian: {sorted(documented - expected)}"
-    )
-
-
-def test_why_spectrafit_core_lists_every_finite_difference_kernel() -> None:
-    """`docs/why-spectrafit-core.md`'s "eleven exceptions" list must name exactly the FD roster."""
-    text = _doc("docs/why-spectrafit-core.md")
-    match = re.search(r"eleven exceptions — (.*?) — each hand-roll", text, re.DOTALL)
-    assert match, "could not find the 'eleven exceptions — (...) — each hand-roll' line"
-    expected = _finite_difference_kernels()
-    documented = set(re.findall(r"[a-z][a-z0-9_]*", match.group(1)))
-    assert not expected - documented, (
-        "docs/why-spectrafit-core.md does not name these finite-difference kernels: "
-        f"{sorted(expected - documented)}"
-    )
-    assert not documented - expected, (
-        "docs/why-spectrafit-core.md names these as finite-difference, but they now have an "
-        f"analytical Jacobian: {sorted(documented - expected)}"
-    )
+def test_benchmark_engine_counts_the_kernels_with_reference_derivatives() -> None:
+    """`benchmark-engine.md` quotes how many kernels `kernel_jacobian` accepts."""
+    core = importlib.import_module("spectrafit_core._core")
+    accepted = 0
+    for kind in _wire_strings():
+        # Every kind is refused here: for its parameter names, or because it is left out.
+        with pytest.raises(ValueError) as info:
+            core.kernel_jacobian(kind, "{}", np.zeros(1))
+        accepted += "does not support" not in str(info.value)
+    text = " ".join(_doc("docs/contributor-guide/benchmark-engine.md").split())
+    match = re.search(r"(\d+) of the (\d+) against 50-digit reference derivatives", text)
+    assert match, "could not find the count of kernels with reference derivatives"
+    assert (int(match.group(1)), int(match.group(2))) == (accepted, len(_wire_strings()))
 
 
 # --------------------------------------------------------------------------------------

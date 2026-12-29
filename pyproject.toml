@@ -9,11 +9,12 @@
 
 [project]
 name = "spectrafit-core"
-version = "0.1.3"
+version = "0.2.0-alpha.1"
 description = "High-performance numerical fitting framework: Rust kernel + Pydantic schemas"
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
+# The code of the project is MIT; the rest is for what is ported or linked in (THIRD_PARTY_NOTICES).
+license = "MIT AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSD-3-Clause-Open-MPI AND Minpack AND MPL-2.0 AND SunPro AND Unicode-3.0 AND Zlib"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 authors = [{ name = "Anselm W. Hahn", email = "anselm.hahn@gmail.com" }]
 maintainers = [{ name = "Anselm W. Hahn", email = "anselm.hahn@gmail.com" }]
 keywords = ["curve-fitting", "spectroscopy", "levenberg-marquardt", "rust", "pydantic", "benchmark"]
@@ -68,7 +69,11 @@ reproducibility = [
     "matplotlib>=3.9",
 ]
 
+# Only the tests of the baselines compare with it; the package must not need it.
+test-oracles = ["pybaselines==1.2.1"]
+
 dev = [
+    { include-group = "test-oracles" },
     "poethepoet>=0.34",
     "pre-commit>=4.0",
     "pytest-cov>=5.0",
@@ -76,12 +81,14 @@ dev = [
     "pytest-xdist>=3.6",
     "hypothesis>=6.88.0",
     "httpx>=0.27",
-    "ruff>=0.16.9",
-    "ty>=0.0.84",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
     "repo-release-tools>=1.18.0",
     "maturin>=1.9",
+    # Only for `poe stubtest`; the type checker of the project is ty.
+    "mypy==2.5.0",
     # Required by .claude/skills/scripts/validate_index.py: without it the
-    # validator skips schema validation *silently* and still exits 0 (GOV-04).
+    # validator skips schema validation *silently* and still exits 0.
     "jsonschema>=4.23",
 ]
 docs = [
@@ -126,31 +133,6 @@ path = "web/package.json"
 kind = "package_json"
 ci_format = "semver_pre"
 
-[[tool.rrt.version_targets]]
-path = "LIMITATIONS.md"
-kind = "pattern"
-pattern = '\*\*beta\*\* software \(`([^`]+)`,'
-
-[[tool.rrt.version_targets]]
-path = "README.md"
-kind = "pattern"
-pattern = '\*\*Status: beta \(`([^`]+)`\)\.\*\*'
-
-[[tool.rrt.version_targets]]
-path = "docs/getting-started/installation.md"
-kind = "pattern"
-pattern = '\*\*Status: beta \(`([^`]+)`\)\.\*\*'
-
-[[tool.rrt.version_targets]]
-path = "overrides/home.html"
-kind = "pattern"
-pattern = '<span class="sf-hero__status">Status: beta \(([^)]+)\)</span>'
-
-[[tool.rrt.version_targets]]
-path = "overrides/main.html"
-kind = "pattern"
-pattern = 'Status: beta \(([^)]+)\)\.'
-
 [tool.rrt.publish_targets.github]
 remote = "github"
 branch = "main"
@@ -188,6 +170,7 @@ required_files = [
     "pyproject.toml",
     "Cargo.toml",
     "LICENSE",
+    "THIRD_PARTY_NOTICES",
     "CITATION.cff",
     "CONTRIBUTING.md",
     "CODE_OF_CONDUCT.md",
@@ -220,6 +203,8 @@ required_dirs = [
     "crates/spectrafit-dogleg/src",
     "crates/spectrafit-newton-cg",
     "crates/spectrafit-newton-cg/src",
+    "crates/spectrafit-ode",
+    "crates/spectrafit-ode/src",
     "crates/spectrafit-trust-region",
     "crates/spectrafit-trust-region/src",
     "crates/spectrafit-types",
@@ -282,16 +267,23 @@ python-packages = ["spectrafit_core"]
 module-name = "spectrafit_core._core"
 features = ["pyo3/extension-module"]
 manifest-path = "crates/spectrafit-core/Cargo.toml"
+# maturin packs only the path dependencies that the features above switch on. Cargo
+# reads the manifest of an optional one too, so without it the sdist does not build.
+include = [
+    { path = "crates/spectrafit-ode/Cargo.toml", format = "sdist" },
+    { path = "crates/spectrafit-ode/src/**/*", format = "sdist" },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
 python_files = ["test_*.py", "*_test.py"]
 xfail_strict = true
-addopts = "-m 'not slow'"
+addopts = "-m 'not slow and not bench'"
 markers = [
     "speedboat: performance assertion tests — go red on regression, green when optimization lands",
     "slow: end-to-end checks against the real latest benchmark run (skipped when none on disk)",
+    "bench: measures a speed-up; needs a quiet host and is run by hand with -m bench",
 ]
 
 [tool.coverage.run]
@@ -325,6 +317,10 @@ sequence = [
 help = "Run ruff and ty static checks"
 cmd = "ruff check . && ty check"
 
+[tool.poe.tasks.stubtest]
+help = "Compare _core.pyi with the compiled extension (build it first)"
+cmd = "python -m mypy.stubtest spectrafit_core._core --allowlist scripts/stubtest_allowlist.txt"
+
 [tool.poe.tasks.lint_ci]
 help = "Mirror .gitlab/20-lint.yml lint:python (no autofix, CI-strict)"
 shell = """
@@ -332,10 +328,15 @@ shell = """
   uv run --no-sync ruff format --check .
   uv run --no-sync ruff check .
   uv run --no-sync ty check python/spectrafit_core python/oracles
+  # In CI this runs beside the Python tests, which have the compiled extension.
+  uv run --no-sync poe stubtest
   # Offline integrity check of the vendored third-party web assets (mermaid,
   # KaTeX, GLightbox). Hash-only by default, so it adds no network dependency
   # to the lint gate; `--check-upstream` is opt-in and warns rather than fails.
   uv run --no-sync python scripts/check_vendored_assets.py
+  # Every numerical method has an entry in scripts/method_register.toml
+  # (reference, implementation, oracle test, licence).
+  uv run --no-sync python scripts/check_method_register.py
   # FAIR gates over reproducibility/: the whole-tree digest manifest (which also
   # reconciles the two sub-manifests and every RO-Crate sha256 against the files
   # themselves), the third-party data registry, and the RO-Crate round-trip.
@@ -390,6 +391,7 @@ shell = """
 
 [tool.poe.tasks.benchmark]
 help = "Run the benchmark engine; write results.json + manifest.json into a run dir"
+env = { RAYON_NUM_THREADS = "1" }
 sequence = [
     { ref = "_setup_benchmark" },
     { cmd = "uv run python -m oracles.cli run" },
@@ -397,6 +399,7 @@ sequence = [
 
 [tool.poe.tasks.benchmark_quick]
 help = "Fast benchmark (lean reps) for local iteration"
+env = { RAYON_NUM_THREADS = "1" }
 sequence = [
     { ref = "_setup_benchmark" },
     { cmd = "uv run python -m oracles.cli run --reps 3 --mc 6" },
@@ -423,23 +426,23 @@ cmd = "uv run python scripts/bench_background.py stop"
 
 [tool.poe.tasks.terra_push]
 help = "Put the current branch on the benchmark host, sync deps (incl. jax), build --release"
-cmd = "bash scripts/remote_bench.sh push"
+shell = "python3 scripts/need_access.py server && bash scripts/remote_bench.sh push"
 
 [tool.poe.tasks.terra_bench]
 help = "Launch a detached benchmark run on the host (REPS=25 default); returns immediately"
-cmd = "bash scripts/remote_bench.sh bench"
+shell = "python3 scripts/need_access.py server && bash scripts/remote_bench.sh bench"
 
 [tool.poe.tasks.terra_ladder]
 help = "Launch the full FAIR reps ladder (2,4,10,25,50,100) detached, with provenance per rung"
-cmd = "bash scripts/remote_bench.sh ladder"
+shell = "python3 scripts/need_access.py server && bash scripts/remote_bench.sh ladder"
 
 [tool.poe.tasks.terra_status]
 help = "Is the remote run alive, how long has it been going, tail of its log"
-cmd = "bash scripts/remote_bench.sh status"
+shell = "python3 scripts/need_access.py server && bash scripts/remote_bench.sh status"
 
 [tool.poe.tasks.terra_pull]
 help = "Copy the finished remote run back into .spectrafit_reports/remote/"
-cmd = "bash scripts/remote_bench.sh pull"
+shell = "python3 scripts/need_access.py server && bash scripts/remote_bench.sh pull"
 
 [tool.poe.tasks.benchmark_gate]
 help = "Run the spectrafit-vs-lmfit regression gate on the latest run"
@@ -483,10 +486,14 @@ uv run --group docs python docs/tutorials/gallery/_render.py
 uv run --group docs python docs/_render_benchmark_summary.py
 uv run --group docs python docs/_render_nist_tables.py
 uv run --group docs python docs/_render_model_formulas.py
+uv run --group docs python docs/_render_catalogue.py
+uv run --group docs python docs/_render_examples.py
 uv run --group docs python docs/_render_tags.py
 uv run --group docs python docs/_render_abbr_map.py
 uv run --group docs python docs/_render_references.py
+uv run --group docs python docs/_render_status.py
 uv run --group docs zensical build --clean
+uv run --group docs python scripts/version_site_assets.py site
 """
 
 [tool.poe.tasks.docs_serve]
@@ -497,9 +504,12 @@ uv run --group docs python docs/tutorials/gallery/_render.py
 uv run --group docs python docs/_render_benchmark_summary.py
 uv run --group docs python docs/_render_nist_tables.py
 uv run --group docs python docs/_render_model_formulas.py
+uv run --group docs python docs/_render_catalogue.py
+uv run --group docs python docs/_render_examples.py
 uv run --group docs python docs/_render_tags.py
 uv run --group docs python docs/_render_abbr_map.py
 uv run --group docs python docs/_render_references.py
+uv run --group docs python docs/_render_status.py
 uv run --group docs zensical serve ${dev_addr:+--dev-addr ${dev_addr}}
 """
 args = [
@@ -510,6 +520,7 @@ args = [
 
 [tool.poe.tasks.contract_regen]
 help = "Regenerate ALL contract-derived artifacts (Python golden + web TS + web snapshot) after a contract.py change"
+interpreter = "bash"
 shell = """
 set -euo pipefail
 uv run pytest tests/audit/test_audit_openapi_watchdog.py --update-golden -q
@@ -584,7 +595,7 @@ help = "Fast pre-merge smoke gate: spectrafit vs lmfit on the canonical regressi
 cmd = "uv run pytest tests/scenario/test_smoke.py -v"
 
 [tool.poe.tasks.trust_audit]
-help = "Run the W1–W6 V&V trust audit test set (Plan E ground-truth harness)"
+help = "Run the W1–W6 V&V trust audit test set"
 cmd = "pytest tests/audit/ -v"
 
 [tool.poe.tasks.migration_smoke]
@@ -612,21 +623,21 @@ args = [
 ]
 
 [tool.poe.tasks.prune_worktrees]
-help = "On-demand worktree hygiene: prune stale registrations, auto-remove merged worktrees, flag unmerged/locked ones. GIT_HYGIENE_PRUNE_OFF=1 for warn-only."
+help = "On-demand worktree hygiene: remove merged worktrees without open work, name the others and those whose folder is missing. GIT_HYGIENE_PRUNE_OFF=1 for warn-only."
 shell = "source .claude/hooks/lib/git-hygiene.sh && prune_worktrees"
 
 [tool.poe.tasks.backport_github]
-help = "List commits on a GitHub branch pending backport (boundary-based for 'main'), with a cherry-pick/squash recipe — or, with --open-mr, actually cherry-pick + push + open the GitLab MR (uv run poe backport_github [branch] [--squash | --open-mr])"
-cmd = "python3 scripts/backport_from_github.py --github-branch ${branch} ${squash:+--squash} ${open_mr:+--open-mr}"
+help = "List commits on a GitHub branch pending backport (boundary-based for 'main'), with a cherry-pick/squash recipe — or, with --open-mr, actually cherry-pick + push + open a draft MR into develop (uv run poe backport_github [branch] [--squash | --open-mr])"
+shell = "python3 scripts/need_access.py repositories && python3 scripts/backport_from_github.py --github-branch \"${branch}\" ${squash:+--squash} ${open_mr:+--open-mr}"
 args = [
     { name = "branch", positional = true, default = "main", help = "GitHub branch to check — default 'main' is boundary-based (see the script's module docstring); pass a feature-branch name for the GitHub-first iteration lane" },
     { name = "squash", options = ["--squash"], type = "boolean", help = "Suggest a squash-merge recipe instead of per-commit cherry-picks" },
-    { name = "open_mr", options = ["--open-mr"], type = "boolean", help = "Cherry-pick onto backport/github-<date> off gitlab/main, push it, and open a GitLab MR (requires BACKPORT_TOKEN)" },
+    { name = "open_mr", options = ["--open-mr"], type = "boolean", help = "Cherry-pick onto backport/github-<date> off gitlab/develop, push it, and open a draft MR (requires BACKPORT_TOKEN and CI_SERVER_URL)" },
 ]
 
 [tool.poe.tasks.check_stale_github_branches]
 help = "List GitHub-mirror branches with un-backported commits older than N days (uv run poe check_stale_github_branches [--min-age-days N] [--strict])"
-cmd = "python3 scripts/check_stale_github_branches.py --min-age-days ${min_age_days} ${strict:+--strict}"
+shell = "python3 scripts/need_access.py repositories && python3 scripts/check_stale_github_branches.py --min-age-days ${min_age_days} ${strict:+--strict}"
 args = [
     { name = "min_age_days", options = ["--min-age-days"], default = "14", help = "only flag branches whose newest commit is at least this many days old" },
     { name = "strict", options = ["--strict"], type = "boolean", help = "exit 1 if any stale branch is found, instead of always exiting 0" },
@@ -648,7 +659,7 @@ possibly-unresolved-reference = "warn"
 unused-ignore-comment = "warn"
 
 pydantic-discarded-extra-argument = "warn"  # Pydantic-first codebase: catches a
-unused-awaitable = "warn"  # Only python/oracles/api.py is async (FastAPI); a
+unused-coroutine = "warn"  # Only python/oracles/api.py is async (FastAPI); a
 possibly-missing-attribute = "warn"  # Catches typo'd/renamed attribute access
 possibly-missing-import = "warn"  # Same class as above for module-level
 unsupported-dynamic-base = "warn"  # Flags a class base that ty can't
@@ -715,3 +726,9 @@ external = ["FBT003"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+[tool.spectrafit]
+next_version = "0.2.0"
+# The pre-release that comes next, and the base of the uploads to TestPyPI. Move it on
+# right after each release: once v0.2.0a1 is tagged, it has to be 0.2.0a2.
+next_prerelease = "0.2.0a1"

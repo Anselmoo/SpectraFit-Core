@@ -1,20 +1,10 @@
 /**
  * Callout — admonition block for docs/inline notices (the zensical/mkdocs
  * equivalent of `!!! note`): a symbol-in-circle + full soft-tint card, never
- * a left-border stripe. Ported from the DesignSync handbook's
- * components/feedback/Callout.jsx, adapted onto this repo's tokens.css names.
+ * a left-border stripe.
  *
- * Token mapping notes (handbook name -> tokens.css name):
- *   --accent / --accent-soft -> --system-blue / --system-blue-soft
- *   --text-on-accent -> --text-primary (dark-only dashboard, already #FFFFFF)
- *   --success / --success-soft -> --success / --system-green-soft
- *   --warning / --warning-soft -> --warning / --system-orange-soft
- *   --danger -> --danger; no --system-red-soft exists in tokens.css, so
- *               danger's soft fill is derived locally with the same
- *               16%-alpha convention the other *-soft tokens use.
- *   --text-xs / --text-sm / --leading-normal -> no named type-scale tokens
- *               exist in tokens.css (call sites there hardcode rem sizes
- *               directly, e.g. .rung-cap at 0.8rem) — sized in kind here.
+ * tokens.css has no soft red, so danger's soft fill is derived here with the
+ * same 16%-alpha convention the other *-soft tokens use.
  */
 import type { ReactNode } from "react";
 
@@ -93,7 +83,7 @@ export function Callout({ children, kind = "note", title }: CalloutProps) {
           {k.label}
         </span>
         {/* Body copy stays at --text-primary (not the tinted kind color) so contrast
-            never drops with the softer background — handbook accessibility note. */}
+            never drops with the softer background. */}
         <div style={{ fontSize: "0.88rem", color: "var(--text-primary)", lineHeight: 1.5 }}>{children}</div>
       </div>
     </div>

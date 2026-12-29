@@ -11,8 +11,8 @@ not edit glossary.md to keep the two in sync manually.
 *[VarPro]: Variable Projection — a solver strategy for separable nonlinear least squares: linear amplitude coefficients are solved analytically, leaving only the nonlinear shape parameters for the outer optimization.
 *[DAG IR]: The directed-acyclic-graph intermediate representation models compile to (ModelNodeSpec + ExprEdge), serialized to JSON and evaluated entirely in Rust.
 *[DOF]: Degrees of freedom, N_points - N_free (summed across datasets for multi-dataset global fits).
-*[AIC]: Akaike Information Criterion, derived from a proper Gaussian deviance term rather than raw chi2.
-*[BIC]: Bayesian Information Criterion, derived from a proper Gaussian deviance term rather than raw chi2.
+*[AIC]: Akaike Information Criterion: a deviance plus a penalty per free parameter. The deviance is chi2 with known measurement errors, and follows from the residual sum of squares without.
+*[BIC]: Bayesian Information Criterion: a deviance plus a penalty per free parameter. The deviance is chi2 with known measurement errors, and follows from the residual sum of squares without.
 *[ExprEdge]: A graph-level parameter tie added to a fit graph's edge list — one of two equivalent ways to constrain a parameter to another's value or a formula, the other being Parameter.expr.
 *[trust-region]: A family of solver strategies (dogleg, newton-cg) that bound each optimization step within an explicit radius rather than taking an unconstrained Gauss-Newton step.
 *[PyO3]: The Rust-to-Python FFI framework spectrafit-core uses to expose its Rust kernel as Python functions.
@@ -25,8 +25,8 @@ not edit glossary.md to keep the two in sync manually.
 *[TRF]: Trust Region Reflective, the method of scipy least_squares(method="trf"). SpectraFit-Core's "trf" solver is instead the Levenberg-Marquardt core with Coleman-Li bound-distance scaling of parameters with two finite bounds.
 *[DE]: Differential Evolution — the stochastic population search phase of the `global` solver, run before a post-search LM refinement pass; not guaranteed to reach the global optimum on hard multimodal landscapes.
 *[IRLS]: Iteratively Reweighted Least Squares — solver variants that down-weight outlier residuals each iteration instead of assuming Gaussian errors, for data with outliers.
-*[Jacobian]: The matrix of each residual's partial derivatives with respect to every free parameter; spectrafit-core ships hand-derived closed-form Jacobians for nearly every model rather than finite differences.
-*[chi2]: The unweighted sum of squared residuals reported alongside a fit — distinct from the weighted objective the solver actually minimizes, and the term AIC/BIC are derived from.
+*[Jacobian]: The matrix of each residual's partial derivatives with respect to every free parameter; spectrafit-core ships hand-derived closed-form Jacobians for its models rather than finite differences; only `kinetic_ode` integrates them.
+*[chi2]: The sum of squared residuals, each divided by its sigma when measurement errors are given on every dataset. Without them it equals rss.
 *[residual]: The per-point difference between a measured and a fitted value; the quantity every solver here minimizes (weighted) and every diagnostic residual plot inspects (unweighted).
 *[geomean]: The geometric mean of spectrafit's per-case speedup over the baseline solver across the benchmark catalog — the dashboard's headline number and one axis of the regression gate.
 *[ill-conditioned]: Describes a Jacobian (or $J^\top J$) that is rank-deficient or has a poorly separated singular-value spectrum, making the normal equations unstable to solve directly.

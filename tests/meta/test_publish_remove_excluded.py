@@ -5,9 +5,12 @@ tests/meta/test_self_heal_automation.py convention."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 
 def _run_remove_excluded(repo: Path) -> subprocess.CompletedProcess[str]:
@@ -119,3 +122,69 @@ def test_removes_excluded_paths_with_no_head_commit_yet(tmp_path: Path) -> None:
     ).stdout.splitlines()
     assert ".claude/audit/run.jsonl" not in tracked
     assert ".github/workflows/ci.yml" in tracked
+
+
+def _tracked(repo: Path) -> list[str]:
+    """Every path in the index of `repo`, unquoted."""
+    out = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=repo,
+        capture_output=True,
+        check=True,
+    ).stdout
+    return [os.fsdecode(name) for name in out.split(b"\0") if name]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems refuse some of these names")
+@pytest.mark.parametrize(
+    "name",
+    ["gr\u00f6\u00dfe.md", 'a "quoted" name.md', "a\ttab.md"],
+    ids=["non-ascii", "quote", "tab"],
+)
+def test_removes_private_names_git_would_quote(tmp_path: Path, name: str) -> None:
+    """A private path git prints quoted is removed; a public one of that name stays."""
+    _init_repo(tmp_path)
+    for folder in ("analysis", "docs"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / name).write_text(folder)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+
+    result = _run_remove_excluded(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert _tracked(tmp_path) == [f"docs/{name}"]
+    assert not (tmp_path / "analysis" / name).exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows forbids these file names")
+def test_a_private_name_is_never_read_as_a_pattern(tmp_path: Path) -> None:
+    """A private file called ``*.md`` takes no published file with it."""
+    _init_repo(tmp_path)
+    for name in ("*.md", ":(top)README.md", "README.md"):
+        (tmp_path / name).write_text("x")
+    subprocess.run(["git", "--literal-pathspecs", "add", "-A"], cwd=tmp_path, check=True)
+
+    result = _run_remove_excluded(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert _tracked(tmp_path) == ["README.md"]
+
+
+def test_refuses_when_an_excluded_path_is_left(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The index is read again after the removal; a private path left in it is an error."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import publish_remove_excluded as script  # ty: ignore[unresolved-import]
+
+    _init_repo(tmp_path)
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "analysis" / "kept.md").write_text("private")
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(script, "remove_paths", lambda _paths: None)
+
+    assert script.main() == 1
+    assert "analysis/kept.md" in capsys.readouterr().err

@@ -52,7 +52,14 @@ def _script(path: Path, job: str) -> list[str]:
 
 
 def _setup_entries(entries: list[str], stop_marker: str) -> list[str]:
-    """Every entry before the first one containing `stop_marker`."""
+    """Every entry before the first one containing `stop_marker`.
+
+    The App-token mint entry is left out: it needs the repository's
+    ``scripts/github_app_token.py`` and a live App, which the empty test checkout
+    has neither of. These tests supply ``GITHUB_TOKEN`` directly;
+    ``tests/meta/test_publish_jobs_wiring.py`` pins the mint step itself.
+    """
+    entries = [e for e in entries if "scripts/github_app_token.py" not in e]
     for index, entry in enumerate(entries):
         if stop_marker in entry:
             return entries[:index]
@@ -169,7 +176,13 @@ def _fake_ssh_path(tmp_path: Path) -> str:
 
 
 def _publish_setup(job: str) -> list[str]:
-    entries = _script(_PUBLISH_YML, job)
+    """The job's setup entries without the publish-hold check.
+
+    The hold entry needs the repository's ``scripts/publish_hold.py``, which the
+    empty test checkout does not have; ``tests/meta/test_publish_hold.py`` pins it
+    as the job's first script entry. This file checks the credential wiring only.
+    """
+    entries = [e for e in _script(_PUBLISH_YML, job) if "scripts/publish_hold.py" not in e]
     stop = "git fetch github main" if job == "publish:github:fast" else "scripts/publish_sync.py"
     return _setup_entries(entries, stop)
 

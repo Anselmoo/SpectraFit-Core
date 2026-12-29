@@ -32,6 +32,12 @@ benchmark:deep:
     # build:ci-image runs; everything else stays out of that pipeline.
     - if: '$CI_IMAGE_REBUILD == "true"'
       when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
     - if: '$CI_PIPELINE_SOURCE == "web"'
       when: manual
@@ -101,6 +107,7 @@ benchmark:deep:
       # a failure to converge.
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv sync --inexact \
         --extra benchmark --extra jax
+      export RAYON_NUM_THREADS=1  # one thread: the comparators are single-threaded
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync \
         python -m oracles.cli run --reps "$BENCH_REPS" --mc 4
       mkdir -p "artifacts/deep/reps-${BENCH_REPS}"
@@ -148,6 +155,12 @@ benchmark:deep:centennial:
     # build:ci-image runs; everything else stays out of that pipeline.
     - if: '$CI_IMAGE_REBUILD == "true"'
       when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
     - when: never
   timeout: 8h
@@ -173,6 +186,7 @@ benchmark:deep:centennial:
       # Same jax install as the ladder above, for the same reasons.
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv sync --inexact \
         --extra benchmark --extra jax
+      export RAYON_NUM_THREADS=1  # one thread: the comparators are single-threaded
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync \
         python -m oracles.cli run --reps 100 --mc 4
       mkdir -p artifacts/deep/reps-100
@@ -203,6 +217,12 @@ benchmark:deep:merge:
     # Weekly CI-image rebuild schedule (CI_IMAGE_REBUILD=true): only
     # build:ci-image runs; everything else stays out of that pipeline.
     - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
       when: never
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
     - if: '$CI_PIPELINE_SOURCE == "web"'

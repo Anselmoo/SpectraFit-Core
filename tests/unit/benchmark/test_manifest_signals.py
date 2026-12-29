@@ -33,6 +33,7 @@ from oracles.bench_contract import (
     SuiteCase,
     SuiteMetric,
 )
+from oracles.known_failures import KNOWN_FAILURES
 from oracles.reports import (
     _headline,
     compute_manifest_signals,
@@ -215,3 +216,26 @@ def test_synth_build_report_populates_manifest() -> None:
     assert report.manifest is not None
     assert isinstance(report.manifest, ManifestSignals)
     assert report.manifest.geomean_speedup_vs_baseline > 0
+
+
+@pytest.mark.parametrize(
+    ("case_id", "counted", "state"),
+    [(KNOWN_FAILURES[0].case_id, 0, "pass"), ("EZ-002", 1, "fail")],
+)
+def test_only_a_new_failure_counts(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    case_id: str,
+    counted: int,
+    state: str,
+) -> None:
+    """The report counts as the gate does; the manifest keeps the id of a known failure."""
+    monkeypatch.chdir(tmp_path)
+    report = _tiny_report()
+    failed = report.suite[1].model_copy(update={"id": case_id, "regression": True})
+    report = report.model_copy(update={"suite": [report.suite[0], failed]})
+    signals = compute_manifest_signals(report)
+    legacy = _headline(report)
+    assert (signals.regressions, signals.gate_state) == (counted, state)
+    assert (legacy["regressions"], legacy["gate_state"]) == (counted, state)
+    assert legacy["regression_case_ids"] == [case_id]

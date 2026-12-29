@@ -1,4 +1,4 @@
-"""Phase 8 — test_global_fit.py
+"""Tests of ``GlobalFitGraph``.
 
 Tests for multi-dataset (global) fitting.
 """
@@ -8,6 +8,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from spectrafit_core import (
+    ExprEdge,
     FitGraph,
     MeasurementData,
     ModelNodeSpec,
@@ -244,9 +245,55 @@ def test_global_fit_graph_shared_local_param_across_slices() -> None:
     assert p["pk_s1.center"].value == pytest.approx(6.0, abs=0.05)
     assert p["pk_s0.amplitude"].value == pytest.approx(2.0, abs=0.05)
     assert p["pk_s1.amplitude"].value == pytest.approx(3.5, abs=0.05)
-    # Sigma is tied across slices (identical) and recovered.
-    assert p["pk_s0.sigma"].value == pytest.approx(p["pk_s1.sigma"].value, abs=1e-9)
-    assert p["pk_s0.sigma"].value == pytest.approx(shared_sigma, abs=0.02)
+    # One sigma for both slices, and recovered.
+    assert r.shared_parameters == {"pk_sigma": ["pk_s0.sigma", "pk_s1.sigma"]}
+    assert not {"pk_s0.sigma", "pk_s1.sigma"} & p.keys()
+    assert p["pk_sigma"].value == pytest.approx(shared_sigma, abs=0.02)
+
+
+def test_global_fit_graph_shares_a_local_param_with_an_expr() -> None:
+    """A shared local parameter may follow a global node by its own ``expr``."""
+    from spectrafit_core import GlobalFitGraph
+
+    x = np.linspace(-6.0, 6.0, 120)
+    rng = np.random.default_rng(4)
+
+    def peak(node: str, center: float, **sigma: object) -> ModelNodeSpec:
+        return ModelNodeSpec(
+            id=node,
+            model_type=ModelType.GAUSSIAN,
+            parameters={
+                "amplitude": Parameter(value=1.5),
+                "center": Parameter(value=center),
+                "sigma": Parameter.model_validate({"value": 0.6} | sigma),
+            },
+        )
+
+    datasets = [
+        MeasurementData(
+            x=x.tolist(),
+            y=(
+                _gaussian_y(x, 2.0, -2.0, 0.5)
+                + _gaussian_y(x, a, 2.0, 1.0)
+                + rng.normal(0.0, 0.01, x.size)
+            ).tolist(),
+        )
+        for a in (1.0, 1.8)
+    ]
+    result = GlobalFitGraph(
+        global_nodes=[peak("ref", -2.1)],
+        local_nodes=[peak("pk", 2.1, expr="2 * ref.sigma")],
+        n_slices=2,
+        shared_local_params=["sigma"],
+    ).fit(datasets)
+    assert result.success
+    assert result.shared_parameters == {"pk_sigma": ["pk_s0.sigma", "pk_s1.sigma"]}
+    width, reference = result.parameters["pk_sigma"], result.parameters["ref.sigma"]
+    assert reference.stderr is not None
+    assert abs(reference.value - 0.5) < 5 * reference.stderr
+    assert width.value == pytest.approx(2 * reference.value, rel=1e-15)
+    assert width.stderr == pytest.approx(2 * reference.stderr, rel=1e-12)
+    assert "pk_sigma" not in (result.covariance_param_order or [])
 
 
 def test_global_fit_graph_shared_local_params_per_node_dict() -> None:
@@ -280,18 +327,78 @@ def test_global_fit_graph_shared_local_params_per_node_dict() -> None:
         n_slices=2,
         shared_local_params={"pk": ["sigma"]},
     )
-    # to_fit_graph emits exactly one tie (pk_s1.sigma → pk_s0.sigma).
     flat = g.to_fit_graph()
-    assert len(flat.expr_edges) == 1
-    assert flat.expr_edges[0].target_node == "pk_s1"
-    assert flat.expr_edges[0].target_param == "sigma"
+    assert flat.expr_edges == []
+    assert flat.parameters == {"pk_sigma": peak.parameters["sigma"]}
 
     r = g.fit(ds)
     p = r.parameters
     assert r.success
-    assert p["pk_s0.sigma"].value == pytest.approx(p["pk_s1.sigma"].value, abs=1e-9)
+    assert p["pk_sigma"].value == pytest.approx(shared_sigma, abs=0.02)
     assert p["pk_s0.center"].value == pytest.approx(3.0, abs=0.05)
     assert p["pk_s1.center"].value == pytest.approx(6.0, abs=0.05)
+
+
+def _decays(n_slices: int) -> tuple[list[MeasurementData], ModelNodeSpec]:
+    """Slices of one peak whose height decays, and the node that starts near it."""
+    x = np.linspace(-4.0, 4.0, 40)
+    rng = np.random.default_rng(200)
+    heights = 1.0 + 4.0 * np.exp(-np.arange(n_slices) / 60.0)
+    datasets = [
+        MeasurementData(
+            x=x.tolist(),
+            y=(h * np.exp(-0.5 * ((x - 0.3) / 0.8) ** 2) + rng.normal(0, 0.05, x.size)).tolist(),
+        )
+        for h in heights
+    ]
+    peak = ModelNodeSpec(
+        id="pk",
+        model_type=ModelType.GAUSSIAN,
+        parameters={
+            "amplitude": Parameter(value=2.0, min=0.0),
+            "center": Parameter(value=0.0),
+            "sigma": Parameter(value=1.0, min=0.1),
+        },
+    )
+    return datasets, peak
+
+
+@pytest.mark.parametrize("solver", ["lm", "trf"])
+def test_two_hundred_slices_share_two_parameters_without_ties(solver: str) -> None:
+    """The graph has no ties, the Jacobian stays exact and the fit is that of the ties."""
+    from spectrafit_core import FitOptions, GlobalFitGraph, describe
+
+    n_slices = 200
+    datasets, peak = _decays(n_slices)
+    shared = GlobalFitGraph(
+        global_nodes=[],
+        local_nodes=[peak],
+        n_slices=n_slices,
+        shared_local_params=["center", "sigma"],
+    )
+    flat = shared.to_fit_graph()
+    assert len(flat.expr_edges) == 0
+    assert list(flat.parameters) == ["pk_center", "pk_sigma"]
+    options = FitOptions(solver=solver)
+    said = describe(flat, [40] * n_slices, options=options)
+    assert said.jacobian_kind == "analytic"
+    assert len(said.free_order or ()) == n_slices + 2
+
+    copies = GlobalFitGraph(global_nodes=[], local_nodes=[peak], n_slices=n_slices)
+    tied = copies.to_fit_graph()
+    tied.expr_edges = [
+        ExprEdge(target_node=f"pk_s{i}", target_param=name, expression=f"pk_s0.{name}")
+        for name in ("center", "sigma")
+        for i in range(1, n_slices)
+    ]
+    got, want = shared.fit(datasets, options), fit(tied, datasets, options)
+    assert got.success
+    assert len(got.parameters) == n_slices + 2
+    keys = {key: key for key in got.parameters}
+    keys |= {"pk_center": "pk_s0.center", "pk_sigma": "pk_s0.sigma"}
+    for key, old in keys.items():
+        assert got.parameters[key].value == pytest.approx(want.parameters[old].value, rel=1e-9)
+        assert got.parameters[key].stderr == pytest.approx(want.parameters[old].stderr, rel=1e-9)
 
 
 # ---------------------------------------------------------------------------
@@ -449,7 +556,7 @@ def test_fit_all_slices_without_globals_skips_stage_one() -> None:
 def test_global_fit_several_2d_spectra_shared_model_recovers_and_ties() -> None:
     """Regression guard: several *different* 2-D spectra sharing one model fit jointly.
 
-    Guards the general (2-D, several-spectra) form of SP-3 — one representative
+    Guards the general (2-D, several-spectra) form of the global fit — one representative
     seeded geometry: four ``gaussian2d`` maps sharing peak center/width (global
     analysis) with per-slice amplitudes, all recovered by one simultaneous solve.
     A single seeded instance; not a sweep that proves generality across all
@@ -509,16 +616,15 @@ def test_global_fit_several_2d_spectra_shared_model_recovers_and_ties() -> None:
 
     assert result.success
     # (a) shared params recovered toward truth
-    assert abs(p["pk_s0.center_x"] - cx) < 0.05
-    assert abs(p["pk_s0.center_y"] - cy) < 0.05
-    assert abs(p["pk_s0.sigma_x"] - sx) < 0.05
-    assert abs(p["pk_s0.sigma_y"] - sy) < 0.05
+    assert abs(p["pk_center_x"] - cx) < 0.05
+    assert abs(p["pk_center_y"] - cy) < 0.05
+    assert abs(p["pk_sigma_x"] - sx) < 0.05
+    assert abs(p["pk_sigma_y"] - sy) < 0.05
     # (b) each slice's amplitude recovered
     for i, a in enumerate(amps_true):
         assert abs(p[f"pk_s{i}.amplitude"] - a) < 0.1
-    # (c) shared params identical across every slice (tie holds exactly)
-    for i in range(1, len(datasets)):
-        assert p[f"pk_s{i}.center_x"] == p["pk_s0.center_x"]
-        assert p[f"pk_s{i}.center_y"] == p["pk_s0.center_y"]
-        assert p[f"pk_s{i}.sigma_x"] == p["pk_s0.sigma_x"]
-        assert p[f"pk_s{i}.sigma_y"] == p["pk_s0.sigma_y"]
+    # (c) one entry per shared parameter, used by every slice
+    assert result.shared_parameters == {
+        f"pk_{name}": [f"pk_s{i}.{name}" for i in range(len(datasets))]
+        for name in ("center_x", "center_y", "sigma_x", "sigma_y")
+    }

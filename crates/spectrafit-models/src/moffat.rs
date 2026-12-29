@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Moffat peak: `A / (((x − c)/σ)² + 1)^β`.
 ///
@@ -14,19 +16,34 @@ impl Model for Moffat {
         a / (z * z + 1.0).powf(beta)
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let mut p = params.to_vec();
-        (0..params.len())
-            .map(|i| {
-                let h = 1e-7_f64 * params[i].abs().max(1e-7);
-                p[i] = params[i] + h;
-                let f_plus = self.eval(x, &p);
-                p[i] = params[i] - h;
-                let f_minus = self.eval(x, &p);
-                p[i] = params[i];
-                (f_plus - f_minus) / (2.0 * h)
-            })
-            .collect()
+    /// With `z = (x − c)/σ` and `B = 1 + z²`, `f = A·B^(−β)`:
+    ///
+    /// - `∂f/∂c = 2Aβz·B^(−β−1)/σ`, `∂f/∂σ = z·∂f/∂c`
+    /// - `∂f/∂β = −f·ln B`, through `ln_1p` for small `z`
+    #[inline]
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
+        let (a, c, sigma, beta) = (params[0], params[1], params[2], params[3]);
+        let z = (x[0] - c) / sigma;
+        let base = 1.0 + z * z;
+        let g = base.powf(-beta);
+        let dc = 2.0 * a * beta * z * g / base / sigma;
+        out.set(0, || g);
+        out.set(1, || dc);
+        out.set(2, || dc * z);
+        out.set(3, || -a * g * (z * z).ln_1p());
+    }
+
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma, beta) = (params[0], params[2].abs(), params[3]);
+        vec![size_or(a, 1.0), sigma, sigma, size_or(beta, 1.0)]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {

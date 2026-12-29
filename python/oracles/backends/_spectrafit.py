@@ -9,7 +9,7 @@ the faer drivers now record. Model dispatch goes through the shared registry
 from __future__ import annotations
 
 import math
-from typing import Any, Literal, override
+from typing import TYPE_CHECKING, Any, Literal, override
 
 import numpy as np
 
@@ -19,7 +19,15 @@ from oracles.cases import BenchCase
 from oracles.exceptions import BackendError
 from oracles.models import get_model
 
+if TYPE_CHECKING:
+    from spectrafit_core import FitResult
+
 _KAPPA_CAP = 1e16
+
+GLOBAL_SEED = 42
+"""Seed of every ``"global"`` case: fixed, so benchmark runs repeat and stay
+comparable with earlier runs (42 was the engine's implicit seed before an unseeded
+global fit drew its seed from entropy)."""
 
 
 def _jacobian_kappa(condition_number: float | None) -> float | None:
@@ -42,6 +50,21 @@ def _jacobian_kappa(condition_number: float | None) -> float | None:
     return min(kappa, _KAPPA_CAP)
 
 
+def _kappa_of_fit(result: FitResult, solver: str) -> float | None:
+    r"""$\kappa(J)$ of a fit, ``_KAPPA_CAP`` where it is beyond working precision.
+
+    The engine reports no condition number when the smallest singular value of $J$ cannot
+    be told from zero. That is the worst conditioning there is and not a missing value, so
+    it is reported as the cap, as scipy's $\kappa(J)$ is for such a Jacobian. ``None``
+    stays for a Jacobian that is not finite, and for a ``"varpro"`` fit of full rank
+    (``"auto"`` can be one), which computes no condition number.
+    """
+    if result.condition_number is not None or result.numerical_rank is None:
+        return _jacobian_kappa(result.condition_number)
+    deficient = result.numerical_rank < len(result.covariance_param_order or [])
+    return _KAPPA_CAP if deficient or solver not in {"varpro", "auto"} else None
+
+
 def _param(value: float, name: str) -> Any:
     """Build a spectrafit Parameter with name-appropriate bounds."""
     from spectrafit_core import Parameter
@@ -59,7 +82,7 @@ class SpectraFitBackend(Backend):
     """Fit a case with the spectrafit Rust kernel.
 
     ``jacobian="finite_difference"`` is the Jacobian-ablation variant
-    ``spectrafit_fd`` (#93): the same solver, options and timing path, with every
+    ``spectrafit_fd``: the same solver, options and timing path, with every
     kernel's analytic Jacobian replaced by the forward difference of the residual
     vector (``FitOptions.jacobian``). Comparing it with ``spectrafit`` and the
     comparators splits the measured speed-up into the share of the analytic
@@ -106,6 +129,7 @@ class SpectraFitBackend(Backend):
             ModelType,
             Parameter,
         )
+        from spectrafit_core.options import KEEP_MAX_ITERATIONS
 
         # Fixed param names per node index: {"p0": ["center"]} → {0: ["center"]}
         fixed_by_node: dict[str, list[str]] = case.spec.fixed_params
@@ -149,11 +173,13 @@ class SpectraFitBackend(Backend):
             case _:
                 max_iter = 2000
         settings: dict[str, Any] = {"solver": case.solver_hint, "max_iterations": max_iter}
+        if case.solver_hint == "global":
+            settings["seed"] = GLOBAL_SEED
         if self._jacobian != "analytic":
             settings["jacobian"] = self._jacobian
         if self.tolerances is not None:
             settings["tolerance"] = self.tolerances.ftol
-        options = FitOptions(**settings)
+        options = FitOptions.model_validate(settings, context=KEEP_MAX_ITERATIONS)
         return graph, data, options
 
     @override
@@ -188,6 +214,6 @@ class SpectraFitBackend(Backend):
             params_history=[list(theta) for theta in result.params_history],
             params_param_order=list(result.covariance_param_order or []),
             # Rust emits $\kappa(J^T J) = \kappa(J)^2$; take sqrt to match scipy's $\kappa(J)$ axis.
-            jacobian_condition_number=_jacobian_kappa(result.condition_number),
+            jacobian_condition_number=_kappa_of_fit(result, case.solver_hint),
             fit_dof=fit_dof,
         )

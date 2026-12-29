@@ -1,5 +1,5 @@
 /**
- * TDD: G18 showcase panels — multidim (SP-2) + globalFit (SP-3).
+ * Showcase panels — multidim + globalFit.
  *
  * Cases:
  *   1. multidim present → stats (D, grid, r², peaks) + a projection heatmap SVG.

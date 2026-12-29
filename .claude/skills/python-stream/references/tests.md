@@ -17,7 +17,7 @@ lives in git history under `.claude/skills/spectrafit-tests/`.
 ## python-stream contract additions
 
 1. **Composition with TDD**: in `python-stream` mode, the test goes
-   first via `superpowers:test-driven-development`. The Pydantic
+   first: write the failing test first. The Pydantic
    round-trip is often the cleanest failing-test form for contract
    changes.
 2. **`mcp__analyzer__ruff-check-ci` + `mcp__analyzer__ty-check`** must
@@ -28,8 +28,8 @@ lives in git history under `.claude/skills/spectrafit-tests/`.
 - Test root: `tests/`.
 - Quick-validation reproducers: `tests/quick_validation/` (deterministic;
   no MC).
-- Fixtures: `tests/fixtures/` (NIST StRD guarded by
-  `protect-nist-fixtures.sh` — never edit by hand).
+- Fixtures: `tests/fixtures/`. The NIST StRD data is in `python/oracles/nist_strd/`,
+  guarded by `protect-nist-fixtures.sh` — never edit by hand.
 - Bench seeds: `python/oracles/cases.py` `CaseSpec.seed` defines per-case
   MC repeatability.
 

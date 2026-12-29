@@ -51,7 +51,7 @@
 }
 
 .md-path__link {
-  color: var(--md-accent-fg-color);
+  color: var(--core-accent);
 }
 
 .md-path__link:hover {

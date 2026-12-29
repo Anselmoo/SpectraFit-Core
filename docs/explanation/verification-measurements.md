@@ -10,7 +10,8 @@ tags:
 # Significant digits & the uncertainty budget
 
 The credibility ladder ([The self-auditing benchmark](self-auditing-benchmark.md#credibility-rung-derivation))
-reports rung 5. Two of its requirements are measurements, not assertions:
+reports rung 5 for the recorded run of August 2026 and for the run of 28 December 2026, in which the
+[check of the error bars](../contributor-guide/benchmark-engine.md#nist-strd-and-the-credibility-rung) passed. Two of its requirements are measurements, not assertions:
 rung 3 needs the *number of significant digits* a reported quantity actually
 carries, and rung 5 needs a *quantified uncertainty budget* splitting error
 into its constituent sources. Both are answered by two Monte-Carlo studies
@@ -103,7 +104,7 @@ leaves numerical precision as something worth spending effort on at this
 problem scale and conditioning.
 
 **Input uncertainty** — ordinary measurement-noise propagation — was
-confirmed well-calibrated: 100 noisy refits landed the empirical parameter
+well-calibrated in this one case: 100 noisy refits landed the empirical parameter
 spread inside the coverage harness's own [50%, 82%] envelope for a
 68%-expected rate at $N=100$, i.e. the reported stderr is an honest estimate
 of *this* term specifically.
@@ -138,8 +139,9 @@ measurement in this budget therefore excludes `varpro` and uses `lm`.
 Separately, `spectrafit-varpro` computes its covariance via the Kaufman
 (1975) approximation[^kaufman-1975] rather than full Golub–Pereyra variable
 projection[^golub-pereyra-1973], so even a correctly-indexed VarPro
-covariance would be approximate by construction. Neither issue was fixed as part of this measurement — see the
-[Changelog](../release-notes/changelog.md) for the fix once it lands.
+covariance would be approximate by construction. Neither issue was fixed as part of this measurement. Both
+are fixed since: a VarPro fit takes its standard errors and its covariance from the full Jacobian at the
+solution, as every other solver does (see the [Changelog](../release-notes/changelog.md)).
 
 ## What neither measurement claims
 

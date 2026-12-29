@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test for warn-tag-residue.sh (GOV-14) — runs the hook against a synthetic
+# Test for warn-tag-residue.sh — runs the hook against a synthetic
 # git repo with staged fixtures and asserts it (a) fires on newly staged
 # internal tracking tags, (b) stays silent on held-out prose that looks
 # similar but isn't a tag, and (c) stays silent on a clean staged diff.

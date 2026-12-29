@@ -1,6 +1,6 @@
 """Integration tests for ``compute_inference`` calibration + speed_inference fields.
 
-Task 5.4: verify that after implementation ``InferenceBlock.calibration`` and
+Verify that ``InferenceBlock.calibration`` and
 ``InferenceBlock.speed_inference`` are populated with meaningful statistical results.
 
 Two fixture families:
@@ -36,6 +36,7 @@ from oracles.bench_contract import (
     Warmup,
     WarmupPt,
 )
+from oracles.calibration import CalibrationSample
 from oracles.inference_report import compute_inference
 
 # ---------------------------------------------------------------------------
@@ -345,6 +346,32 @@ def _bad_fixture():
     return report, raw_sink, cfg
 
 
+def _sample(report: BenchReport) -> CalibrationSample:
+    """The pulls of the subject as calibration fits, five values to a fit."""
+    pulls: list[float] = []
+    fits: list[int] = []
+    cases: list[int] = []
+    for number, featured in enumerate(report.analyzed):
+        for profile in featured.profiles.values():
+            if profile.history_source != "real":
+                continue
+            values = profile.uncertainty.pulls
+            pulls += values
+            fits += [number * 10_000 + i // 5 for i in range(len(values))]
+            cases += [number] * len(values)
+    return CalibrationSample(
+        pulls=pulls,
+        fit_ids=fits,
+        case_ids=cases,
+        repeats=1,
+        seed=0,
+        cases=len(report.analyzed),
+        cases_without_noise=0,
+        fits_without_errors={},
+        values_without_error=0,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -353,13 +380,13 @@ def _bad_fixture():
 def test_calibration_and_speed_inference_pass_for_well_calibrated_fast_subject():
     """Well-calibrated pulls + large speedup → both tests pass."""
     report, raw_sink, cfg = _good_fixture()
-    ib = compute_inference(report, raw_sink, config=cfg)
+    ib = compute_inference(report, raw_sink, config=cfg, calibration_sample=_sample(report))
 
     assert ib.calibration is not None, "calibration must be populated"
     assert ib.speed_inference is not None, "speed_inference must be populated"
 
-    # Pulls were drawn from N(0,1) at n=2100; coverage ≈ 0.68 and its Clopper–Pearson
-    # CI fits inside the ±0.03 equivalence band → CI-inclusion TOST (W10) passes.
+    # Pulls were drawn from N(0,1) at n=2100; coverage ≈ 0.68 and its
+    # interval fits inside the ±0.03 equivalence band → CI-inclusion TOST (W10) passes.
     assert ib.calibration.passed is True, (
         f"expected calibration.passed=True for N(0,1) pulls; "
         f"n={ib.calibration.n}, coverage={ib.calibration.coverage:.3f}, "
@@ -383,7 +410,7 @@ def test_calibration_and_speed_inference_pass_for_well_calibrated_fast_subject()
 def test_calibration_and_speed_inference_fail_for_bad_fixture():
     """Inflated-σ pulls + tie speedups → both tests fail (passed=False)."""
     report, raw_sink, cfg = _bad_fixture()
-    ib = compute_inference(report, raw_sink, config=cfg)
+    ib = compute_inference(report, raw_sink, config=cfg, calibration_sample=_sample(report))
 
     assert ib.calibration is not None, "calibration must be populated"
     assert ib.speed_inference is not None, "speed_inference must be populated"

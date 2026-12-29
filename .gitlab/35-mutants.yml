@@ -1,0 +1,150 @@
+# Mutation tests of the Rust crates (cargo-mutants), informational. How to start them
+# and how to read the counts: docs/contributor-guide/ci-pipeline.md.
+#
+# One run tests one crate, or one part of a crate that is too large for one run, with
+# at most six shards. All crates at once would be more than 100 jobs and about 150
+# hours on the few shared runners. scripts/mutants_plan.py picks the crate: the one in
+# MUTATION_CRATE, else the turn of the day. It reads the crates from crates/, so there
+# is no list of them here.
+#
+# Never by itself in a branch or merge request pipeline: `mutants:start` is manual
+# there, and the other jobs stay skipped until it is played. It is a job of its own
+# because `allow_failure: true` on a manual rule would also hide a broken plan. In a
+# schedule with MUTATION_TESTS=true it starts, and no job outside this file does: each
+# has a `when: never` rule for the variable. Do not set CI_IMAGE_REBUILD or
+# CREDENTIAL_CHECK on the same schedule, they win. BACKPORT_GITHUB does not: it gives way.
+#
+# A shard may fail (`allow_failure`), so `mutants:summary` runs whatever happened to the
+# shards, by hand as in a schedule. It alone decides: red when a planned shard is broken
+# or has no result, green otherwise, however many mutants survived.
+mutants:start:
+  stage: test
+  rules:
+    - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true" && $MUTATION_TESTS != "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $MUTATION_TESTS == "true" && $CI_COMMIT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH'
+      when: manual
+      allow_failure: true
+  needs: []
+  timeout: 10m
+  variables:
+    GIT_STRATEGY: none
+  before_script: []
+  # Variables given to a manual job reach only that job, so they are handed on as files.
+  script:
+    - |
+      mkdir -p mutants-request
+      printf '%s' "${MUTATION_CRATE:-}" > mutants-request/crate
+      printf '%s' "${MUTATION_PART:-}" > mutants-request/part
+      echo "Crate: ${MUTATION_CRATE:-the turn of the day}, part: ${MUTATION_PART:-not given}"
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - mutants-request/
+
+# Rules of the jobs behind `mutants:start`: present where it is, and never before it.
+.mutants_follow:
+  stage: test
+  rules:
+    - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true" && $MUTATION_TESTS != "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $MUTATION_TESTS != "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH'
+
+mutants:plan:
+  extends: .mutants_follow
+  needs:
+    - job: mutants:start
+      artifacts: true
+  timeout: 30m
+  cache:
+    - key: "rust-$CI_COMMIT_REF_SLUG"
+      fallback_keys:
+        - "rust-$CI_DEFAULT_BRANCH"
+      paths:
+        - .cargo/
+      policy: pull
+  script:
+    - |
+      MUTANTS_ROOT="$CI_PROJECT_DIR/target/mutants" bash scripts/install_cargo_mutants.sh
+    - |
+      PATH="$CI_PROJECT_DIR/target/mutants/bin:$PATH" \
+        cargo mutants --list --json --workspace > target/mutants/list.json
+    # This job also follows a failed `mutants:start`, which may fail. Without its files the
+    # assignments end the job; inside the arguments `cat` would leave the turn of the day.
+    - |
+      crate="$(cat mutants-request/crate)"
+      part="$(cat mutants-request/part)"
+      python3 scripts/mutants_plan.py make --mutants target/mutants/list.json \
+        --date "${CI_PIPELINE_CREATED_AT%%T*}" --crate "$crate" --part "$part" --json mutants-plan.json
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - target/mutants/bin/cargo-mutants
+      - mutants-plan.json
+
+mutants:shard:
+  extends: .mutants_follow
+  needs:
+    - job: mutants:plan
+      artifacts: true
+  parallel: 6  # RUN_SHARDS in scripts/mutants_plan.py
+  # The run itself ends after 110 minutes (scripts/run_mutants_shard.sh).
+  timeout: 2h 15m
+  allow_failure: true
+  variables:
+    CARGO_INCREMENTAL: "0"
+    CARGO_PROFILE_DEV_DEBUG: "0"
+  cache:
+    - key: "rust-$CI_COMMIT_REF_SLUG"
+      fallback_keys:
+        - "rust-$CI_DEFAULT_BRANCH"
+      paths:
+        - .cargo/
+      policy: pull
+  script:
+    - |
+      export PATH="$CI_PROJECT_DIR/target/mutants/bin:$PATH"
+      planned="$(python3 scripts/mutants_plan.py shard --plan mutants-plan.json --index "$CI_NODE_INDEX")"
+      if [ -z "$planned" ]; then
+        echo "This run needs fewer shards; nothing to do here."
+      else
+        bash scripts/run_mutants_shard.sh "${planned% *}" "${planned#* }" mutants-report
+      fi
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - mutants-report/
+    exclude:
+      - mutants-report/*/mutants.out/log/crates__*  # one build log per mutant; diffs and lists stay
+
+mutants:summary:
+  extends: .mutants_follow
+  needs:
+    - job: mutants:plan
+      artifacts: true
+    - job: mutants:shard
+      artifacts: true
+  timeout: 10m
+  script:
+    - |
+      python3 scripts/mutants_summary.py total --plan mutants-plan.json \
+        --reports mutants-report --json mutants-summary.json
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - mutants-summary.json

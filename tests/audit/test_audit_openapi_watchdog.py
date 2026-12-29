@@ -1,6 +1,6 @@
-"""Plan G follow-up — OpenAPI watchdog with FQN-tolerant normalisation.
+"""OpenAPI watchdog with FQN-tolerant normalisation.
 
-Plan G renamed ``extras.bench.trust_ledger`` → ``oracles.trust_ledger``. Pydantic
+A rename moved ``extras.bench.trust_ledger`` to ``oracles.trust_ledger``. Pydantic
 embeds the Python module path into the names it surfaces through FastAPI's OpenAPI
 generator, so a bytewise schema diff after that rename was non-zero even though the
 contract was semantically unchanged. A naive snapshot test would have failed.
@@ -31,6 +31,7 @@ from fastapi.testclient import TestClient
 from oracles.api import app
 
 GOLDEN_PATH = Path(__file__).parent / "golden" / "openapi_normalised.json"
+WEB_SNAPSHOT = Path(__file__).resolve().parents[2] / "web" / "openapi.snapshot.json"
 
 # Double-underscore FQN as Pydantic surfaces it in ``$ref`` and schema keys, e.g.
 # ``oracles__trust_ledger__TrustLedger`` → leaf ``TrustLedger``. The leaf must
@@ -160,6 +161,20 @@ def test_openapi_schema_matches_golden(request: pytest.FixtureRequest) -> None:
         "`pytest tests/audit/test_audit_openapi_watchdog.py --update-golden`.\n"
         "First ~20 lines of unified diff (golden → live):\n" + preview,
     )
+
+
+@pytest.mark.skipif(
+    not WEB_SNAPSHOT.parent.is_dir(),
+    reason="web/ is not part of this checkout",
+)
+def test_openapi_document_equals_the_snapshot_of_the_web_ui() -> None:
+    """The document the web types are generated from is the live one, numeric limits included.
+
+    The generated TypeScript file does not carry a limit such as ``maximum``, so a check of that
+    file alone does not see a stale snapshot. ``uv run poe contract_regen`` renews both.
+    """
+    live = json.loads(json.dumps(app.openapi()))
+    assert live == json.loads(WEB_SNAPSHOT.read_text(encoding="utf-8"))
 
 
 # --------------------------------------------------------------------------- #

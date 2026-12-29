@@ -5,9 +5,8 @@
  * `.sf-hero` / `.sf-hero__content` / `.sf-hero__motto` / `.sf-hero__media` /
  * `.sf-hero__status`. Do not rename.
  *
- * Spacing/radius/color tokens mirror the SpectraFit Design System
- * (web/src/style/tokens.css's --space-* / --radius-lg and the
- * systemBlue/systemIndigo brand hex already set in tokens/palette.css) so
+ * Spacing, radius and color tokens mirror web/src/style/tokens.css
+ * (--space-*, --radius-lg) and the accent set in tokens/palette.css, so
  * the docs hero and the benchmark dashboard read as one design system, not
  * two coincidentally-similar ones. Local fallback values (e.g.
  * `var(--space-6, 32px)`) are used throughout since the docs build doesn't
@@ -83,16 +82,25 @@
   color: var(--md-default-fg-color--light);
 }
 
+/* What the package is written in, below the motto. */
+.sf-hero__languages {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--md-default-fg-color--light);
+}
+
 .sf-hero__media {
+  /* The picture is 5:4 too. A width limit keeps the frame at 380 px height
+     without cutting the picture, which a height limit would do. */
   flex: 1 1 360px;
-  aspect-ratio: 1600 / 480;
-  max-height: 380px;
-  border-radius: var(--radius-lg, 16px);
+  max-width: 475px;
+  aspect-ratio: 5 / 4;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   background: var(--md-code-bg-color);
 }
 
-/* Hero media content: the spectral-field art fills the frame. There are two
+/* Hero media content: a drawn series of spectra fills the frame. There are two
  * wordmark variants (onDark / onLight, see overrides/home.html), each paired
  * with its matching hero art so the wordmark stays legible against either
  * background; the active pair is toggled by [data-md-color-scheme] below.
@@ -151,8 +159,8 @@
    latest benchmark manifest.json, included by overrides/home.html. Backs the motto's
    "self-auditing benchmark" claim with the actual verified numbers, right where a
    first-time visitor lands. Pass/fail is a status signal, not a brand one, so it uses
-   its own semantic green/red rather than routing through the systemBlue/systemIndigo
-   brand tokens in tokens/palette.css. */
+   its own semantic green/red rather than routing through the accent of
+   tokens/palette.css. */
 .sf-hero__proof {
   display: flex;
   flex-wrap: wrap;
@@ -165,18 +173,18 @@
   display: inline-flex;
   align-items: center;
   padding: var(--space-1, 4px) var(--space-3, 12px);
-  border-radius: var(--radius-full, 999px);
+  border-radius: var(--radius-full);
   font-weight: 600;
 }
 
 .sf-hero__proof-badge--pass {
   background: color-mix(in srgb, var(--status-success, #34c759) 15%, transparent);
-  color: color-mix(in srgb, var(--status-success, #34c759) 70%, black);
+  color: var(--sf-tip);
 }
 
 .sf-hero__proof-badge--fail {
   background: color-mix(in srgb, var(--status-danger, #ff3b30) 15%, transparent);
-  color: color-mix(in srgb, var(--status-danger, #ff3b30) 70%, black);
+  color: var(--sf-danger);
 }
 
 .sf-hero__proof-badge--pending {
@@ -184,28 +192,37 @@
   color: var(--md-default-fg-color--light);
 }
 
-.sf-hero__proof-metric {
+.sf-hero__proof-list {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
   color: var(--md-default-fg-color--light);
+  line-height: 1.6;
 }
 
-/* Run scope for the proof strip. Deliberately de-emphasised and on its own
-   flex line at narrow widths: it qualifies the headline numbers rather than
-   competing with them, but it must be on screen at the same time as they are —
-   an unscoped speedup was the one free-floating number on the site. */
-.sf-hero__proof-scope {
-  flex-basis: 100%;
+.sf-hero__proof-list strong {
+  color: var(--md-default-fg-color);
+}
+
+.sf-hero__proof-list a {
+  color: var(--core-accent);
+}
+
+.sf-hero__article {
+  margin: 0;
   color: var(--md-default-fg-color--light);
   font-size: 0.8rem;
-  opacity: 0.85;
 }
 
-.sf-hero__proof-scope code {
-  font-size: inherit;
-  padding: 0 0.25em;
+.sf-hero__article a {
+  color: var(--core-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .sf-hero__proof-link {
-  color: var(--md-accent-fg-color);
+  color: var(--core-accent);
   font-weight: 600;
   text-decoration: none;
 }
@@ -219,8 +236,8 @@
    ~320px column; a full hero-width row lets them wrap symmetrically
    instead. No margin-top of its own: .sf-hero's own `gap` (above) already
    spaces this row from .sf-hero__content/.sf-hero__media — an earlier
-   version doubled that spacing by also adding a margin here (the same
-   Ive-caught pattern .sf-hero__lockup had). */
+   version doubled that spacing by also adding a margin here (as
+   .sf-hero__lockup once did). */
 .sf-hero__actions {
   flex-basis: 100%;
   display: flex;
@@ -238,9 +255,9 @@
   align-items: center;
   gap: var(--space-2, 8px);
   padding: var(--space-1, 4px) var(--space-3, 12px);
-  border-radius: var(--radius-full, 999px);
+  border-radius: var(--radius-full);
   background: var(--md-accent-fg-color--transparent);
-  color: var(--md-accent-fg-color);
+  color: color-mix(in srgb, var(--core-accent) 75%, var(--sf-ink));
   font-size: 0.75rem;
   font-weight: 600;
   width: fit-content;
@@ -281,4 +298,31 @@
   .sf-hero__actions {
     padding-right: 40px;
   }
+}
+
+/* Picture tiles under the buttons, one for each common task. */
+.sf-hero__tiles {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-5) var(--space-4);
+}
+
+@media (min-width: 60em) {
+  .sf-hero__tiles {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.sf-hero__tiles .sf-card {
+  gap: var(--space-1);
+}
+
+.sf-hero__tiles .sf-card__picture {
+  margin-bottom: var(--space-1);
+}
+
+.sf-hero__tile-text {
+  font-size: 0.75rem;
+  line-height: 1.45;
 }

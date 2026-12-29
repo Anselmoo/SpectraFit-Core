@@ -1,7 +1,7 @@
-"""TDD tests for Track 3: fixedParams / exprEdges on Featured contract.
+"""fixedParams / exprEdges on Featured contract.
 
-RED-FIRST: these tests are written before implementation. They document the
-exact contract changes:
+They document the
+exact contract:
 
   1. Featured → fixed_params (wire: fixedParams) — per-node fixed param names.
   2. Featured → expr_edges (wire: exprEdges) — tied-param expression edges.

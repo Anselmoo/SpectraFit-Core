@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::partials::{for_rows, Partials, Tangent};
+use crate::{DerivativeRule, Model};
 
 /// Kowalik–Osborne rational function (NIST StRD MGH09 model).
 ///
@@ -41,7 +43,7 @@ impl Model for Mgh09Rational {
         amplitude * n / d
     }
 
-    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut Partials<'_>) {
         let amplitude = p[0];
         let num_lin = p[1];
         let den_lin = p[2];
@@ -50,39 +52,36 @@ impl Model for Mgh09Rational {
         let n = xi * xi + num_lin * xi;
         let d = xi * xi + den_lin * xi + den_const;
         if d == 0.0 {
-            out[0] = f64::NAN;
-            out[1] = f64::NAN;
-            out[2] = f64::NAN;
-            out[3] = f64::NAN;
+            out.fill(f64::NAN);
             return;
         }
         let n_over_d = n / d;
         let inv_d2 = 1.0 / (d * d);
-        out[0] = n_over_d; // ∂y/∂amplitude = N/D
-        out[1] = amplitude * xi / d; // ∂y/∂num_lin   = amplitude·x/D
-        out[2] = -amplitude * n * xi * inv_d2; // ∂y/∂den_lin   = −amplitude·N·x/D²
-        out[3] = -amplitude * n * inv_d2; // ∂y/∂den_const = −amplitude·N/D²
+        out.set(0, || n_over_d); // ∂y/∂amplitude = N/D
+        out.set(1, || amplitude * xi / d); // ∂y/∂num_lin   = amplitude·x/D
+        out.set(2, || -amplitude * n * xi * inv_d2); // ∂y/∂den_lin   = −amplitude·N·x/D²
+        out.set(3, || -amplitude * n * inv_d2); // ∂y/∂den_const = −amplitude·N/D²
     }
 
-    fn jacobian(&self, x: &[f64], p: &[f64]) -> Vec<f64> {
-        let amplitude = p[0];
-        let num_lin = p[1];
-        let den_lin = p[2];
-        let den_const = p[3];
-        let xi = x[0];
-        let n = xi * xi + num_lin * xi;
-        let d = xi * xi + den_lin * xi + den_const;
-        if d == 0.0 {
-            return vec![f64::NAN, f64::NAN, f64::NAN, f64::NAN];
-        }
-        let n_over_d = n / d;
-        let inv_d2 = 1.0 / (d * d);
+    /// The denominator changes over `x ~ den_lin + sqrt(den_const)`, the unit of both linear coefficients.
+    fn feature_scales(&self, p: &[f64]) -> Vec<f64> {
+        let (num_lin, den_lin, den_const) = (p[1].abs(), p[2].abs(), p[3].abs());
+        let x_length = size_or(den_lin + den_const.sqrt(), 1.0);
         vec![
-            n_over_d,                     // ∂y/∂amplitude
-            amplitude * xi / d,           // ∂y/∂num_lin
-            -amplitude * n * xi * inv_d2, // ∂y/∂den_lin
-            -amplitude * n * inv_d2,      // ∂y/∂den_const
+            size_or(p[0], 1.0),
+            num_lin + x_length,
+            x_length,
+            size_or(den_const, x_length * x_length),
         ]
+    }
+
+    /// `amplitude` is the plateau. `num_lin` is a length, measured by `feature_scales`.
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -111,34 +110,32 @@ impl Model for Mgh09Rational {
         }
     }
 
-    fn jac_slice_into(&self, xs: &[f64], params: &[f64], out: &mut [f64]) {
-        debug_assert_eq!(out.len(), xs.len() * 4);
+    fn jac_slice_into(&self, xs: &[f64], params: &[f64], tangents: &[Tangent], out: &mut [f64]) {
+        debug_assert_eq!(out.len(), xs.len() * tangents.len());
         let amplitude = params[0];
         let num_lin = params[1];
         let den_lin = params[2];
         let den_const = params[3];
-        for (i, &xi) in xs.iter().enumerate() {
+        for_rows::<4, _>(xs.iter(), tangents, out, |&xi, out| {
             let n = xi * xi + num_lin * xi;
             let d = xi * xi + den_lin * xi + den_const;
             if d == 0.0 {
-                out[i * 4] = f64::NAN;
-                out[i * 4 + 1] = f64::NAN;
-                out[i * 4 + 2] = f64::NAN;
-                out[i * 4 + 3] = f64::NAN;
+                out.fill(f64::NAN);
             } else {
                 let inv_d2 = 1.0 / (d * d);
-                out[i * 4] = n / d; // ∂y/∂amplitude
-                out[i * 4 + 1] = amplitude * xi / d; // ∂y/∂num_lin
-                out[i * 4 + 2] = -amplitude * n * xi * inv_d2; // ∂y/∂den_lin
-                out[i * 4 + 3] = -amplitude * n * inv_d2; // ∂y/∂den_const
+                out.set(0, || n / d); // ∂y/∂amplitude
+                out.set(1, || amplitude * xi / d); // ∂y/∂num_lin
+                out.set(2, || -amplitude * n * xi * inv_d2); // ∂y/∂den_lin
+                out.set(3, || -amplitude * n * inv_d2); // ∂y/∂den_const
             }
-        }
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     fn model() -> Mgh09Rational {
@@ -193,12 +190,7 @@ mod tests {
         assert_relative_eq!(j[3], 0.0, epsilon = 1e-12); // -amplitude·N/D² = 0
     }
 
-    // Central-difference (O(h^2)) sweep over three parameter regimes and
-    // several x-points, replacing the old single-point forward differences
-    // (h=1e-5..1e-7, max_relative=1e-4..1e-5). Each test keeps its name
-    // (traceability) but now checks only its own parameter index across the
-    // full regime/x-point grid. Regimes and x-points keep
-    // D = x² + den_lin·x + den_const away from 0 (the domain-guard boundary).
+    // Regimes and x points keep x² + den_lin·x + den_const away from 0.
     const MGH09_REGIMES: [[f64; 4]; 3] = [
         [0.19, 0.19, 0.12, 0.14], // nominal (near-certified MGH09 fit)
         [1e-3, 1e-3, 1e-3, 1e-2], // small amplitude/coefficients
@@ -209,14 +201,8 @@ mod tests {
     fn check_mgh09_param_central_diff(idx: usize) {
         for p in MGH09_REGIMES {
             for &x in &MGH09_XS {
-                let j = model().jacobian(&[x], &p);
-                let h = 1e-6 * p[idx].abs().max(1.0);
-                let mut pp = p;
-                pp[idx] += h;
-                let mut pm = p;
-                pm[idx] -= h;
-                let fd = (model().eval(&[x], &pp) - model().eval(&[x], &pm)) / (2.0 * h);
-                assert_relative_eq!(j[idx], fd, epsilon = 1e-7, max_relative = 1e-6);
+                let errors = difference_errors(&model(), &[x], &p);
+                assert!(errors[idx] < 1e-6, "{p:?} at {x:?}: {errors:?}");
             }
         }
     }
@@ -246,18 +232,6 @@ mod tests {
     }
 
     #[test]
-    fn jacobian_into_matches_jacobian() {
-        let x = &[1.5_f64];
-        let p = [0.19_f64, 0.19, 0.12, 0.14];
-        let j_vec = model().jacobian(x, &p);
-        let mut out = [0.0_f64; 4];
-        model().jacobian_into(x, &p, &mut out);
-        for k in 0..4 {
-            assert_relative_eq!(out[k], j_vec[k], epsilon = 1e-12);
-        }
-    }
-
-    #[test]
     fn eval_slice_matches_scalar() {
         let xs: Vec<f64> = [
             4.0, 2.0, 1.0, 0.5, 0.25, 0.167, 0.125, 0.1, 0.0833, 0.0714, 0.0625,
@@ -282,7 +256,7 @@ mod tests {
         let p = [0.19_f64, 0.19, 0.12, 0.14];
         let n = xs.len();
         let mut out = vec![0.0_f64; n * 4];
-        model().jac_slice_into(&xs, &p, &mut out);
+        model().jac_slice_into(&xs, &p, &[Tangent::Unit; 4], &mut out);
         for (i, xi) in xs.iter().enumerate() {
             let j = model().jacobian(&[*xi], &p);
             for k in 0..4 {

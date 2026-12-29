@@ -23,6 +23,7 @@ from oracles.bench_contract import (
     SpeedInferenceResult,
     SuiteCase,
 )
+from oracles.calibration import CalibrationSample
 from oracles.inference import (
     CalibrationStat,
     SpeedStat,
@@ -146,32 +147,40 @@ def _compute_winner_stability(
 
 
 def _compute_calibration(
-    report: BenchReport,
+    sample: CalibrationSample | None,
     cfg: InferenceConfig,
 ) -> CalibrationResult:
-    """Aggregate subject pulls from all deep-dive analyzed cases.
-
-    The subject is identified by history_source == "real" (only the subject records
-    a measured convergence history; oracle backends are "reconstructed"). This is
-    subject-blind — no backend id is hardcoded.
-    """
-    pulls: list[float] = [
-        p
-        for f in report.analyzed
-        for _sid, prof in f.profiles.items()
-        if prof.history_source == "real"
-        for p in prof.uncertainty.pulls
-    ]
+    """Judge the pulls of the calibration fits (see :mod:`oracles.calibration`)."""
+    pulls = [] if sample is None else sample.pulls
     cal_stat: CalibrationStat = coverage_test(
         pulls,
+        fit_ids=[] if sample is None else sample.fit_ids,
+        case_ids=[] if sample is None else sample.case_ids,
+        draws=cfg.bootstrap_b,
+        seed=cfg.seed,
         nominal=cfg.coverage_nominal,
         alpha=cfg.alpha_calibration,
         min_pulls=cfg.min_pulls,
         equivalence_margin=cfg.calibration_margin,
     )
+    counts = (
+        {}
+        if sample is None
+        else {
+            "cases": sample.cases,
+            "cases_without_noise": sample.cases_without_noise,
+            "fits_without_errors": sample.fits_without_errors,
+            "values_without_error": sample.values_without_error,
+        }
+    )
     # Engine→contract bridge: snake_case model_dump() keys are accepted by the
     # contract views because _Base sets populate_by_name=True (do not remove that).
-    return CalibrationResult.model_validate(cal_stat.model_dump())
+    result = CalibrationResult.model_validate({**cal_stat.model_dump(), **counts})
+    if result.skipped and sample is not None and sample.cases > 0:
+        # Cases were fitted and hardly a standard error came back. That is a finding about
+        # the solver and not a lack of evidence, so it fails.
+        return result.model_copy(update={"skipped": False, "passed": False})
+    return result
 
 
 def _compute_speed_inference(
@@ -208,14 +217,27 @@ def compute_inference(
     report: BenchReport,
     raw_sink: dict[tuple[str, str], dict[str, list[float]]],
     config: InferenceConfig | None = None,
+    calibration_sample: CalibrationSample | None = None,
 ) -> InferenceBlock:
-    """Bootstrap CIs + TOST equivalence + winner stability from the raw sink."""
+    """Bootstrap CIs + TOST equivalence + winner stability from the raw sink.
+
+    ``calibration_sample`` holds the pulls of the calibration fits. Without it the
+    calibration record says ``skipped``; the pulls of the profiles are not used instead,
+    because all cases share their noise there.
+    """
     cfg = config or DEFAULT_CONFIG
+    if calibration_sample is not None:
+        cfg = cfg.model_copy(
+            update={
+                "calibration_repeats": calibration_sample.repeats,
+                "calibration_seed": calibration_sample.seed,
+            },
+        )
 
     cases = _compute_case_inferences(report, raw_sink, cfg)
     equivalence = _compute_equivalence(report, cfg)
     stab = _compute_winner_stability(report, cfg)
-    calibration = _compute_calibration(report, cfg)
+    calibration = _compute_calibration(calibration_sample, cfg)
     speed_inference = _compute_speed_inference(cases, cfg)
 
     return InferenceBlock(

@@ -7,7 +7,7 @@ Saturation is "backends agree at a NEAR-PERFECT fit" — both conditions matter:
 agreement (``max-min ≤ interbackend_tol``) AND a real fit-quality floor
 (``min(r²) ≥ r2_floor``, default 0.99). Agreement alone is not enough: a case
 where every backend is equally mediocre (r² ≈ 0.5) is *not* solved and must not
-be reported as saturated (EF-PY-09). The floor blocks both "everyone failed"
+be reported as saturated. The floor blocks both "everyone failed"
 and "everyone is so-so".
 """
 
@@ -105,7 +105,7 @@ def test_tol_parameter_loosens_classification() -> None:
 def test_mediocre_agreement_is_not_saturated() -> None:
     """Backends agreeing at r²≈0.5 is *mediocre*, not 'solved' — must NOT saturate.
 
-    EF-PY-09: the old 0.5 floor let an equally-so-so case (all backends at
+    The old 0.5 floor let an equally-so-so case (all backends at
     r²≈0.5, spread ≤ tol) be reported as 'saturated / too easy', overstating.
     Saturation means 'backends agree at a near-perfect fit', not 'agree at
     mediocre'. The floor is a real noise ceiling (~0.99), so a 0.5-cluster fails.
@@ -115,7 +115,7 @@ def test_mediocre_agreement_is_not_saturated() -> None:
 
 
 def test_near_perfect_agreement_still_saturated() -> None:
-    """A category at r²≈0.999 with spread ≤ tol still IS saturated (EF-PY-09)."""
+    """A category at r²≈0.999 with spread ≤ tol still IS saturated."""
     suite = [_case("HI-001", "easy", {"a": 0.999, "b": 0.9991})]
     assert _saturated_categories(suite) == ["easy"]
 

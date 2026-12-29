@@ -1,4 +1,4 @@
-"""EF-PY-12 regression: _correlation must LOG its silent covariance failure.
+"""_correlation must LOG its silent covariance failure.
 
 When the inner spectrafit fit/covariance call inside ``_correlation`` raises an
 Exception, the function correctly returns ``[]`` (covariance is optional and must
@@ -34,7 +34,7 @@ def test_correlation_logs_on_covariance_failure(
 ) -> None:
     """_correlation logs a WARNING when the inner fit raises, and still returns [].
 
-    EF-PY-12: silent failure — a bare ``except Exception: return []`` emitted no
+    A bare ``except Exception: return []`` emitted no
     log record.  The fix: log before returning so a systematically broken covariance
     path is visible in the run output.
     """
@@ -44,7 +44,7 @@ def test_correlation_logs_on_covariance_failure(
     import oracles.backends._spectrafit as _sf_mod
 
     def _boom(*_args: object, **_kwargs: object) -> None:
-        raise RuntimeError("injected covariance failure (EF-PY-12 test)")
+        raise RuntimeError("injected covariance failure (test)")
 
     monkeypatch.setattr(_sf_mod.SpectraFitBackend, "build", _boom)
 
@@ -63,7 +63,7 @@ def test_correlation_logs_on_covariance_failure(
     warning_records = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert warning_records, (
         "No WARNING was emitted when _correlation's inner fit raised. "
-        "EF-PY-12: silent failure must become a visible log record."
+        "Silent failure must become a visible log record."
     )
     # The message should mention correlation or covariance so it is diagnosable
     combined = " ".join(r.getMessage() for r in warning_records).lower()

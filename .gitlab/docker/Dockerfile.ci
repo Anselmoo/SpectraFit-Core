@@ -7,7 +7,7 @@
 #
 # Build-time arg lets CI pin a specific cargo-llvm-cov release without
 # editing the Dockerfile body:
-#   docker build --build-arg LLVM_COV_VERSION=v0.8.7 ...
+#   docker build --build-arg LLVM_COV_VERSION=v0.9.4 ...
 #
 # LLVM_COV_SHA256 must be bumped alongside LLVM_COV_VERSION — it pins the
 # sha256 of the x86_64-unknown-linux-gnu tarball for that release (see the
@@ -26,24 +26,24 @@
 # the image already carries them. Per-pipeline cost recovery: ~18–25 min.
 #
 # To rebuild the image (manual bootstrap or after a dep bump):
-#   docker build --build-arg LLVM_COV_VERSION=v0.8.7 \
+#   docker build --build-arg LLVM_COV_VERSION=v0.9.4 \
 #     -t "$CI_REGISTRY_IMAGE/ci:latest" \
 #     -f .gitlab/docker/Dockerfile.ci .
 #   docker push "$CI_REGISTRY_IMAGE/ci:latest"
 # OR: manually trigger the `build:ci-image` job in GitLab CI.
 
 # renovate: datasource=github-releases depName=taiki-e/cargo-llvm-cov
-ARG LLVM_COV_VERSION=v0.8.7
-ARG LLVM_COV_SHA256=9a75fe29538d3800b3da57f6f6efb64cba5c720a257bf0cb8b51f39d495a9168
+ARG LLVM_COV_VERSION=v0.9.4
+ARG LLVM_COV_SHA256=d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482
 # renovate: datasource=github-releases depName=lycheeverse/lychee extractVersion=^lychee-(?<version>v.+)$
 ARG LYCHEE_VERSION=v0.24.2
 # MUSL build, not gnu — see the RUN block below. sha256 of
 # lychee-x86_64-unknown-linux-musl.tar.gz for this tag.
 ARG LYCHEE_SHA256=73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5
 # renovate: datasource=github-releases depName=rust-lang/rust
-ARG RUST_VERSION=1.96.0
+ARG RUST_VERSION=1.100.1
 # renovate: datasource=npm depName=@playwright/test
-ARG PLAYWRIGHT_VERSION=1.63.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 
 FROM nikolaik/python-nodejs:python3.13-nodejs22-bookworm
 
@@ -57,11 +57,14 @@ ARG PLAYWRIGHT_VERSION
 # 1. System build deps — cmake + gfortran + LAPACK/OpenBLAS for netlib-src
 #    (transitive dep of spectrafit-varpro → nalgebra-lapack).
 #    mold: faster linker (~25–40 % link-time reduction on large Rust workspaces).
+#    openssl: signs the GitHub App JWT (scripts/github_app_token.py); named
+#    explicitly so the smoke-check below fails the build if it is ever missing.
 RUN apt-get update -qq && \
     apt-get install -y --no-install-recommends \
         build-essential pkg-config cmake gfortran \
         liblapack-dev libopenblas-dev \
-        mold && \
+        mold \
+        openssl && \
     rm -rf /var/lib/apt/lists/*
 
 # 1b. Playwright chromium SYSTEM LIBRARIES (libnspr4, libnss3, libatk*, …).
@@ -70,11 +73,11 @@ RUN apt-get update -qq && \
 #     baked here. Without them chromium's launch crashes with
 #     `libnspr4.so: cannot open shared object file` — a hard launch failure,
 #     not a clean test skip — which reds the BLOCKING report_e2e render gate in
-#     .gitlab/50-build.yml (Invariant 0 / andon-strict). `playwright
+#     .gitlab/50-build.yml. `playwright
 #     install-deps` resolves the exact apt set for the installed Playwright
 #     version, so we never hand-maintain the libnspr4/libnss3/libatk list. We
 #     pin the Playwright major to match web/package.json (@playwright/test
-#     ^1.63.0) so this layer's content stays deterministic across rebuilds
+#     ^1.66.1) so this layer's content stays deterministic across rebuilds
 #     (same rationale as the pinned RUST_VERSION below). `--with-deps` here
 #     would also download the browser binary into root's cache; we only need
 #     the system libs at image-build time, so `install-deps` is the lean
@@ -169,7 +172,7 @@ RUN curl -sSfL --retry 3 --retry-delay 5 -o /tmp/lychee.tar.gz \
     rm -f /tmp/lychee.tar.gz
 
 # 4. Smoke-check: fail the image build early if anything is missing.
-RUN for tool in rustc cargo cargo-llvm-cov lychee cmake gfortran cc mold node npm uv python3; do \
+RUN for tool in rustc cargo cargo-llvm-cov lychee cmake gfortran cc mold node npm uv python3 openssl; do \
         command -v "$tool" || { echo "MISSING: $tool"; exit 1; }; \
     done && \
     echo "smoke-check passed" && \
@@ -181,5 +184,5 @@ RUN for tool in rustc cargo cargo-llvm-cov lychee cmake gfortran cc mold node np
     uv --version && python3 --version
 # cargo-llvm-cov is invoked as a cargo subcommand (`cargo llvm-cov ...`), not a
 # standalone binary. Running `cargo-llvm-cov --version` directly hits its
-# subcommand router and errors `expected subcommand 'llvm-cov'`. Pipeline #12
+# subcommand router and errors `expected subcommand 'llvm-cov'`. A pipeline
 # revealed this — the image built cleanly all the way through this smoke check.

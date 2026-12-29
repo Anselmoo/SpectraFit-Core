@@ -25,8 +25,9 @@ import os
 import resource
 import sys
 from collections.abc import Callable, Collection, Sequence
+from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import typer
 from pydantic import BaseModel, ConfigDict, Field
@@ -41,6 +42,12 @@ from oracles.bench_contract import (
     SpeedInferenceResult,
 )
 from oracles.engine import build_report
+from oracles.evidence import (
+    calibration_contradiction,
+    read_records,
+    speed_contradiction,
+    too_few_values,
+)
 from oracles.forensics import render_regressions
 from oracles.known_failures import (
     KNOWN_FAILURES,
@@ -65,6 +72,9 @@ from oracles.stability import (
     verdict_line,
 )
 
+Acceptance = Literal["solver", "r2_floor"]
+"""What ``gate`` takes for a failed fit: see its ``--acceptance`` option."""
+
 GateAxisName = Literal[
     "speed",
     "accuracy",
@@ -88,7 +98,7 @@ only present when their respective inferential-stats records are provided
 
 ``known_failures`` is evidence-conditional on the run's suite case ids: it is
 only present when ``run_case_ids`` is passed, and it fails when a case on the
-shrink-only known-failure list ran without regressing (#93)."""
+shrink-only known-failure list ran without regressing."""
 
 app = typer.Typer(help="spectrafit-core benchmark engine", no_args_is_help=True)
 
@@ -132,7 +142,7 @@ def _resolve_run_backends(
     ``tolerance_mode`` (``--tolerance-mode``) is handed to every backend unchanged.
 
     The ablation variants in :data:`oracles.backends.ABLATION_BACKENDS`
-    (``spectrafit_fd``, #93) resolve only when named explicitly; the default
+    (``spectrafit_fd``) resolve only when named explicitly; the default
     roster (``backends_arg is None``) never contains them.
     """
     roster = get_backends(_tolerance_mode(tolerance_mode), ablation=True)
@@ -690,27 +700,48 @@ def _gate_resolve_run(
     return manifest, path, run_id, baseline_id
 
 
+def _first_line(error: Exception) -> str:
+    """Name an error in one line."""
+    lines = str(error).splitlines()
+    return lines[0] if lines else type(error).__name__
+
+
+def _require_sound_records(
+    calibration: CalibrationResult | None,
+    speed_inference: SpeedInferenceResult | None,
+) -> None:
+    """Raise ValueError when a record contradicts itself."""
+    if calibration is not None and (wrong := calibration_contradiction(calibration)):
+        msg = f"calibration: {wrong}"
+        raise ValueError(msg)
+    if speed_inference is not None and (wrong := speed_contradiction(speed_inference)):
+        msg = f"speed over the cases: {wrong}"
+        raise ValueError(msg)
+
+
 def _gate_load_inference_evidence(
     path: Path,
+    *,
+    run_id: str,
+    as_json: bool,
 ) -> tuple[CalibrationResult | None, SpeedInferenceResult | None]:
     """Extract the evidence-conditional inference records from results.json.
 
-    Mirrors the extraction pattern in ``oracles.audit.runner`` — camelCase
-    keys, try/except guarded so a missing or malformed inference block never
-    causes a false gate failure (returns ``(None, None)`` on any error).
+    A run without the records yields ``None`` for each. Records that are there and
+    cannot be read end the command with exit code 2: evidence that is broken must not
+    look like evidence that is absent.
     """
-    calibration: CalibrationResult | None = None
-    speed_inference: SpeedInferenceResult | None = None
     try:
-        results_raw = json.loads(path.read_text(encoding="utf-8"))
-        inf = results_raw.get("inference") or {}
-        if inf.get("calibration"):
-            calibration = CalibrationResult.model_validate(inf["calibration"])
-        if inf.get("speedInference"):
-            speed_inference = SpeedInferenceResult.model_validate(inf["speedInference"])
-    except Exception:  # noqa: BLE001 - defensive: parse error / missing build
-        calibration = None
-        speed_inference = None
+        calibration, speed_inference = read_records(path)
+        _require_sound_records(calibration, speed_inference)
+    except (OSError, ValueError, AttributeError) as error:
+        msg = (
+            f"regression gate: the calibration and speed records of run {run_id} "
+            f"cannot be read ({_first_line(error)})"
+        )
+        payload = json.dumps({"status": "error", "error": msg, "run_id": run_id})
+        typer.echo(payload if as_json else msg, err=not as_json)
+        raise typer.Exit(2) from error
     return calibration, speed_inference
 
 
@@ -726,6 +757,22 @@ def _gate_load_suite_ids(path: Path) -> frozenset[str] | None:
         suite = json.loads(path.read_text(encoding="utf-8"))["suite"]
         return frozenset(str(case["id"]) for case in suite)
     except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _gate_load_policy_ids(path: Path) -> list[str] | None:
+    """Return the ids of the cases whose status the acceptance policy changes, or ``None``.
+
+    These are the cases with a regression by the solvers' ``success`` that the policy ``r2_floor``
+    accepts, in suite order. ``None`` when the run carries no policy verdict (it was written
+    before there was one, or ``suite`` is malformed).
+    """
+    try:
+        suite = json.loads(path.read_text(encoding="utf-8"))["suite"]
+        if any(case.get("acceptedByPolicy") is None for case in suite):
+            return None
+        return [str(c["id"]) for c in suite if c["regression"] and c["acceptedByPolicy"]]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
@@ -859,6 +906,71 @@ def _gate_axis_summary(
     return geomean, reg_ids, axes, failures, warnings
 
 
+def _gate_evidence_checks(
+    report: GateReport,
+    calibration: CalibrationResult | None,
+    speed_inference: SpeedInferenceResult | None,
+    *,
+    axes: dict[str, dict[str, float | int | str | bool | None]],
+    failures: list[str],
+    say: Callable[..., None],
+) -> list[str]:
+    """Carry the verdicts of the statistical checks into ``axes`` and ``failures``.
+
+    ``_gate_evaluate`` forms an axis only for a record that is there and not skipped.
+    Returns the names of the checks this run gives no evidence for.
+    """
+    by_axis = {a.axis: a for a in report.axes}
+    not_checked: list[str] = []
+    for name in ("sigma_calibration", "speed_inference"):
+        if (result := by_axis.get(name)) is None:
+            not_checked.append(name)
+            say(f"{name}: not checked, this run has no evidence for it")
+            continue
+        axes[name] = {
+            "value": result.value,
+            "threshold": result.threshold,
+            "warn_threshold": None,
+            "level": result.state,
+            "pass": result.state == "pass",
+        }
+    if calibration is not None and "sigma_calibration" in axes:
+        c = calibration
+        band = f"{c.nominal - c.equivalence_margin:.4f} to {c.nominal + c.equivalence_margin:.4f}"
+        text = (
+            f"only {c.n} values came with a standard error, too few to judge"
+            if too_few_values(c)
+            else f"{c.coverage:.1%} of the values lie within one standard error, "
+            f"interval {c.coverage_ci_lo:.4f} to {c.coverage_ci_hi:.4f}, allowed {band}"
+        )
+        say(f"standard errors: {text}")
+        if c.cases_without_noise:
+            say(f"  left out: {c.cases_without_noise} cases without noise")
+        lost = sum(c.fits_without_errors.values())
+        if lost:
+            reasons = ", ".join(f"{k} {v}" for k, v in sorted(c.fits_without_errors.items()))
+            total = lost + (c.n_fits or 0)
+            say(f"  not part of this share: {lost} of {total} fits without any error ({reasons})")
+        if c.values_without_error:
+            say(f"  not part of this share: {c.values_without_error} single values without one")
+        axes["sigma_calibration"] |= {
+            "cases": c.cases,
+            "cases_without_noise": c.cases_without_noise,
+            "fits": c.n_fits,
+            "fits_without_errors": lost,
+            "values_without_error": c.values_without_error,
+        }
+        if not axes["sigma_calibration"]["pass"]:
+            failures.append(f"standard errors are not calibrated: {text}")
+    if speed_inference is not None and "speed_inference" in axes:
+        s = speed_inference
+        text = f"geomean {s.geomean_speedup:.2f}x, interval {s.ci_lo:.2f} to {s.ci_hi:.2f}"
+        say(f"speed over the cases: {text}")
+        if not axes["speed_inference"]["pass"]:
+            failures.append(f"the speed-up is not established: {text} (must lie above 1)")
+    return not_checked
+
+
 def _gate_self_perf_check(
     *,
     category: str,
@@ -950,6 +1062,8 @@ def _gate_emit_verdict(
     failures: list[str],
     warnings: list[str],
     known_failures: list[dict[str, str]],
+    accepted_by_policy: list[str] | None,
+    not_checked: list[str],
 ) -> None:
     """Compute the overall status and print/exit exactly like the original inline tail.
 
@@ -983,6 +1097,8 @@ def _gate_emit_verdict(
             "failures": failures,
             "warnings": warnings,
             "known_failures": known_failures,
+            "accepted_by_policy_case_ids": accepted_by_policy,
+            "not_checked": not_checked,
         }
         typer.echo(json.dumps(result, indent=2))
         if status == "fail":
@@ -1000,6 +1116,29 @@ def _gate_emit_verdict(
             typer.echo(f" ! {w}")
         return
     typer.echo("regression gate passed")
+
+
+@app.command()
+def audit(
+    category: str = typer.Option("benchmark", help="Report category whose newest run is audited."),
+) -> None:
+    """Audit the newest run again, with what the audit tests showed since.
+
+    A run is audited when it ends. The audit tests can only run after that, because one of
+    them reads the results of the run. Run them, then this command: it reads their record
+    (``pytest tests/audit`` writes it) and renews the rung in trust.json and results.json.
+    """
+    from oracles.audit.runner import run_audit
+    from oracles.reports import latest_run_dir
+
+    run_dir = latest_run_dir(category)
+    if run_dir is None or not (run_dir / "results.json").exists():
+        typer.echo(f"audit: no run with results in category {category!r}", err=True)
+        raise typer.Exit(code=2)
+    block = run_audit(run_dir).block
+    typer.echo(f"audit of {run_dir.name}: rung {int(block.rung)} of 5")
+    for wire in block.wires:
+        typer.echo(f"  {wire.wire_id:<4} {wire.status:<8} {wire.evidence}")
 
 
 @app.command()
@@ -1029,6 +1168,16 @@ def gate(
         ),
     ),
     category: str = typer.Option("benchmark", help="Report category subtree."),
+    acceptance: Annotated[
+        Acceptance,
+        typer.Option(
+            help=(
+                "What counts as a regression: 'solver' = a backend reports success=False; "
+                "'r2_floor' = and its r² is below 0.9 too. The known-failure list belongs to "
+                "'solver' and is not used with 'r2_floor'."
+            ),
+        ),
+    ] = "solver",
     *,
     as_json: bool = typer.Option(
         False,  # noqa: FBT003 — typer.Option's own constructor, default is conventionally positional
@@ -1038,7 +1187,7 @@ def gate(
             "human-readable echo lines. All gate axes + thresholds + failure "
             "messages + regression case IDs surfaced for CI annotation use "
             "(GitHub Actions / GitLab CI per-file feedback). Exit code semantics "
-            "are unchanged: 0 = pass, 1 = fail, 2 = missing run."
+            "are unchanged: 0 = pass, 1 = fail, 2 = missing run or unreadable records."
         ),
     ),
     warn_geomean: float | None = typer.Option(
@@ -1082,6 +1231,9 @@ def gate(
 ) -> None:
     """Regression gate: fail (exit 1) on speed/accuracy/regression/self-perf breakage.
 
+    It also fails when the run's own statistics fail: the standard errors do not describe
+    the scatter of the results, or the speed-up is not established over the cases.
+
     Note:
         Each axis has an optional WARN threshold sitting between today's hard
         floor and the headroom. WARN exits 0 (so CI doesn't fail) but stamps
@@ -1099,8 +1251,30 @@ def gate(
 
     # Extract inference evidence from results.json for the evidence-conditional gate
     # axes (W10/W11: sigma_calibration + speed_inference).
-    _gate_calibration, _gate_speed_inference = _gate_load_inference_evidence(path)
+    _gate_calibration, _gate_speed_inference = _gate_load_inference_evidence(
+        path,
+        run_id=run_id,
+        as_json=as_json,
+    )
     run_case_ids = _gate_load_suite_ids(path)
+    policy_ids = _gate_load_policy_ids(path)
+    evaluate = _gate_evaluate
+    match acceptance:
+        case "solver":
+            pass
+        case "r2_floor":
+            if policy_ids is None:
+                msg = f"regression gate: run {run_id} has no verdict of the acceptance policy"
+                typer.echo(
+                    json.dumps({"status": "error", "error": msg, "run_id": run_id})
+                    if as_json
+                    else msg,
+                    err=not as_json,
+                )
+                raise typer.Exit(2)
+            regressed = manifest.get("regression_case_ids") or []
+            manifest["regression_case_ids"] = [c for c in regressed if c not in policy_ids]
+            evaluate = partial(_gate_evaluate, known_failures=())
 
     # Pure-kernel evaluation of the 3 manifest-driven axes (speed / accuracy /
     # regressions). The self-vs-self perf axis is appended below because it
@@ -1114,7 +1288,7 @@ def gate(
         warn_dr2=warn_dr2,
         warn_regressions=warn_regressions,
     )
-    report = _gate_evaluate(
+    report = evaluate(
         manifest,
         thresholds,
         calibration=_gate_calibration,
@@ -1134,11 +1308,29 @@ def gate(
         say=_say,
     )
 
+    not_checked = _gate_evidence_checks(
+        report,
+        _gate_calibration,
+        _gate_speed_inference,
+        axes=axes,
+        failures=failures,
+        say=_say,
+    )
+    if run_case_ids is None:
+        not_checked.append("known_failures")
+        _say("known_failures: not checked, the list of cases of this run cannot be read")
+
     known_failures_payload = _gate_known_failure_summary(
         report,
         failures=failures,
         say=_say,
     )
+
+    if policy_ids is not None:
+        _say(
+            f"status changed by the acceptance policy r2_floor ({len(policy_ids)}): "
+            f"{', '.join(policy_ids) or 'none'}",
+        )
 
     pin_summary = _gate_self_perf_check(
         category=category,
@@ -1163,6 +1355,8 @@ def gate(
         failures=failures,
         warnings=warnings,
         known_failures=known_failures_payload,
+        accepted_by_policy=policy_ids,
+        not_checked=not_checked,
     )
 
 
@@ -1247,6 +1441,7 @@ def _narrate_from_manifest(manifest: dict[str, Any]) -> str:
         regressions.") and, deliberately unlike the truncated regression-id
         previews used elsewhere in this module, never truncates the id list —
         the paragraph is written for release notes, not logs.
+        The known failures are named apart, since the gate does not count them.
     """
     baseline = manifest.get("baseline_solver_id", "lmfit")
     # Canonical key first, then the one-cycle legacy alias, then a neutral 1.0
@@ -1261,7 +1456,9 @@ def _narrate_from_manifest(manifest: dict[str, Any]) -> str:
     win_rate = float(manifest.get("spectrafit_win_rate", 0.0))
     n_cases = int(manifest.get("n_cases", 0))
     run_id = str(manifest.get("run_id", "unknown"))
-    reg_ids = list(manifest.get("regression_case_ids") or [])
+    failed_ids = list(manifest.get("regression_case_ids") or [])
+    reg_ids, _ = classify_known_failures(failed_ids, None)
+    known_ids = [case_id for case_id in failed_ids if case_id not in reg_ids]
 
     match len(reg_ids):
         case 0:
@@ -1270,6 +1467,8 @@ def _narrate_from_manifest(manifest: dict[str, Any]) -> str:
             regressions_clause = f"One regression: {reg_ids[0]}."
         case n:
             regressions_clause = f"{n} regressions: {', '.join(reg_ids)}."
+    if known_ids:
+        regressions_clause += f" Known failures, not counted: {', '.join(known_ids)}."
 
     return (
         f"SpectraFit improves peak-fitting speed by {_fmt_speedup(geomean)} geomean "
@@ -1408,7 +1607,9 @@ def trend(
     each axis at the top so a regression is visible in 3 lines, not 30. Use
     after a series of changes to answer "did *we* get slower this week?" — the
     per-run history the self-vs-self pin can only answer for one snapshot at
-    a time.
+    a time. ``regressions`` and the gate state of runs before version 0.2.0
+    also count the known failures, those of later runs do not, so the two are
+    not comparable.
 
     Note:
         The tracked field set (:data:`_TREND_FIELDS`) matches ``manifest.json``

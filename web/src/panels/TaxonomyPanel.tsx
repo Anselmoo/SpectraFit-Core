@@ -1,13 +1,13 @@
 /**
  * Failure-mode taxonomy — the dashboard's falsification record.
  *
- * Six catches (2 Track-0 engine self-catches + 4 render-defect catches) from the
+ * Six catches (2 engine self-catches + 4 render-defect catches) from the
  * audit pipeline running against the engine itself and the Playwright render-audit.
  * This is a BESPOKE .glass card (matching the wire-matrix card pattern) — AuditPanel
  * renders audit records bare, so this card carries its own single <h2> heading.
  *
- * Wave B2: Track-0 self-catches elevated as warm signpost (Kare), render-defects
- * collapsed behind progressive disclosure (Jobs).
+ * Engine self-catches elevated as warm signpost, render-defects
+ * collapsed behind progressive disclosure.
  */
 import { useState } from "react";
 import { FAILURE_MODES } from "./taxonomy";
@@ -16,8 +16,8 @@ import type { FailureMode } from "./taxonomy";
 export function TaxonomyPanel() {
   const [expanded, setExpanded] = useState(false);
 
-  // Track-0 catches (category="track0") are always visible — they're the heart of the story.
-  // Render-defect catches (category="render") are collapsed by default (Jobs — reduction).
+  // Engine self-catches (category="track0") are always visible — they're the heart of the story.
+  // Render-defect catches (category="render") are collapsed by default.
   const alwaysVisible = FAILURE_MODES.filter((m) => m.category === "track0");
   const collapsible = FAILURE_MODES.filter((m) => m.category === "render");
 
@@ -56,7 +56,7 @@ export function TaxonomyPanel() {
 
   return (
     <div className="glass" style={{ padding: "var(--space-6)" }}>
-      {/* Kare — warm signpost: name the story, not just the list */}
+      {/* Warm signpost: name the story, not just the list */}
       <h2
         style={{
           margin: "0 0 var(--space-2)",
@@ -79,7 +79,7 @@ export function TaxonomyPanel() {
         dashboard as it actually renders.
       </p>
 
-      {/* Always-visible: Track-0 self-catches */}
+      {/* Always-visible: engine self-catches */}
       {alwaysVisible.length > 0 && (
         <>
           <div
@@ -93,7 +93,7 @@ export function TaxonomyPanel() {
               margin: "0 0 var(--space-2)",
             }}
           >
-            Engine self-catches (Track 0)
+            Engine self-catches
           </div>
           <ul
             style={{
@@ -110,7 +110,7 @@ export function TaxonomyPanel() {
         </>
       )}
 
-      {/* Progressive disclosure: render-defect catches (Jobs — collapse the wall) */}
+      {/* Progressive disclosure: render-defect catches */}
       {collapsible.length > 0 && (
         <>
           <button

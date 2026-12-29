@@ -6,15 +6,14 @@
   (Zensical's documented per-page template override, identical mechanism to
   docs/index.md's `template: home.html`).
 
-  [cupertino-council pass, 2026-08-01] replaces the previous pattern where
+  This template replaces the previous pattern where
   each of the 6 top-level section-index pages (contributor-guide, explanation,
   getting-started, how-to, reference, tutorials/gallery) hand-pasted an
   identical `<section class="sf-section-hero" markdown>` HTML block directly
   into its own markdown body — including, in every one of the 6 files, the
   section icon's full raw <svg> markup copy-pasted inline (not even using the
   `.icons/lucide/*.svg` include every other icon usage on this site already
-  goes through). A boring-to-brilliant scope-check on "should this be
-  templated" concluded yes: 6 hand-copied blocks is the same class of drift
+  goes through). 6 hand-copied blocks are the same class of drift
   risk that already bit this project once (nav-item.html/tabs-item.html
   going out of parity on icon support). This template is the single source
   of the icon-badge wrapper; only `page.meta.icon` (already required) and
@@ -22,13 +21,12 @@
   keeping the tagline's own inline links intact without needing a markdown
   filter) are page-specific now.
 
-  New in this pass: the `cards:` front-matter list, rendered below the
+  New with this template: the `cards:` front-matter list, rendered below the
   existing section-hero content as a `.sf-card-grid` — one card per leaf
   page in this section. See docs/reference/index.md for the first example.
 
   Also carried forward from the old hand-pasted markup: the optional
-  single "where to go first" CTA (`.sf-section-hero__action`, cupertino
-  Decision A — see docs/stylesheets/pages/section-hero.css) is now a
+  single "where to go first" CTA (`.sf-section-hero__action`, see docs/stylesheets/pages/section-hero.css) is now a
   `cta: {text, link}` front-matter field per page instead of a literal
   `[text](link.md){ .sf-button ... }` line, rendered as the last child of
   `.sf-section-hero` itself (same position it held in the old markup).
@@ -86,7 +84,13 @@
     <div class="sf-card-grid">
       {% for card in page.meta.cards %}
         <a class="sf-card" href="{{ card.link | url }}">
-          <span class="sf-card__icon">{% include ".icons/" ~ card.icon ~ ".svg" %}</span>
+          {% if card.picture %}
+            {% for mode in ["light", "dark"] %}
+              <img class="sf-card__picture sf-card__picture--{{ mode }}" src="{{ ('images/cards/' ~ card.picture ~ '-' ~ mode ~ '.svg') | url }}" alt="" width="640" height="400" loading="lazy">
+            {% endfor %}
+          {% else %}
+            <span class="sf-card__icon">{% include ".icons/" ~ card.icon ~ ".svg" %}</span>
+          {% endif %}
           <span class="sf-card__title">{{ card.title }}</span>
         </a>
       {% endfor %}

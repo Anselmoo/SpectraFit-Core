@@ -2,7 +2,7 @@
 # shell-env recipe (mirrors .github/workflows/ci.yml). Floors are set against the
 # measured global coverage baseline (~94 %).
 #
-# cmake/gfortran/mold/cargo-llvm-cov are baked into the CI image; per-job cache
+# mold/cargo-llvm-cov are baked into the CI image; per-job cache
 # declarations replace the old global cache (see docs/contributor-guide/ci-pipeline.md).
 #
 # test:python:rust-cov — rust + static buckets; instrumented maturin + cargo test
@@ -17,12 +17,11 @@
 #
 # Why two jobs instead of one?
 # The combined instrumented build (~21 min) + pytest sweep (~42 min) exceeded the
-# GWDG shared-runner maximum_timeout of 3600 s — pipelines 807234/807266/807290
-# all died at exactly 60 m with job_execution_timeout. The runner cap is 3600 s
+# GWDG shared-runner maximum_timeout of 3600 s and
+# died at exactly 60 m with job_execution_timeout. The runner cap is 3600 s
 # and is set by GWDG admins at runner registration time; a job-level `timeout:`
 # is clamped to min(job, runner_max, project_max). Until GWDG raises runner
-# maximum_timeout to ≥ 7200 s (contact GWDG support; reference runner IDs 80579
-# and 80750), the 2h timeout: below is aspirational but the split ensures each
+# maximum_timeout to ≥ 7200 s (contact GWDG support), the 2h timeout: below is aspirational but the split ensures each
 # job fits inside the current 1h runner cap.
 # Trade-off: Python-driven Rust coverage is lost (pytest no longer runs against
 # the llvm-cov-instrumented .so). Recover by folding back together once GWDG
@@ -58,7 +57,8 @@ test:python:rust-cov:
       source <(cargo llvm-cov show-env --sh)
       export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"
       export CARGO_INCREMENTAL=0
-      UV_CACHE_DIR=.uv-cache uv run maturin develop
+      # `panic-probe`: the panic-boundary tests below drive guard's panic arm.
+      UV_CACHE_DIR=.uv-cache uv run maturin develop --features pyo3/extension-module,panic-probe
       # Note: do NOT re-source show-env here — env vars persist in this shell block.
       # A second source triggers a cargo metadata subprocess under the instrumentation
       # shim, pushing RSS over the cgroup limit.
@@ -75,7 +75,10 @@ test:python:rust-cov:
       # never-merged copies of every lib.rs symbol. llvm-cov counts both, so the
       # never-executed cargo-test copy drags the merged report down. No tests are
       # lost by excluding it here.
-      cargo test --workspace --exclude spectrafit-core --quiet
+      # Skipped here only: the paired rate test of the boundary rule fits 336 times,
+      # over four times as slow instrumented. It runs in test:rust.
+      # spectrafit-ode is not in the wheel and has its own job (test:rust:ode).
+      cargo test --workspace --exclude spectrafit-core --exclude spectrafit-ode --quiet -- --skip the_rule_raises_the_success_rate_at_20_passes
       # Binding pytest subset, run against the same instrumented extension
       # (maturin develop above) so its profraw lands in the same
       # CARGO_LLVM_COV_TARGET_DIR as cargo test's — this is what gives
@@ -89,7 +92,8 @@ test:python:rust-cov:
       # matches test:python:pytest's style; skips writing .pytest_cache. This
       # is only the binding-facing subset (tests/unit/spectrafit_core) — the
       # full sweep still runs, uninstrumented, in test:python:pytest.
-      UV_CACHE_DIR=.uv-cache PYTHONPATH=python uv run --no-sync pytest tests/unit/spectrafit_core -q -n auto -p no:cacheprovider
+      SPECTRAFIT_CORE_REQUIRE_PANIC_PROBE=1 UV_CACHE_DIR=.uv-cache PYTHONPATH=python uv run --no-sync pytest tests/unit/spectrafit_core -q -n auto -p no:cacheprovider \
+        --junitxml=junit-pytest.xml
       mkdir -p target/llvm-cov
       cargo llvm-cov report --lcov --output-path target/llvm-cov/lcov.info
       cargo llvm-cov report --fail-under-lines 85
@@ -106,15 +110,21 @@ test:python:rust-cov:
       # binding-subset measurement.
       cargo llvm-cov report --package spectrafit-core --fail-under-lines 75
   artifacts:
+    when: always
     expire_in: 1 day
     paths:
       - target/llvm-cov/lcov.info
+    reports:
+      junit: junit-pytest.xml
 
 # Python test suite + coverage — non-instrumented maturin + pytest-cov.
 # No llvm-cov env here: Python coverage via pytest-cov only. Rust coverage
 # lives entirely in test:python:rust-cov above.
 test:python:pytest:
-  rules: !reference [.rules_full_only, rules]
+  rules:
+    - !reference [.rules_full_only, rules]
+    # dev-wheel:publish needs this job: every develop wheel has JUnit from its own commit.
+    - if: '$CI_COMMIT_BRANCH == "develop"'
   stage: test
   needs:
     - job: setup
@@ -122,7 +132,7 @@ test:python:pytest:
     - job: build:ext:dev
       artifacts: true
   # `pytest -n auto` against the PyO3 extension compiled ONCE per pipeline by
-  # build:ext:dev (.gitlab/50-build.yml, dev profile) and pulled in via
+  # build:ext:dev (.gitlab/50-build.yml, release profile) and pulled in via
   # `needs:` above — this job no longer runs `maturin develop` itself,
   # avoiding a redundant compile on every pipeline. The xdist
   # sharding takes the ~42 min single-thread sweep down to a few minutes
@@ -132,10 +142,10 @@ test:python:pytest:
   # `maturin develop`'s compile-into-source path is what build:ext:dev
   # reproduces via its published artifact).
   #
-  # Thread-pool pinning: crates/spectrafit-core/src/lib.rs builds rayon's global
-  # pool with no num_threads() cap, so it defaults to one-thread-per-core (rayon
-  # docs: RAYON_NUM_THREADS env var if set, else available_parallelism()) — in
-  # EVERY xdist worker process. With `-n auto` sizing worker count to the same
+  # Thread-pool pinning: a fit without `threads` runs on core's default pool
+  # (crates/spectrafit-core/src/pool.rs), sized from RAYON_NUM_THREADS if set,
+  # else available_parallelism(), so one thread per core — in EVERY xdist
+  # worker process. With `-n auto` sizing worker count to the same
   # core count, that's N workers x N rayon threads on N cores: oversubscription
   # that defeats the sharding above (observed to push pytest wall time well
   # past the ~42min single-thread baseline this comment claims, rather than
@@ -153,6 +163,9 @@ test:python:pytest:
     - |
       export RAYON_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
              MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+      # build:ext:dev compiles the test-only panic probe in; fail, not skip,
+      # the panic-boundary tests if this .so lacks it.
+      export SPECTRAFIT_CORE_REQUIRE_PANIC_PROBE=1
       # Required-artifact guard (exemplar: .gitlab/40-coverage.yml:25-30). No
       # silent `maturin develop` fallback — that would mask a broken
       # build:ext:dev and reintroduce the compile this design removes.
@@ -177,11 +190,22 @@ test:python:pytest:
       # parity test against the numpy kernels is the ONLY check standing between a
       # mistyped JAX formula and a silently wrong benchmark, so skipping it ships 32
       # unverified kernels. `--inexact` so build:ext:dev's _core*.so survives the sync.
+      # The sync also rebuilds the editable package from source, without
+      # the test-only probe feature, over build:ext:dev's .so; keep that .so.
+      probe_so_dir=$(mktemp -d)
+      cp python/spectrafit_core/_core*.so "$probe_so_dir"/
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv sync --inexact --extra jax
+      cp "$probe_so_dir"/_core*.so python/spectrafit_core/
+      # The type stub against the compiled extension. Here and not in lint:python,
+      # which has no extension to import.
+      PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync poe stubtest
+      # JUnit: xunit1 keeps the testcase `file` attribute, so `file::<classname tail>::name`
+      # rebuilds the pytest node id. `-o` on the command line, not in pyproject.toml.
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync pytest -q -n auto \
         --cov=python/spectrafit_core --cov=python/oracles \
         --cov-report=term --cov-report=xml \
-        --cov-fail-under=94
+        --cov-fail-under=94 \
+        --junitxml=reports/junit-python.xml -o junit_family=xunit1
       # Per-module Python critical-path floors, set against their measured baselines.
       UV_CACHE_DIR=.uv-cache uv run coverage report --include='python/oracles/engine.py' --fail-under=85
       UV_CACHE_DIR=.uv-cache uv run coverage report --include='python/spectrafit_core/fit.py' --fail-under=90
@@ -191,14 +215,22 @@ test:python:pytest:
       # against the grepped PyO3/Solver surface directly (no docs/ dependency, so a
       # docs-site reorg can't break this gate). Fix locally: uv run poe audit_bindings_regen
       python3 scripts/audit_bindings.py
+  # Kept 30 days, longer than the 1-day default of test jobs, so that the
+  # results of two commits can be compared.
   artifacts:
-    expire_in: 1 day
+    when: always
+    expire_in: 30 days
+    reports:
+      junit: reports/junit-python.xml
     paths:
       - coverage.xml
       - .coverage
+      - reports/junit-python.xml
 
 # Fast sanity gate — no instrumentation. test:python now carries the
-# coverage burden so this job is just "does cargo test still pass?".
+# coverage burden so this job is just "do the Rust tests still pass?".
+# cargo-nextest writes one JUnit <testcase> per test (.gitlab/nextest.toml);
+# it skips doctests, so `cargo test --doc` runs them here too.
 # Keeps stage:test parallelism without re-instrumenting (the instrumented
 # build under test:python's --no-clean env is the slow one).
 #
@@ -212,7 +244,7 @@ test:rust:
   stage: test
   needs: [setup]
   # ci-job-timeout-declaration: uninstrumented `cargo test --workspace` compiles
-  # the whole workspace (~5 min warm, pipeline 363865). Same 2h headroom as
+  # the whole workspace (~5 min warm). Same 2h headroom as
   # test:python:rust-cov / test:python:pytest, not tightened just because this
   # job's uninstrumented compile is normally the faster of the two.
   timeout: 2h
@@ -222,8 +254,100 @@ test:rust:
         - .cargo/
       policy: pull
   script:
+    # No BLAS or LAPACK crate may be in the dependency tree on Linux or macOS.
     - |
-      cargo test --workspace --quiet
+      bash scripts/check_native_dependencies.sh
+    # Every crate that a wheel links has its licence text in THIRD_PARTY_NOTICES.
+    - |
+      python3 scripts/third_party_notices.py --check
+    - |
+      bash scripts/install_cargo_nextest.sh
+      cargo nextest run --workspace --exclude spectrafit-ode --config-file .gitlab/nextest.toml --profile ci
+      cargo test --workspace --exclude spectrafit-ode --doc --quiet
+      # Alone, because the workspace switches on the feature whose absence one doctest checks.
+      cargo test -p spectrafit-models --doc --quiet
+      # The test kit of the graph crate exists with this feature only, which nothing above switches on.
+      cargo test -p spectrafit-graph --features testing --doc --quiet
+      # The wire schemas and their hashes; nothing above switches this feature on either.
+      cargo nextest run -p spectrafit-types --features schema --config-file .gitlab/nextest.toml --profile ci-schema
+      cargo test -p spectrafit-types --features schema --doc --quiet
+  # Kept 30 days like test:python:pytest: the JUnit is read back per commit.
+  artifacts:
+    when: always
+    expire_in: 30 days
+    reports:
+      junit:
+        - target/nextest/ci/junit.xml
+        - target/nextest/ci-schema/junit.xml
+    paths:
+      - target/nextest/ci/junit.xml
+      - target/nextest/ci-schema/junit.xml
+
+# The ODE crate, the feature `ode` of the crates above it and the model `kinetic_ode`, in Rust and from Python. The wheel has none, so
+# the other Rust jobs leave the crate out and do not compile what it brings. In a merge
+# request or on a branch the job runs only when one of the files below changes.
+test:rust:ode:
+  rules:
+    - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH'
+      changes:
+        - crates/spectrafit-ode/**/*
+        - crates/spectrafit-types/**/*
+        - crates/spectrafit-models/**/*
+        - crates/spectrafit-graph/**/*
+        - crates/spectrafit-solver/**/*
+        - crates/spectrafit-core/**/*
+        - Cargo.toml
+        - Cargo.lock
+        - scripts/check_ode_crate.sh
+        - scripts/check_ode_python.sh
+        - scripts/install_cargo_nextest.sh
+        - .gitlab/nextest.toml
+        - tests/unit/spectrafit_core/test_kinetic_ode.py
+        - tests/unit/spectrafit_core/test_fit.py
+        - .gitlab/30-test.yml
+  stage: test
+  needs: [setup]
+  timeout: 1h
+  cache:
+    - key: "rust-$CI_COMMIT_REF_SLUG"
+      paths:
+        - .cargo/
+      policy: pull
+    - key: "static-$CI_COMMIT_REF_SLUG"
+      paths:
+        - .uv-cache/
+        - .venv/
+      policy: pull
+  script:
+    - |
+      bash scripts/install_cargo_nextest.sh
+      bash scripts/check_ode_crate.sh
+      UV_CACHE_DIR=.uv-cache bash scripts/check_ode_python.sh
+  # Kept 30 days like test:rust: no other job runs these tests.
+  artifacts:
+    when: always
+    expire_in: 30 days
+    reports:
+      junit:
+        - target/nextest/ci-ode/junit.xml
+        - target/nextest/ci-ode-models/junit.xml
+        - target/nextest/ci-ode-solver/junit.xml
+        - target/pytest-ode/junit.xml
+    paths:
+      - target/nextest/ci-ode/junit.xml
+      - target/nextest/ci-ode-models/junit.xml
+      - target/nextest/ci-ode-solver/junit.xml
+      - target/pytest-ode/junit.xml
 
 # Web tests + vitest coverage. Boots FastAPI on :8000 so the OpenAPI → TS
 # contract drift guard works. All multi-line shell goes in `|` blocks so colons
@@ -232,7 +356,7 @@ test:rust:
 # test:web declares ONLY static + web buckets — no Rust cache loaded at all.
 # The synth path is pure Python; no .so import happens; cargo is never invoked.
 # `--no-sync` on every `uv run` so uv doesn't try to install the local
-# spectrafit-core editable wheel (which would trigger maturin → cmake).
+# spectrafit-core editable wheel (which would trigger a maturin compile).
 test:web:
   rules: !reference [.rules_default, rules]
   stage: test
@@ -292,4 +416,64 @@ audit:trust:
   artifacts:
     paths:
       - .spectrafit_reports/benchmark/*/trust.json
+    expire_in: 1 week
+
+# Record develop's certified NIST StRD figures on this runner's platform
+# (linux-x86_64) for the per-platform floors of
+# crates/spectrafit-solver/tests/nist_strd_regression.rs. The floors come from
+# develop's build, never from the branch under test: the job checks the develop
+# commit NIST_STRD_RECORD_SHA out into a separate tree, copies in the recorder
+# (tests/nist_strd_record.rs), its shared module and the fixture, and fits every
+# cell NIST_STRD_RECORD_RUNS times, so the run-to-run spread can be read off.
+# Manual and non-blocking in merge-request pipelines: start it from the
+# pipeline page; the figures are the artifact reports/nist-strd-record.json.
+nist:record:
+  stage: test
+  needs: [setup]
+  rules:
+    - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: manual
+      allow_failure: true
+    - when: never
+  # A release build of the solver crate and 5 runs of 220 cells: well under an hour.
+  timeout: 1h
+  variables:
+    # Full history: the develop commit must be reachable for the worktree.
+    GIT_DEPTH: "0"
+    NIST_STRD_RECORD_SHA: e4712423df129d61370720f00ccca7f762cdde3f
+    NIST_STRD_RECORD_RUNS: "5"
+  cache:
+    - key: "rust-$CI_COMMIT_REF_SLUG"
+      paths:
+        - .cargo/
+      policy: pull
+  script:
+    - |
+      record_tree=$(mktemp -d)
+      git worktree add --detach "$record_tree" "$NIST_STRD_RECORD_SHA"
+      tests=crates/spectrafit-solver/tests
+      mkdir -p "$record_tree/$tests/common" reports
+      cp "$tests/nist_strd_record.rs" "$record_tree/$tests/"
+      cp "$tests/common/nist_strd.rs" "$record_tree/$tests/common/"
+      cp "$tests/fixtures/nist_strd_regression.json" "$record_tree/$tests/fixtures/"
+      (
+        cd "$record_tree" || exit 1
+        NIST_STRD_RECORD_OUT="$CI_PROJECT_DIR/reports/nist-strd-record.json" \
+          NIST_STRD_RECORD_SOURCE="$NIST_STRD_RECORD_SHA" \
+          CARGO_TARGET_DIR="$CI_PROJECT_DIR/target-record" \
+          cargo test --release --locked -p spectrafit-solver --test nist_strd_record -- --ignored
+      )
+      test -s reports/nist-strd-record.json
+  artifacts:
+    when: always
     expire_in: 30 days
+    paths:
+      - reports/nist-strd-record.json

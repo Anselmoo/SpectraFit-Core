@@ -18,9 +18,8 @@ dashboard for result visualisation.
 2. Replace binary-tree operator-overloaded composition with an explicit DAG IR.
 3. Replace per-iteration `asteval` expression evaluation with pre-compiled
    expression trees evaluated in Rust.
-4. Provide **analytical Jacobians** for built-in model types where possible
-   (most do; a handful still fall back to finite differences — see the
-   `Model::jacobian` note below).
+4. Provide **analytical Jacobians** for every built-in model type (see the
+   `Model` trait below).
 5. Support global fits with correct DOF via rayon parallel residual evaluation.
 
 ---
@@ -49,7 +48,7 @@ isn't duplicated here.
 
 ```mermaid
 flowchart LR
-    crates["crates/<br/><small>Rust workspace, 11 crates</small>"] --> python["python/<br/><small>pyo3 binding + oracles</small>"]
+    crates["crates/<br/><small>Rust workspace, 12 crates</small>"] --> python["python/<br/><small>pyo3 binding + oracles</small>"]
     python --> web["web/<br/><small>dashboard + report.html</small>"]
     tests["tests/"] -. validates .-> crates
     tests -. validates .-> python
@@ -87,7 +86,17 @@ independent of this page's filtering.
 <!-- rrt:auto:start:dirtree -->
 ```text
 |-- benchmark/
-|   `-- scenarios/
+|   |-- scenarios/
+|   |-- _record.py
+|   |-- align_speed.py
+|   |-- batch_speed.py
+|   |-- block_arrow_speed.py
+|   |-- chunked_speed.py
+|   |-- deglitch_speed.py
+|   |-- gil_scaling.py
+|   |-- multistart_speed.py
+|   |-- ode_speed.py
+|   `-- search_speed.py
 |-- crates/
 |   |-- spectrafit-builder/
 |   |-- spectrafit-core/
@@ -96,6 +105,7 @@ independent of this page's filtering.
 |   |-- spectrafit-levenberg-marquardt/
 |   |-- spectrafit-models/
 |   |-- spectrafit-newton-cg/
+|   |-- spectrafit-ode/
 |   |-- spectrafit-solver/
 |   |-- spectrafit-trust-region/
 |   |-- spectrafit-types/
@@ -103,6 +113,7 @@ independent of this page's filtering.
 |   `-- README.md
 |-- docs/
 |   |-- contributor-guide/
+|   |-- examples/
 |   |-- explanation/
 |   |-- fonts/
 |   |-- getting-started/
@@ -114,11 +125,16 @@ independent of this page's filtering.
 |   |-- release-notes/
 |   |-- stylesheets/
 |   |-- tutorials/
+|   |-- web/
+|   |-- _catalogue.toml
 |   |-- _render_abbr_map.py
 |   |-- _render_benchmark_summary.py
+|   |-- _render_catalogue.py
+|   |-- _render_examples.py
 |   |-- _render_model_formulas.py
 |   |-- _render_nist_tables.py
 |   |-- _render_references.py
+|   |-- _render_status.py
 |   |-- _render_tags.py
 |   |-- glossary.md
 |   |-- index.md
@@ -148,26 +164,54 @@ independent of this page's filtering.
 |   `-- ro-crate-metadata.json
 |-- scripts/
 |   |-- audit/
+|   |-- checks/
 |   |-- audit_bindings.py
 |   |-- audit_latex.py
 |   |-- backport_from_github.py
 |   |-- bench_background.py
+|   |-- bench_batch_scaling.py
+|   |-- bench_fd_threads.py
 |   |-- bench_ladder.py
+|   |-- bench_true_voigt_fit.py
 |   |-- bg.sh
 |   |-- binding_audit_notes.toml
+|   |-- build_without_fortran.sh
 |   |-- check_crate_conventions.py
+|   |-- check_export.py
+|   |-- check_method_register.py
+|   |-- check_native_dependencies.sh
+|   |-- check_no_new_unwrap.py
+|   |-- check_ode_crate.sh
+|   |-- check_ode_python.sh
 |   |-- check_pytest_bg.sh
 |   |-- check_stale_github_branches.py
 |   |-- check_vendored_assets.py
+|   |-- check_wheel_requirements.py
 |   |-- coverage_atlas.py
+|   |-- credential_expiry.py
+|   |-- dev_wheel_build.sh
+|   |-- dist_compare.py
 |   |-- export_graph_schema.py
 |   |-- fair.py
 |   |-- fast_lane_gate.py
+|   |-- generate_banded_smoothing_fixture.py
+|   |-- generate_irls_boundary_rule_units.py
 |   |-- generate_rustdoc_index.py
+|   |-- generate_weak_shoulder_fresh.py
+|   |-- github_app_token.py
 |   |-- guard_public_push.py
+|   |-- install_cargo_mutants.sh
+|   |-- install_cargo_nextest.sh
 |   |-- mcp_spectrafit_reports.py
+|   |-- measure_quick_wall_time.py
 |   |-- measure_significant_digits.py
+|   |-- method_register.toml
+|   |-- mutants_plan.py
+|   |-- mutants_summary.py
+|   |-- need_access.py
+|   |-- publish_approval.py
 |   |-- publish_exclusions.py
+|   |-- publish_hold.py
 |   |-- publish_remove_excluded.py
 |   |-- publish_snapshot.sh
 |   |-- publish_sync.py
@@ -175,18 +219,27 @@ independent of this page's filtering.
 |   |-- rc_wheel_install_smoke.sh
 |   |-- rc_wheel_manifest.py
 |   |-- rc_wheel_publish.sh
+|   |-- release_check.py
 |   |-- remote_bench.sh
 |   |-- remote_bench_worker.sh
 |   |-- render_architecture_tree.py
+|   |-- run_mutants_shard.sh
 |   |-- run_pytest_bg.sh
 |   |-- self_heal_automation.py
 |   |-- shellcheck_ci.py
-|   `-- vendored_assets.toml
+|   |-- stamp_dev_version.py
+|   |-- stubtest_allowlist.txt
+|   |-- test_abi3_wheel.sh
+|   |-- third_party_notices.py
+|   |-- third_party_notices.toml
+|   |-- vendored_assets.toml
+|   `-- version_site_assets.py
 |-- tests/
 |   |-- audit/
 |   |-- inference/
 |   |-- integration/
 |   |-- meta/
+|   |-- oracles/
 |   |-- parity/
 |   |-- regression/
 |   |-- scenario/
@@ -213,10 +266,12 @@ independent of this page's filtering.
 |-- CHANGELOG.md
 |-- CITATION.cff
 |-- CLAUDE.md
+|-- clippy.toml
 |-- CODE_OF_CONDUCT.md
 |-- codemeta.json
 |-- CODEOWNERS
 |-- CONTRIBUTING.md
+|-- deny.toml
 |-- LICENSE
 |-- LIMITATIONS.md
 |-- package-lock.json
@@ -224,6 +279,7 @@ independent of this page's filtering.
 |-- pyproject.toml
 |-- README.md
 |-- SECURITY.md
+|-- THIRD_PARTY_NOTICES
 |-- tsconfig.json
 |-- uv.lock
 `-- zensical.toml
@@ -244,8 +300,8 @@ sequenceDiagram
     Note over Rs: serde_json::from_str -> FitGraphSpec / MeasurementSpec / FitOptionsSpec
     Note over Rs: CompiledGraph::compile(&spec) -- topological sort,<br/>param binding (free_mask: vary=true AND no expr)
     Note over Rs: LmProblem { compiled: &CompiledGraph,<br/>datasets: &[MeasurementSpec], params: DVector, ... }
-    Note over Rs: solver dispatch (lm/trf/geodesic/dogleg/newton-cg/varpro)<br/>iterate: residuals(), jacobian() (or FD when expr_edges are present)
-    Note over Rs: cov = (JᵀJ)⁻¹ · (chi2 / DOF)<br/>chi2, reduced_chi2, DOF, AIC, BIC
+    Note over Rs: solver dispatch (lm/trf/geodesic/dogleg/newton-cg/varpro)<br/>iterate: residuals(), jacobian() (exact, also through ties, or FD on request)
+    Note over Rs: cov and stderr (see What the numbers of a fit mean)<br/>rss, chi2, reduced_chi2, DOF, AIC, BIC
     Rs->>Py: FitResultSpec -> serde_json::to_string() (pyo3 return)
     Note over Py: FitResult.model_validate_json(result_json)
 ```
@@ -354,6 +410,12 @@ reflection runs in `LmProblem::apply_free_params`
 (`crates/spectrafit-solver/src/lm_problem.rs`), called from both solver
 front-ends' `set_params`, not inside `residuals()`; on the faer LM path the
 point already lies in the box, so it changes nothing there.
+Every one of these solvers starts from the start projected onto the box:
+a `value` outside `[min, max]` is clamped onto the violated bound before the
+first evaluation, as `lmfit` does with an out-of-range value (`scipy`'s
+`least_squares` refuses such a start instead). `varpro` projects its shape
+parameters the same way; its linear coefficients have no start. `init_fit`
+is the model at the start as given.
 `scale` is applied as an internal change-of-variables preconditioning: the
 solver works on `theta' = theta / scale` (`LmProblem::scales`,
 `apply_free_params`/`scale_columns_rowmajor` in
@@ -369,13 +431,28 @@ no such field.
 pub trait Model: Send + Sync {
     /// x is a coordinate slice: len=1 for 1-D models, len>=n_dims() for nD models.
     fn eval(&self, x: &[f64], params: &[f64]) -> f64;
-    /// Default: forward-difference finite differences. Most built-in kernels
-    /// override with an analytical formula; 11 currently don't (asym_ir,
-    /// breit_wigner, harmonic_ir, kww, log_normal, moffat, pearson7,
-    /// split_gaussian, split_pearson7, students_t, tauc — each overrides
-    /// with a hand-written central-difference FD loop instead, tracked as a
-    /// follow-up to give them analytical Jacobians too).
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> { /* FD fallback */ }
+    /// The exact derivative, handed over as `out.set(j, || …)` for every parameter. Only the
+    /// partials a fit needs are computed. Required: there is no default.
+    /// A kernel without a formula calls `finite_difference` with its `feature_scales`.
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>);
+    /// Whether that is a formula or a difference. Required.
+    fn derivative_rule(&self) -> DerivativeRule;
+    /// Refuses coordinates and parameters at which the curve has no value, such as a point
+    /// outside a reference table. Asked before these points are evaluated.
+    fn check(&self, coords: &[f64], params: &[f64]) -> Result<(), CoreError> { Ok(()) }
+    /// The parameters `varpro` may solve for in one linear step.
+    fn varpro_columns(&self) -> Option<Vec<usize>> { None }
+    /// The same in a new Vec. No kernel overrides it.
+    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> { /* calls jacobian_into */ }
+    /// One length per parameter over which the curve changes: the width for a position
+    /// or a width, the parameter's own size for a height or an exponent. Required.
+    /// Finite-difference checks take their step from it, and the warning for poorly
+    /// determined parameters measures a standard error against it.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64>;
+    /// For every parameter the curve is linear in, its change per unit of it: 1 for a height,
+    /// the length of `axis` for a slope. `None` for the others. Required. The same warning
+    /// measures these parameters against the range of the data.
+    fn linear_reach(&self, params: &[f64], axis: &[f64]) -> Vec<Option<f64>>;
     /// Owned Vec<Cow<'static, str>> — not a static slice, so runtime-generated
     /// models (e.g. GaussianND{d}'s indexed center_0..center_{d-1}) can name
     /// their own params without a compile-time-static list.
@@ -384,9 +461,15 @@ pub trait Model: Send + Sync {
 }
 ```
 
+`spectrafit_models::kernel` builds the kernel of a type in one match without a
+catch-all arm. A compiled graph holds each kernel in a
+`spectrafit_models::primitive::Primitive`, the closed set of what a node can
+be. The executor calls its `eval` and `jvp` with a block of points and with one
+tangent per parameter, `Zero` for a fixed one.
+
 ### Built-in models
 
-The catalog has grown well past an initial handful — 37 wire variants as of
+The catalog has grown well past an initial handful — 54 wire variants as of
 this writing. See the [Model Reference](../reference/models/index.md) for
 the full, authoritative formula table (canonical parameter names, real
 LaTeX formulas, one row per model, kept in sync with the Rust kernels and
@@ -410,14 +493,14 @@ struct CompiledGraph {
     nodes:          Vec<NodeEntry>,
     free_keys:      Vec<String>,               // "node_id.param_name", sorted
     node_free_cols: Vec<Vec<(usize, usize)>>,  // per-node (local_param_idx, jac_col)
-    tied_plan:      TiedPlan,                  // dependency-ordered expr_edge plan
+    tied_plan:      Arc<TiedPlan>,             // dependency-ordered expr_edge plan
     dataset_offsets: Vec<usize>,                // per-dataset point boundaries (global fits)
 }
 
 struct NodeEntry {
     id:            String,
-    model:         Box<dyn Model>,
-    param_names:   Vec<String>,
+    primitive:     Arc<Primitive>,
+    param_names:   Arc<[String]>,
     free_mask:     Vec<bool>,           // vary=true AND no expr, per param
     dataset_index: Option<usize>,       // None = global node; Some(i) = dataset-local
 }
@@ -425,6 +508,28 @@ struct NodeEntry {
 
 (`ParamBinding`/`CompiledNode` names some earlier drafts of this document used
 do not exist in the current compiler — see `crates/spectrafit-graph/src/compiler.rs`.)
+
+`lower` first rewrites shared parameters (`FitGraphSpec::parameters`) as ties to their
+first place, so the compiler and the solvers know parameters of nodes and ties only; the
+solver crate gives the result the shared names back. The kernels, the parameter names
+and the plan of the ties come from a `CompiledGraphCache`, keyed by the `TopologyKey`
+of the graph: nodes, models, names and expressions. Values, bounds, scales and `vary` are
+not part of the key, and nothing that depends on them, such as `free_keys`, is kept.
+
+### Graphs with operators
+
+An operator (`FitGraphSpec::operators`: a convolution, a Shirley or a Tougaard background) is an entry of `nodes` after
+all kernels, so its parameters have free slots, ties and columns like any others. Its value at a point needs the curves of
+its inputs at other points, so a graph with operators has one evaluation of its own, `operators::pass`, for the curve,
+the residuals and the Jacobian; a graph without any keeps the loops below. The pass works on one dataset after the
+other. `resolve_operators` fixes the step and the reach of every kernel once, from all points of the data before a
+mask is applied, and the curve is defined at any single coordinate, so a part of the points has the values it has among
+all. The Fourier transform (`realfft`) is a fast way to the same sum for more than 64 points, and the transform of a
+kernel is kept until its parameters change.
+
+An evaluation keeps one curve per source and run of points and goes down a chain of operators by recursion.
+`operators/limits.rs` bounds both: the length of a chain and the ways to a curve in `validate`, and the values that the
+operators read, counted over the runs that the evaluation will make, in `resolve_operators`.
 
 ### evaluate(&graph, x_vals, free_params)
 
@@ -442,14 +547,23 @@ for each node n in compiled.nodes:
 jac[i][j] = 0.0
 for each node n in compiled.nodes:
     p = resolve params
-    node_jac = n.model.jacobian(&x_vals[i], &p)  // analytical (or FD fallback), coord slice
+    node_jac = n.model.jacobian(&x_vals[i], &p)  // exact derivative, coord slice
     for each (local_idx, jac_col) in node_free_cols[node_idx]:
         jac[i][jac_col] += node_jac[local_idx]
 ```
 
-When `tied_plan` is non-empty, ties are re-applied before each evaluation and
-the analytical Jacobian is swapped for a finite-difference one so the
-tied-parameter chain-rule terms are captured correctly.
+When `tied_plan` is non-empty, ties are re-applied before each evaluation, and
+the Jacobian takes one more column per tied parameter from the same kernels.
+Each free column then gets the chain rule through every tie it feeds:
+
+```
+J_free = J_kernel(free) + sum over ties t of J_kernel(t) * dt/dfree
+```
+
+`dt/dfree` is exact (`TiedPlan::gradients`, forward-mode differentiation of the
+expression, through chains of ties), and the standard errors of tied parameters
+use the same gradients. Dataset scope and sigma apply to a tied column by the
+node it belongs to, so a tie may cross datasets.
 
 ---
 
@@ -457,9 +571,9 @@ tied-parameter chain-rule terms are captured correctly.
 
 `LmProblem<'a>` (`crates/spectrafit-solver/src/lm_problem.rs` — a crate-private
 module, so this type is not importable from outside `spectrafit-solver`) is
-one of ten solver strategies `spectrafit-solver` dispatches to (`Solver` in
+one of eleven solver strategies `spectrafit-solver` dispatches to (`Solver` in
 `crates/spectrafit-solver/src/dispatch.rs`): `lm`/`lm-legacy`/`trf`/`geodesic`/
-`dogleg`/`newton-cg`/`irls`/`global`/`varpro`/`auto` — LM is the default and
+`dogleg`/`newton-cg`/`irls`/`global`/`varpro`/`nnls`/`auto` — LM is the default and
 `auto` picks VarPro vs. the LM family from the graph shape. How it minimizes
 weighted residuals, and the chi2/DOF/AIC/BIC/covariance statistics it
 reports, are covered in [Solver](../explanation/solver-selection.md) — not
@@ -541,6 +655,8 @@ class MeasurementData(BaseModel):
     y: list[float]              # shape (N,)
     sigma: list[float] | None   # shape (N,) or None → uniform weight
     label: str | None = None    # optional dataset identifier
+    mask: list[bool] | None = None  # shape (N,); True leaves the point out
+    nonfinite: Literal["error", "mask"] = "error"  # only "error" supported
 ```
 
 ### Multi-dataset global fitting
@@ -558,25 +674,36 @@ result = fit(graph, [data_A, data_B, data_C], options)
 ```
 
 On the Rust side `LmProblem` borrows `&[MeasurementSpec]` (concatenated into
-`x_concat`/`y_concat` once at construction). Rayon parallelism
-(`spectrafit-graph::executor`) is **point-wise**, not a per-dataset split — a
-size-based auto-switch between sequential and `par_iter_mut`/`par_chunks_exact`
-inside `evaluate_compiled_indexed` and the residual/Jacobian kernels, keyed off
-`rayon::current_num_threads()` and problem size:
+`x_concat`/`y_concat` once at construction), and
 
 ```text
-evaluate_compiled_indexed(compiled, node_param_bufs, x_concat, out):
-    if x_concat.len() is large enough (rayon::current_num_threads()-aware):
-        out.par_iter_mut().zip(x_concat.par_chunks_exact(stride)) ...      // rayon
-    else:
-        out.iter_mut().zip(x_concat.chunks_exact(stride)) ...              // sequential
-
 DOF = sum_d(N_d) - N_free_shared
 ```
 
 The `FitResult` is the same schema regardless of whether one or many datasets
 were used; `best_fit` and `residuals` are the concatenated arrays in dataset
 order.
+
+### Parallel work (Rayon)
+
+Rayon shares out the units below over the pool of the call, which has `threads` workers. Every
+unit writes its own part of the output, so the number of threads changes no number of a result. Only the
+chunks of a fit with `jacobian_mode` are summed, on the calling thread and in the order of the points.
+
+| Unit | Source | Runs in parallel |
+|---|---|---|
+| block of points | `spectrafit-graph/src/executor.rs` | curves, residuals, and the Jacobian of a graph with ties, with `dataset_index` or with several coordinates, from 512 points per thread and 1500000 operations on; blocks of 256 points, in the Jacobian with ties as many as fit into 512 kB |
+| point with a lattice of its own | `spectrafit-graph/src/operators/pass.rs` | curves with operators on an axis that no lattice fits, by the same rule |
+| chunk of rows | `spectrafit-solver/src/row_blocks.rs` | with `jacobian_mode="chunked"` or `"block_arrow"`: 4096 points, or what is left of a dataset, reduced to a matrix of the size of the parameters |
+| finite-difference column | `spectrafit-solver/src/finite_difference.rs` | with `jacobian="finite_difference"`, from 65536 evaluations of one model function at one point on (points x nodes x free parameters) |
+| batch item | `spectrafit-solver/src/batch.rs` | `fit_batch`, one spectrum each, also with an alignment; fits whose operators keep very many values on fewer threads |
+| start | `spectrafit-solver/src/batch.rs` | `fit_multistart`, by the same rule |
+| candidate | `spectrafit-solver/src/global.rs` | `solver="global"`: the first population, the generations of `de_update="generational"`, the refinements |
+| spectrum | `spectrafit-core/src/lib.rs` | `deglitch` of several spectra, and writing the results of a batch |
+
+A dataset of a joint fit is no unit of its own, except that with `jacobian_mode="block_arrow"` no chunk reaches over two. The exact Jacobian of a graph with one coordinate, without ties and without
+`dataset_index`, is computed on one thread, whatever its size. Inside a batch item, a
+start or a candidate everything else stays on one thread.
 
 ---
 
@@ -596,16 +723,24 @@ class ParameterResult(BaseModel):
 class DatasetSlice(BaseModel):
     label: str | None           # from MeasurementData.label
     n_points: int
-    best_fit: list[float]       # model output for this dataset
+    best_fit: list[float]       # model output for this dataset (NaN allowed at masked points)
     residuals: list[float]      # (y - f) for this dataset, unweighted
-    chi2: float                 # partial chi2 contribution
+    chi2: float                 # this dataset's part of FitResult.chi2
+    n_points_used: int | None   # points the fit used; set on every slice (None only in old stored JSON)
+    mask: list[bool] | None     # masked request: this dataset's mask (all False if it had none)
+    noise_scale: float | None   # noise level estimated for this dataset (None with sigma)
+    redundancy: float | None    # its spare points; set when the fit estimates scales
+    rss: float | None           # its sum((y - f)^2); set like redundancy
 
 class FitResult(BaseModel):
-    schema_version: str = "0.1"
+    schema_version: str = "0.2"
     parameters: dict[str, ParameterResult]
     covariance: list[list[float | None]] | None
-    chi2: float
+    chi2: float                 # weighted by sigma when every dataset has one, the deviance of counts, r^T S^-1 r of correlated noise, else rss
+    noise_model: NoiseModel | None  # "known_sigma" | "scale_from_residuals" | "partial_sigma_scaled" | "scale_per_dataset" | "poisson" | "banded" | "partial_sigma"
+    rss: float                  # sum((y - f)^2), with and without sigma
     reduced_chi2: float
+    residual_variance: float | None  # rss / (N - p) without any sigma, else None
     r_squared: float
     dof: int
     aic: float
@@ -615,26 +750,38 @@ class FitResult(BaseModel):
     n_jac_evals: int | None     # None if unavailable
     success: bool
     message: str
-    best_fit: list[float]       # concatenated across all datasets
+    best_fit: list[float]       # concatenated across all datasets; NaN (JSON null) only at masked points
     residuals: list[float]      # concatenated across all datasets
     init_fit: list[float]       # model at initial parameter values
     components: dict[str, list[float]]   # node_id → best_fit per DAG node
     dataset_slices: list[DatasetSlice] | None  # None for single-dataset
     condition_number: float | None       # cond(J^T J) at the solution
+    numerical_rank: int | None           # of the weighted J; below the free parameters: "rank_deficient" in message
     n_de_generations: int | None         # differential-evolution generations, if used
     cost_history: list[float]            # per-iteration cost ½‖r‖² trajectory
     gradient_norm_history: list[float]   # per-iteration ‖J^T r‖_∞
     params_history: list[list[float]]    # per-iteration parameter vector
     covariance_param_order: list[str] | None  # free-param names indexing `covariance`
+    derived: dict[str, DerivedQuantity]  # "<node>.area|fwhm|height" -> value, stderr, stderr_reason, fold, fold_distance_se
+    derived_fold_margin_se: float | None # near-fold margin k (2.5 se) the derived stderrs were withheld with
+    termination: Termination | None      # typed solver stop reason (closed set of 8)
+    stationarity: Stationarity | None    # the engine's stationarity test of the end point
+    rng: RngRecord | None                # global: algorithm, seed, draws, seed_drawn
+    n_points: int | None                 # all points, masked included; set on every result
+    n_points_used: int | None            # points the fit used; dof = max(n_points_used - n_free, 1)
+    mask: list[bool] | None              # masked request: the request mask echoed, flat over datasets
+    warnings: list[ResultWarning]        # typed warnings, e.g. dof_clamped
 ```
 
 ---
 
 ## Python / Rust Boundary
 
-All data crosses the boundary as **JSON strings**, with exactly one allowlisted
-exemption (`fit_arrays_numpy`, which returns `(json, ndarray)` so the fitted
-curve on the zero-copy path never round-trips through JSON — see CLAUDE.md §4):
+All data crosses the boundary as **JSON strings**, with exactly two allowlisted
+exemptions (`fit_arrays_numpy`, which returns `(json, ndarray)` so the fitted
+curve on the zero-copy path never round-trips through JSON, and
+`kernel_jacobian`, which returns `(json, 2-D ndarray)` for the analytic
+Jacobian — see CLAUDE.md §4):
 
 - Python → Rust:  `pydantic_obj.model_dump_json()` passed as `&str` via pyo3
 - Rust → Python:  `serde_json::to_string(&result)` returned as `String`
@@ -648,10 +795,33 @@ Future: replace JSON with MessagePack for large-dataset performance.
 
 ## Versioning
 
-`FitGraph`/`GlobalFitGraph`/`FitResult`/`ExprEdge` carry
-`schema_version: str = "0.1"`. Breaking schema changes bump the minor version.
+A result of the engine carries `schema_version` `"0.2"`. `FitGraph`, `GlobalFitGraph`,
+`MeasurementData` and `FitOptions` are read as `"0.1"` or `"0.2"`, with the same result, and are written
+as `"0.1"`, or as `"0.2"` when they use a field that `"0.1"` does not have, such as `derived`, `parameters` or `operators` of a graph. Any other version is refused. Breaking schema changes bump the minor version.
+
+`"0.2"` marks the present meaning of the statistics: `noise_model` says which case applies, and `chi2`
+is weighted by `sigma` where it was given. A stored `"0.1"` result with `noise_model` has the same
+meaning. One without it is read with unchanged values and a `UserWarning`: its `chi2` is the
+unweighted residual sum of squares even if errors were given. See
+[Result version 0.2 and older results](../explanation/solver-selection.md#result-version-02-and-older-results).
 Unknown fields **raise a validation error** (`ConfigDict(extra="forbid")`) —
 not silently ignored.
+
+---
+
+## Numerical determinism
+
+- **Same build, same machine: bit for bit.** The same request gives the same result to the last bit, at any
+  number of threads, in a single fit and in a batch. A fit that draws random numbers (`solver="global"`)
+  needs the same `seed`; without one, the seed it drew is recorded in `result.rng`.
+- **Across platforms: within stated bounds.** Between Linux and macOS, the project promises agreement of
+  `chi2` to a relative $10^{-10}$ and of every parameter to $10^{-3}$ of its standard error, for a fit that
+  converges. This is the bound the project holds itself to, not a measured difference.
+  `tests/parity/test_cross_platform_golden.py` holds a few fits to it against the values recorded on Linux.
+- **Why not bit for bit across platforms.** `faer` dispatches its linear algebra to the vector instructions
+  of the CPU it runs on, the system `libm` rounds `exp` and other functions differently in the last bit,
+  and on macOS the batch evaluation uses Apple Accelerate's `vvexp`. A fit that is sensitive to its last
+  digits, such as one with nearly identical components, can turn such a difference into a visible one.
 
 ---
 
@@ -679,14 +849,14 @@ data flow: **benchmark run → results.json → FastAPI → React**.
 ### Module structure
 
 ```text
-python/oracles/           # was python/benchmark/, then python/extras/bench/ — merged F13
+python/oracles/           # was python/benchmark/, then python/extras/bench/ — merged
 ├── cases.py       # CategoryDef registry + CaseSpec/CaseFamily + build_catalog/materialize
 ├── models.py      # MODEL_REGISTRY — numpy formulas (the parity oracle for the Rust kernels)
 ├── backends/      # spectrafit (the SUBJECT) + lmfit, jax/optimistix (cross-check oracles)
-├── engine.py      # build_report: run_suite (all 160) + run_featured (deep-dive every case);
+├── engine.py      # build_report: run_suite (all 167) + run_featured (deep-dive every case);
 │                  #   re-imports _multidim/_global_fit from _engine_multidim (see below)
 ├── _engine_base.py, _engine_multidim.py, _engine_nested.py, _engine_profile.py
-│                  #   engine.py facade split (G27) — _engine_multidim.py's _multidim() fits
+│                  #   engine.py facade split — _engine_multidim.py's _multidim() fits
 │                  #   a genuine ≥3-D gaussian_nd recovery (real subject, not a 2-D map);
 │                  #   _global_fit() runs a GlobalFitGraph shared-model multi-spectrum joint fit
 ├── metrics.py     # timing / accuracy / ECDF / spread / pull statistics
@@ -717,7 +887,8 @@ fixtures without a browser.
 `uv run poe benchmark` writes `results.json` + `manifest.json` into a fresh run dir;
 `uv run poe serve` serves the latest over FastAPI; `python -m oracles.cli gate` fails if
 the geomean speedup vs the pinned `baseline_solver_id` (default `lmfit`) drops below 1× or
-max `|Δr²|` (LM-family cases) exceeds 1e-3. The test suite (`tests/unit/benchmark/`,
+max `|Δr²|` (LM-family cases) exceeds $10^{-3}$, and on the other axes listed in
+[Benchmark engine](benchmark-engine.md#the-regression-gate). The test suite (`tests/unit/benchmark/`,
 `tests/audit/`) proves the JSON is real (every category deep-dived, analyzed set multiple +
 unique, per-case plots distinct, all-finite) before the UI consumes it.
 

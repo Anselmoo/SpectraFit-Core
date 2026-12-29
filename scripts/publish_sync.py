@@ -51,8 +51,17 @@ pointed at a path under a ``tempfile.TemporaryDirectory()``, well outside
 against the working tree or HEAD, so it works even though the throwaway index
 was never checked out anywhere — see ``scripts/publish_remove_excluded.py``'s
 docstring for the sibling gotcha on the orphan-branch path this script
-replaces), and writes the result with ``git write-tree``. The real ``git
+replaces), and writes the result with ``git write-tree``. The written tree is
+then listed again, and the sync refuses if a non-published path is still in it:
+``--force-remove`` says nothing about a name it does not find. The real ``git
 status`` of the caller's checkout is unaffected.
+
+The finished sync commit is checked before anything is pushed
+(``export_refusal``, ``scripts/check_export.py``): its files, message, author
+and committer for private content, and its files against the list the owner has
+approved, each with the SHA-256 of the approved content. Both the private words and the list are read from GitLab ``HEAD``;
+without them, or with a single finding, nothing is sent. A dry run makes the
+same check.
 
 CWE-522 hardening: ``GITHUB_TOKEN`` is never embedded in a remote URL or
 written to ``.git/config`` — git fetch auth over HTTPS uses the same
@@ -70,6 +79,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -82,13 +92,18 @@ from typing import Any, Literal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from publish_exclusions import is_excluded
+from check_export import UNEXPECTED_ERRORS, ExportError, check_commit, read_private, report
+from publish_exclusions import git_paths, is_excluded
+from publish_hold import refusal as hold_refusal
 
 # Shared with scripts/backport_from_github.py (the GitHub -> GitLab direction)
 # so the trailer name cannot drift between the two sync scripts.
 SYNC_TRAILER = "GitLab-Commit"
 
 _API_ROOT = "https://api.github.com"
+
+#: How many offending paths an error message names.
+MAX_LISTED = 10
 
 # Same bot identity scripts/publish_snapshot.sh sets via `git config` before
 # calling `rrt git publish-snapshot` (which itself runs `git commit -m ...`
@@ -247,7 +262,7 @@ def commit_date(repo_root: Path, ref: str) -> str:
 
 def tracked_paths(repo_root: Path, ref: str) -> list[str]:
     """Return every path git tracks in `ref`'s tree, repo-root-relative."""
-    return _git(repo_root, "ls-tree", "-r", "--name-only", ref).stdout.splitlines()
+    return git_paths("ls-tree", "-r", "-z", "--name-only", ref, cwd=repo_root)
 
 
 def build_filtered_tree(repo_root: Path, ref: str = "HEAD") -> str:
@@ -260,6 +275,10 @@ def build_filtered_tree(repo_root: Path, ref: str = "HEAD") -> str:
     working tree / HEAD" safety check to sidestep (the same class of check
     that forces `scripts/publish_remove_excluded.py` to pass `-f` to `git rm`
     on rrt's orphan branch — see that module's docstring).
+
+    Raises:
+        SyncError: The written tree still holds a non-published path.
+        subprocess.CalledProcessError: A git command failed.
     """
     to_remove = excluded_tracked_paths(tracked_paths(repo_root, ref))
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -268,7 +287,12 @@ def build_filtered_tree(repo_root: Path, ref: str = "HEAD") -> str:
         _git(repo_root, "read-tree", ref, env=env)
         if to_remove:
             _git(repo_root, "update-index", "--force-remove", "--", *to_remove, env=env)
-        return _git(repo_root, "write-tree", env=env).stdout.strip()
+        tree = _git(repo_root, "write-tree", env=env).stdout.strip()
+    left = [path for path in tracked_paths(repo_root, tree) if is_excluded(path)]
+    if left:
+        msg = f"{len(left)} non-published path(s) still in the filtered tree: {left[:MAX_LISTED]}"
+        raise SyncError(msg)
+    return tree
 
 
 def commit_sync_tree(
@@ -307,6 +331,26 @@ def commit_sync_tree(
         message,
         env=env,
     ).stdout.strip()
+
+
+def export_refusal(repo_root: Path, commit_sha: str) -> str | None:
+    """Give the reason why `commit_sha` must not be sent, or None if it may.
+
+    Args:
+        repo_root (Path): The root of the GitLab checkout, whose ``HEAD`` holds the private files.
+        commit_sha (str): The finished sync commit.
+
+    Returns:
+        str | None: The findings by kind, file and line, or why the check could not be made.
+    """
+    try:
+        settings, listed = read_private(repo_root, "HEAD")
+        findings = check_commit(repo_root, commit_sha, settings, listed)
+    except ExportError as exc:
+        return str(exc)
+    except UNEXPECTED_ERRORS as exc:
+        return f"the export could not be checked: unexpected {type(exc).__name__}"
+    return report(findings) if findings else None
 
 
 def _github_auth_env(token: str) -> dict[str, str]:
@@ -563,7 +607,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Build and print the tree/commit/message; push nothing, call no API.",
+        help="Build, check and print the tree/commit/message; push nothing, call no API.",
     )
     parser.add_argument(
         "--no-pr",
@@ -637,6 +681,57 @@ def _has_commit(repo_root: Path, sha: str) -> bool:
     )
 
 
+def sync_source(repo_root: Path, sha: str) -> str | None:
+    """Return the GitLab commit that a commit of the mirror was synced from, or None for other work.
+
+    The line ``GitLab-Commit:`` alone says nothing, because the text of a pull request ends up in its
+    commit. Two things have to hold as well:
+
+    * The committer has the e-mail address of the sync. A pull request that is merged on GitHub has
+      GitHub as committer.
+    * No file differs from the named commit, and none is new. The committer can be forged by whoever
+      may push to the mirror; a changed file cannot. Missing files are allowed, because the sync
+      leaves the private ones out and that choice changes with time. So a forged commit that only
+      deletes files is taken for a sync, and the next sync brings those files back.
+
+    A named commit that this clone does not have cannot be compared. It is returned, and the callers
+    refuse then.
+
+    Args:
+        repo_root: The clone.
+        sha: A commit of the mirror.
+
+    Returns:
+        The full hash of the GitLab commit, or None.
+    """
+    # An address can hold a carriage return, which is read as the end of a line, but no NUL.
+    committer, _, message = _git(
+        repo_root,
+        "log",
+        "-1",
+        "--format=%ce%x00%B",
+        sha,
+    ).stdout.partition(
+        "\0",
+    )
+    source = parse_sync_trailer(message)
+    if committer != _BOT_EMAIL or source is None or not re.fullmatch(r"[0-9a-f]{40}", source):
+        return None
+    if _has_commit(repo_root, source):
+        changed = ("diff-tree", "-r", "--no-renames", "--name-only", "--diff-filter=d")
+        if _git(repo_root, *changed, source, sha).stdout:
+            return None
+    return source
+
+
+def _names_a_sync(repo_root: Path, remote_ref: str) -> bool:
+    """Whether any commit on the first-parent line of ``remote_ref`` has the line of a sync."""
+    pattern = f"--grep=^{SYNC_TRAILER}: "
+    return bool(
+        _git(repo_root, "log", "--first-parent", "-1", "--format=%H", pattern, remote_ref).stdout,
+    )
+
+
 def sync_guard(repo_root: Path, remote_ref: str) -> tuple[int, str] | None:
     """Refuse a sync that would lose work: ``(exit code, reason)`` or None to go ahead.
 
@@ -652,6 +747,9 @@ def sync_guard(repo_root: Path, remote_ref: str) -> tuple[int, str] | None:
       would never find them again: silent loss. Refused, exit 1, until
       ``backport:github`` has landed them on GitLab.
 
+    A mirror without any sync is free to be written. One whose commits have the line of a sync,
+    but none of them is recognised (see :func:`sync_source`), is refused.
+
     Needs full history (``GIT_DEPTH: 0`` in the publish jobs); a sync
     boundary commit missing from the clone is itself a refusal.
     """
@@ -662,11 +760,17 @@ def sync_guard(repo_root: Path, remote_ref: str) -> tuple[int, str] | None:
     import backport_from_github as backport  # ty: ignore[unresolved-import]
 
     boundary = backport.find_sync_boundary(remote_ref)
-    if boundary is None:
-        return None
-    synced = parse_sync_trailer(backport.commit_message(boundary))
-    if not synced:
-        return None
+    synced = sync_source(repo_root, boundary) if boundary else None
+    if boundary is None or synced is None:
+        if not _names_a_sync(repo_root, remote_ref):
+            return None
+        return (
+            1,
+            (
+                f"a commit on {remote_ref} has the line {SYNC_TRAILER}, but none is recognised as "
+                "a sync, by its committer and its files. Cannot tell what GitLab does not have."
+            ),
+        )
     head = rev_parse(repo_root, "HEAD")
     if synced != head:
         if not _has_commit(repo_root, synced):
@@ -708,6 +812,14 @@ def main(argv: list[str] | None = None) -> int:
     """Parse CLI args and run the GitLab -> GitHub sync."""
     args = _parse_args(argv)
     repo_root = Path.cwd()
+
+    # Publish hold (scripts/publish_hold.py): refuse before any network call,
+    # dry run included, so a held repository never even fetches the mirror.
+    held = hold_refusal(repo_root, "the GitLab -> GitHub sync")
+    if held is not None:
+        print(held, file=sys.stderr)
+        return 1
+
     token = os.environ.get("GITHUB_TOKEN")
 
     try:
@@ -727,6 +839,9 @@ def main(argv: list[str] | None = None) -> int:
         head_date = commit_date(repo_root, "HEAD")
     except subprocess.CalledProcessError as exc:
         print(f"publish_sync: FAILED to build the filtered tree — {exc.stderr or exc}")
+        return 1
+    except SyncError as exc:
+        print(f"publish_sync: REFUSED — {exc}")
         return 1
 
     if not sync_needed(filtered_tree, remote_tree):
@@ -748,13 +863,6 @@ def main(argv: list[str] | None = None) -> int:
     subject, body = build_sync_message(head_sha)
     message = f"{subject}\n\n{body}"
 
-    if args.dry_run:
-        print("publish_sync: DRY RUN — nothing pushed, no API calls made.")
-        print(f"  filtered tree:        {filtered_tree}")
-        print(f"  parent ({remote_ref}): {parent_sha}")
-        print(f"  message:\n{message}\n")
-        return 0
-
     try:
         commit_sha = commit_sync_tree(
             repo_root,
@@ -767,6 +875,17 @@ def main(argv: list[str] | None = None) -> int:
     except subprocess.CalledProcessError as exc:
         print(f"publish_sync: FAILED to build the sync commit — {exc.stderr or exc}")
         return 1
+    reason = export_refusal(repo_root, commit_sha)
+    if reason is not None:
+        print(f"publish_sync: REFUSED — nothing is sent:\n{reason}")
+        return 1
+
+    if args.dry_run:
+        print("publish_sync: DRY RUN — nothing pushed, no API calls made.")
+        print(f"  filtered tree:        {filtered_tree}")
+        print(f"  parent ({remote_ref}): {parent_sha}")
+        print(f"  message:\n{message}\n")
+        return 0
     print(f"publish_sync: built sync commit {commit_sha}")
 
     if not token:

@@ -17,7 +17,7 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "guard_public_push.py"
 GITHUB_URL = "https://github.com/example/mirror.git"
 GITHUB_SSH_URL = "git@github.com:example/mirror.git"
-GITLAB_URL = "https://gitlab.mpcdf.mpg.de/example/primary.git"
+GITLAB_URL = "https://gitlab.example.org/example/primary.git"
 ZERO = "0" * 40
 
 

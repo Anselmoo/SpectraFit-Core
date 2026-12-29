@@ -8,9 +8,9 @@
  * Note: `spectrafitWinRate` is a CONTRACT FIELD name read from manifest — it is
  * NOT a hardcoded backend id. None of the regexes below match it (verified below).
  *
- * Unit 1 guard: boast words ("faster","wins","best","beats") in headline/neutral prose.
- * Unit 2 guard: "ASME" must carry the hedge token "not conformant".
- * Unit 3 guard: "self-audited" is banned.
+ * Guard 1: boast words ("faster","wins","best","beats") in headline/neutral prose.
+ * Guard 2: "ASME" must carry the hedge token "not conformant".
+ * Guard 3: "self-audited" is banned.
  */
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -92,7 +92,7 @@ describe("noHardcodedBackend — source-scan neutrality", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Unit 3 guard — "self-audited" string is banned from all non-test source files
+// Guard 3 — "self-audited" string is banned from all non-test source files
 // ---------------------------------------------------------------------------
 
 describe("noSelfAudited — 'self-audited' mark must not appear in source", () => {
@@ -112,7 +112,7 @@ describe("noSelfAudited — 'self-audited' mark must not appear in source", () =
 });
 
 // ---------------------------------------------------------------------------
-// Unit 2 guard — "ASME" must always carry the hedge "not conformant"
+// Guard 2 — "ASME" must always carry the hedge "not conformant"
 //
 // The hedge must appear in the same string context as "ASME" so a future
 // bare "ASME V&V" addition fails immediately.

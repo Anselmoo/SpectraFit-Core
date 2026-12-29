@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Log-normal peak: `A · exp(−(ln(x/c))² / (2σ²))` for `x > 0`, else `0`.
 ///
@@ -25,25 +27,35 @@ impl Model for LogNormal {
         }
     }
 
-    /// Central finite-difference Jacobian.
-    ///
-    /// The closed form has a logarithmic singularity at `x == 0`, so a numerical
-    /// (central-difference) Jacobian is used rather than an analytical one. Step
-    /// `h = 1e-7 · |p[i]|.max(1e-7)` (relative + absolute floor), matching the
-    /// trait's default magnitude.
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let mut p = params.to_vec();
-        (0..params.len())
-            .map(|i| {
-                let h = 1e-7_f64 * params[i].abs().max(1e-7);
-                p[i] = params[i] + h;
-                let f_plus = self.eval(x, &p);
-                p[i] = params[i] - h;
-                let f_minus = self.eval(x, &p);
-                p[i] = params[i];
-                (f_plus - f_minus) / (2.0 * h)
-            })
-            .collect()
+    /// With `z = ln(x/c)/σ`: `∂f/∂c = f·z/(σc)` and `∂f/∂σ = f·z²/σ`. All are 0 at
+    /// `x ≤ 0`, where the model is 0 for every parameter value.
+    #[inline]
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
+        let (a, c, sigma) = (params[0], params[1], params[2]);
+        if x[0] > 0.0 {
+            let z = (x[0] / c).ln() / sigma;
+            let g = (-0.5 * z * z).exp();
+            out.set(0, || g);
+            out.set(1, || a * g * z / (sigma * c));
+            out.set(2, || a * g * z * z / sigma);
+        } else {
+            out.fill(0.0);
+        }
+    }
+
+    /// `sigma` is a width in `ln x`, so the peak is `sigma·center` wide in `x`. The
+    /// length of `center` stays below `center` itself, which must keep its sign.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, c, sigma) = (params[0], params[1].abs(), params[2].abs());
+        vec![size_or(a, 1.0), c * sigma.min(1.0), sigma]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -104,5 +116,14 @@ mod tests {
         let m = LogNormal;
         let j = m.jacobian(&[2.0], &[3.0, 2.0, 0.5]);
         assert_relative_eq!(j[1], 0.0, epsilon = 1e-6);
+    }
+
+    #[test]
+    fn derivative_is_zero_where_the_model_is_not_defined() {
+        let p = [3.0, 2.0, 0.5];
+        assert_eq!(LogNormal.jacobian(&[0.0], &p), [0.0; 3]);
+        assert_eq!(LogNormal.jacobian(&[-1.0], &p), [0.0; 3]);
+        let above = LogNormal.jacobian(&[f64::MIN_POSITIVE], &p);
+        assert!(above.iter().all(|v| v.is_finite()), "{above:?}");
     }
 }

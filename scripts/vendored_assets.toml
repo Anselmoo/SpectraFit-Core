@@ -2,10 +2,9 @@
 # checked into docs/ from outside this project.
 #
 # Why this file exists. Three libraries are vendored into the docs site so the
-# published pages make no third-party CDN request: KaTeX, GLightbox, and (as of
-# 2026-08-13) mermaid. Until now the only record of WHICH version each one was
-# lived in prose comments in zensical.toml, and nothing verified that the files
-# on disk still matched. A vendored asset with no recorded provenance is
+# published pages make no third-party CDN request: KaTeX, GLightbox, and mermaid.
+# This file records WHICH version each one is, and a check verifies that the
+# files on disk still match. A vendored asset with no recorded provenance is
 # strictly worse than a CDN reference: you cannot tell what it is, whether it
 # has been modified, or whether it carries a known vulnerability.
 #
@@ -46,7 +45,7 @@ version_verified = true          # sha256 matches unpkg katex@0.18.1, checked 20
 url = "https://unpkg.com/katex@0.18.1/dist/katex.min.js"
 path = "docs/javascripts/katex.min.js"
 sha256 = "68b9115510b8cedb9909a10de7799c94c0707481296f755c0a8888cb8fcde216"
-license = ""                     # upstream LICENSE not vendored alongside — see below
+license = "docs/fonts/katex/LICENSE"
 # The bundle self-reports `version:"0.18.1"` internally, and a direct hash
 # comparison against unpkg katex@0.18.1 matches exactly. Trust the bundle's
 # own self-reported version and confirm it by direct hash comparison, rather
@@ -56,8 +55,6 @@ license = ""                     # upstream LICENSE not vendored alongside — s
 # May trail upstream's latest by a few patch releases; not urgent, and
 # deliberately not bumped as part of a provenance fix: changing bytes and
 # recording what the bytes are should be two separate commits.
-# Still open: vendor the upstream LICENSE beside it, as mermaid and GLightbox
-# have. The sha256 pins the bytes regardless.
 
 [[asset]]
 name = "katex-auto-render"
@@ -66,7 +63,7 @@ version_verified = true          # sha256 matches unpkg katex@0.18.1, checked 20
 url = "https://unpkg.com/katex@0.18.1/dist/contrib/auto-render.min.js"
 path = "docs/javascripts/katex-auto-render.min.js"
 sha256 = "e5372d199bcdae8b4de71d0f7ceba72a4ba12774a27c60a6f1f77d03b3228ee4"
-license = ""
+license = "docs/fonts/katex/LICENSE"
 notes = "ships with katex; must stay on the same version as katex.min.js"
 
 [[asset]]
@@ -107,75 +104,66 @@ path = "docs/stylesheets/glightbox.min.css"
 sha256 = "6d3f62d4d17969f9c70e9438cf671004725019e868123f2ebc295a006f8d5d2d"
 license = "docs/javascripts/glightbox.LICENSE"
 
-# IBM Plex Sans + JetBrains Mono self-hosted webfonts. NOT a byte-for-byte
-# vendoring of an upstream release artifact: `web/src/style/fonts.css`'s own
-# header comment records the source as the `google/fonts` GitHub repo's
-# `ofl/ibmplexsans/` and `ofl/jetbrainsmono/` variable TTFs, "instanced to
-# static weights and converted to woff2 locally" — i.e. these 9 files are a
-# LOCAL DERIVATIVE, like `katex-css` above, not a copy of any single upstream
-# download. `docs/fonts/` reuses the exact same bytes already vendored under
-# `web/src/style/fonts/` (confirmed identical by sha256, no re-fetch).
-#
-# Left deliberately unverified rather than guessed: `google/fonts` ships no
-# static woff2 for either family (only the variable TTF that was instanced),
-# so there is no single upstream URL whose bytes this file could ever match,
-# and no commit/tag in this repo's history records which `google/fonts`
-# revision the instancing was run against. `url` is omitted rather than
-# pointing at a plausible-but-unconfirmed commit — `version = "unknown"` and
-# `version_verified = false` record that honestly. The sha256 below is real,
-# computed from the files on disk; that is what this manifest can actually
-# guarantee (byte-identity from this commit forward), whatever the exact
-# upstream revision.
+# IBM Plex Sans: unmodified files of the npm package @ibm/plex-sans. Keep them
+# unmodified: the license reserves the name "Plex" for the original, so a
+# converted or shortened copy would need another name. `web/src/style/fonts/`
+# holds the same bytes.
 
 [[asset]]
 name = "ibm-plex-sans-400"
-version = "unknown"
-version_verified = false         # no static woff2 exists upstream to compare against — see block comment above
-modified = true                  # instanced (variable TTF -> static weight) + converted to woff2, not a copy
+version = "2.0.0"
+version_verified = true          # copied from the npm package @ibm/plex-sans 2.0.0, 2026-12-28
+url = "https://unpkg.com/@ibm/plex-sans@2.0.0/fonts/complete/woff2/IBMPlexSans-Regular.woff2"
 path = "docs/fonts/ibm-plex-sans-400.woff2"
-sha256 = "d6073f2eaec194daadd914349424b402eef5fe61e09cc5f2c9792f61b1d42d18"
+sha256 = "78efbe80177406a1b80d5925e706e3366290bf0d5309d7b0bd2d7f0d607f3c4c"
 license = "docs/fonts/OFL-ibm-plex-sans.txt"
 
 [[asset]]
 name = "ibm-plex-sans-400-italic"
-version = "unknown"
-version_verified = false
-modified = true
+version = "2.0.0"
+version_verified = true          # copied from the npm package @ibm/plex-sans 2.0.0, 2026-12-28
+url = "https://unpkg.com/@ibm/plex-sans@2.0.0/fonts/complete/woff2/IBMPlexSans-Italic.woff2"
 path = "docs/fonts/ibm-plex-sans-400-italic.woff2"
-sha256 = "4dfbbe9041f122f34310235302ea360c12d3a308b7c08b9cdf24f51fd90f2f6e"
+sha256 = "5eeffbe5e6de923ce1ae2d1fa4d3986cfeb2433770b3cb44ad31fdbaf6443c62"
 license = "docs/fonts/OFL-ibm-plex-sans.txt"
 
 [[asset]]
 name = "ibm-plex-sans-500"
-version = "unknown"
-version_verified = false
-modified = true
+version = "2.0.0"
+version_verified = true          # copied from the npm package @ibm/plex-sans 2.0.0, 2026-12-28
+url = "https://unpkg.com/@ibm/plex-sans@2.0.0/fonts/complete/woff2/IBMPlexSans-Medium.woff2"
 path = "docs/fonts/ibm-plex-sans-500.woff2"
-sha256 = "1180ae9373ae2d2f82478fd06d6454df778ad667a5e275b70eb64f71f6303f59"
+sha256 = "0497fab52b9c10f9efbec00be509b16d449a1e277098f03af929ef1e7cbddb54"
 license = "docs/fonts/OFL-ibm-plex-sans.txt"
 
 [[asset]]
 name = "ibm-plex-sans-600"
-version = "unknown"
-version_verified = false
-modified = true
+version = "2.0.0"
+version_verified = true          # copied from the npm package @ibm/plex-sans 2.0.0, 2026-12-28
+url = "https://unpkg.com/@ibm/plex-sans@2.0.0/fonts/complete/woff2/IBMPlexSans-SemiBold.woff2"
 path = "docs/fonts/ibm-plex-sans-600.woff2"
-sha256 = "6ed0e6ca9bb6d037a16bacce3dd3221ba114dca0119019f1676172e0f66a65f3"
+sha256 = "0fe2655c3c88b0b4c578b0046333fde7fb60d18419b9d07b4a1e115ac893e7f6"
 license = "docs/fonts/OFL-ibm-plex-sans.txt"
 
 [[asset]]
 name = "ibm-plex-sans-700"
-version = "unknown"
-version_verified = false
-modified = true
+version = "2.0.0"
+version_verified = true          # copied from the npm package @ibm/plex-sans 2.0.0, 2026-12-28
+url = "https://unpkg.com/@ibm/plex-sans@2.0.0/fonts/complete/woff2/IBMPlexSans-Bold.woff2"
 path = "docs/fonts/ibm-plex-sans-700.woff2"
-sha256 = "4d2bacc098936014b5087022c93ada144c970f10bc9183388ccc1ceac521268a"
+sha256 = "0ee7512b5d3b040fe7c0b874df0965b357777d3929f627dfea202ff63834d05d"
 license = "docs/fonts/OFL-ibm-plex-sans.txt"
+
+# JetBrains Mono: a LOCAL DERIVATIVE, like `katex-css` above. The variable TTF of
+# `ofl/jetbrainsmono/` in the `google/fonts` GitHub repository was instanced to
+# static weights and converted to woff2; the revision was not recorded, so there
+# is no upstream file to compare with. The license reserves no font name.
+# `web/src/style/fonts/` holds the same bytes.
 
 [[asset]]
 name = "jetbrains-mono-400"
 version = "unknown"
-version_verified = false         # no static woff2 exists upstream to compare against — see block comment above
+version_verified = false         # no static woff2 exists upstream to compare against — see the comment above
 modified = true                  # instanced (variable TTF -> static weight) + converted to woff2, not a copy
 path = "docs/fonts/jetbrains-mono-400.woff2"
 sha256 = "87ba948def76b8c765cfe0ae67dc8f6b7556e4e04c7b0afa04d37e68f15db2da"

@@ -294,6 +294,16 @@ export interface components {
              * @description Unix epoch seconds when the benchmark run started (int). None when not captured. Additive field.
              */
             runTimestampUnix?: number | null;
+            /**
+             * Runfinishedunix
+             * @description Unix epoch seconds when the last fit of the run had ended. A test counts for this run only if it began later. None when not captured. Additive field.
+             */
+            runFinishedUnix?: number | null;
+            /**
+             * Gitchangedfiles
+             * @description Whether tracked files differed from `git_commit` when the run started or ended. None when not captured. Additive field.
+             */
+            gitChangedFiles?: boolean | null;
         };
         /**
          * CI
@@ -309,26 +319,29 @@ export interface components {
         };
         /**
          * CalibrationResult
-         * @description Frozen contract view of ``oracles.inference.CalibrationStat`` (Task 5.3).
+         * @description Frozen contract view of ``oracles.inference.CalibrationStat``.
          *
          *     Result of a binomial calibration test on parameter pulls — each pull is
          *     (fitted value − true value) / its standard error. All fields mirror
          *     ``CalibrationStat`` exactly
          *     so the engine can pass the stat object straight into ``model_validate``.
          *
-         *     When fewer than ``InferenceConfig.min_pulls`` pulls were collected, the
-         *     engine still emits a **populated** record with ``skipped=True, passed=False,
-         *     coverage=0.0, binomial_p=1.0`` — it is never ``None`` for insufficient data.
+         *     When no case with noise was fitted, the engine still emits a **populated** record with ``skipped=True, passed=False,
+         *     coverage=0.0, binomial_p=1.0``. When cases were fitted but fewer than
+         *     ``InferenceConfig.min_pulls`` pulls came back, ``skipped`` is False and the check failed.
          *     ``None`` on ``InferenceBlock`` only appears for old payloads that predate
          *     the field (additive-minor schema upgrade); the web layer must check
-         *     ``skipped`` to distinguish "test ran but data was insufficient" from
+         *     ``skipped`` to distinguish "there was nothing to fit" from
          *     "old payload that never had the field".
          *
          *     ``binomial_p`` is retained as an *honest strict diagnostic*: it reports the
          *     point-null test of H0: coverage = nominal.  At large n this has extreme power
          *     and will reject even a negligible deviation; it is NOT the gate criterion.
          *
-         *     ``passed`` uses a practical-equivalence rule: the Clopper–Pearson CI must lie
+         *     ``coverage`` speaks only about fits that gave standard errors; read it together with
+         *     ``fits_without_errors``.
+         *
+         *     ``passed`` uses a practical-equivalence rule: the interval of the coverage must lie
          *     entirely within ``[nominal - equivalence_margin, nominal + equivalence_margin]``.
          *     ``equivalence_margin`` carries the pre-registered band (default 0.03 = $\pm$3 pp).
          *     Additive field — old payloads without it default to 0.03 (matching the engine
@@ -362,6 +375,33 @@ export interface components {
             passed: boolean;
             /** Skipped */
             skipped: boolean;
+            /**
+             * Nfits
+             * @description Fits behind the pulls; the interval is a bootstrap over these fits within each case, never narrower than for independent pulls. None in a run from before that, whose interval takes the pulls for independent.
+             */
+            nFits?: number | null;
+            /**
+             * Cases
+             * @description Cases that were fitted (noise above 0).
+             */
+            cases?: number | null;
+            /**
+             * Caseswithoutnoise
+             * @description Cases left out: without noise a standard error is only rounding.
+             */
+            casesWithoutNoise?: number | null;
+            /**
+             * Fitswithouterrors
+             * @description Fits that gave no standard error at all, by reason: not_successful, successful_without_errors or fit_raised. They are not part of the coverage.
+             */
+            fitsWithoutErrors?: {
+                [key: string]: number;
+            };
+            /**
+             * Valueswithouterror
+             * @description Free parameters without a standard error in the fits that gave some.
+             */
+            valuesWithoutError?: number | null;
         };
         /**
          * CaseInference
@@ -479,7 +519,7 @@ export interface components {
             crossN: number;
             multidim?: components["schemas"]["MultiDim"] | null;
             globalFit?: components["schemas"]["GlobalFit"] | null;
-            /** @description Nested-model adequacy V&V result for this case. Populated when the benchmark engine runs the nested-order oracle (Task 4.3). None for cases without a known generative order or when the oracle was not executed. Additive-minor field — old payloads without nestedAdequacy validate with None. */
+            /** @description Nested-model adequacy V&V result for this case. Populated when the benchmark engine runs the nested-order oracle. None for cases without a known generative order or when the oracle was not executed. Additive-minor field — old payloads without nestedAdequacy validate with None. */
             nestedAdequacy?: components["schemas"]["NestedAdequacy"] | null;
             /**
              * Modelsourcefile
@@ -577,7 +617,7 @@ export interface components {
          * InferenceBlock
          * @description Top-level inference attached to BenchReport (additive 1.3 -> 1.4).
          *
-         *     ``calibration`` and ``speed_inference`` are additive-minor fields (Task 5.3):
+         *     ``calibration`` and ``speed_inference`` are additive-minor fields:
          *     old payloads that lack them validate with ``None``; the gate axis is inert
          *     when ``None`` (no-pass-by-absence rule).
          */
@@ -605,7 +645,7 @@ export interface components {
          *     Note:
          *         ``calibration_margin`` is the pre-registered equivalence band for the
          *         $\sigma$-calibration gate (A2 fix): the gate uses a CI-inclusion
-         *         TOST, passing iff the Clopper–Pearson CI of empirical coverage lies
+         *         TOST, passing iff the interval of the empirical coverage lies
          *         entirely within ``[coverage_nominal - calibration_margin,
          *         coverage_nominal + calibration_margin]``.
          */
@@ -643,6 +683,16 @@ export interface components {
              * @default 0.03
              */
             calibrationMargin: number;
+            /**
+             * Calibrationrepeats
+             * @description Fits per case for the calibration. None in a run from before it was recorded.
+             */
+            calibrationRepeats?: number | null;
+            /**
+             * Calibrationseed
+             * @description Base of the noise of the calibration fits. None in a run from before it was recorded.
+             */
+            calibrationSeed?: number | null;
         };
         /**
          * ManifestSignals
@@ -839,6 +889,16 @@ export interface components {
              * @description $-\log_{10}\left(|\mathrm{fitted}-\mathrm{certified}|/|\mathrm{certified}|\right)$; $\infty$-capped for exact agreement.
              */
             sigFigsAgreed: number;
+            /**
+             * Stderrcertified
+             * @description NIST certified standard deviation of the estimate. None for payloads written before this field existed.
+             */
+            stderrCertified?: number | null;
+            /**
+             * Stderrlre
+             * @description Digits of the fitted standard error $\hat{s}$ that agree with the certified $s$: $-\log_{10}(|\hat{s}-s|/|s|)$, capped at 15. None without a fitted standard error, and for payloads written before this field existed.
+             */
+            stderrLre?: number | null;
         };
         /**
          * NistValidation
@@ -1067,7 +1127,7 @@ export interface components {
         };
         /**
          * SpeedInferenceResult
-         * @description Frozen contract view of ``oracles.inference.SpeedStat`` (Task 5.3).
+         * @description Frozen contract view of ``oracles.inference.SpeedStat``.
          *
          *     Result of a geomean-speedup significance test: bootstrap CI on the
          *     geometric mean of per-case speedup ratios plus sign-test and Wilcoxon
@@ -1153,6 +1213,11 @@ export interface components {
              * @description Short human-readable explanation of WHY the winner won, contrasting key signals ($\kappa(J)$, n_iter, convergence_efficiency) for the winner vs the baseline. None when the required signals are absent. Additive field — old payloads validate with None.
              */
             winnerReason?: string | null;
+            /**
+             * Acceptedbypolicy
+             * @description Whether the case is free of a regression when every fit is judged by the acceptance policy 'r2_floor' (see SuiteMetric.accepted_by_policy) in place of its `success`. `regression` does not use it. None in runs written before the field existed.
+             */
+            acceptedByPolicy?: boolean | null;
         };
         /**
          * SuiteMetric
@@ -1191,6 +1256,11 @@ export interface components {
              * @description Human-readable explanation when red_chi2_weighted is None, e.g. "sigma=0 (noiseless)". Additive field.
              */
             metricUndefinedReason?: string | null;
+            /**
+             * Acceptedbypolicy
+             * @description Whether the benchmark accepts the fit under the acceptance policy 'r2_floor': the solver reports success, or $r^2 \ge 0.9$. `success` stays the verdict of the solver. None in runs written before the field existed.
+             */
+            acceptedByPolicy?: boolean | null;
         };
         /**
          * Summary

@@ -18,8 +18,8 @@ tags:
 
 **When to use this pattern.** Your model graph is *separable* — the only
 nonlinear parameters are shape parameters like `center`/`sigma`, and each
-node's `amplitude` is purely linear, with no tied parameters or bound
-constraints on the nonlinear side. This is exactly the shape
+node's `amplitude` is purely linear, with no tied parameters and no bounds
+on any free parameter, amplitudes included. This is exactly the shape
 `FitOptions(solver="auto")` itself detects and routes to `"varpro"` (see
 [Choosing a Solver](../../how-to/choosing-a-solver.md)). This example fits
 the same two-peak graph with both `"lm"` and `"varpro"` to show they land on
@@ -33,8 +33,9 @@ the identical optimum, from a smaller nonlinear-only parameter space.
 
 Build a graph over this data with no background node, no bounds, and no
 tied parameters — each peak's only linear parameter is `amplitude`; `center`
-and `sigma` are nonlinear. That keeps the graph *separable*, which is
-exactly the precondition VarPro needs.
+and `sigma` are nonlinear. That is the plain *separable* case, which `"auto"`
+also gives to VarPro. An explicit `"varpro"` takes bounds as well, and a shape
+parameter that equals another one.
 
 ```python
 --8<-- "varpro_vs_lm.py:build_graph"
@@ -51,7 +52,7 @@ other's.
 
 The two solvers take different optimization paths (six free parameters for
 `lm`, four for `varpro`, with the two amplitudes solved analytically), so
-exact bit-for-bit equality isn't the right bar — a `1e-4` tolerance on
+exact bit-for-bit equality isn't the right bar — a $10^{-4}$ tolerance on
 `chi2` is what actually distinguishes "converged to the same optimum" from
 "drifted to a different one".
 
@@ -75,8 +76,8 @@ exact bit-for-bit equality isn't the right bar — a `1e-4` tolerance on
    solves the two amplitudes analytically at every step.
 
 3. **Same optimum, different path** — `verify_agreement()` asserts `chi2`
-   matches between solvers to `1e-4`, and every fitted parameter agrees to
-   within `1e-7` in practice. This is the actual guaranteed property:
+   matches between solvers to $10^{-4}$, and every fitted parameter agrees to
+   within $10^{-7}$ in practice. This is the actual guaranteed property:
    VarPro is not a different model, just a different (smaller) parameter
    space to search.
 
@@ -91,8 +92,8 @@ exact bit-for-bit equality isn't the right bar — a `1e-4` tolerance on
 
 ## See also
 
-- **Related examples**: [`shared_params.md`](shared_params.md) (tied parameters — not supported
-  under `"varpro"`), [`confidence_intervals.md`](confidence_intervals.md) (uncertainty reporting).
+- **Related examples**: [`shared_params.md`](shared_params.md) (tied parameters — under
+  `"varpro"` only a shape parameter that equals another one), [`confidence_intervals.md`](confidence_intervals.md) (uncertainty reporting).
 - **Reference**: [Choosing a Solver](../../how-to/choosing-a-solver.md),
   [Rust ↔ Python binding audit](../../reference/rust/binding-audit.md#solver-dispatch-cratesspectrafit-solversrcdispatchrs).
 - **API docs**: [`FitOptions`][spectrafit_core.FitOptions], [`FitGraph`][spectrafit_core.FitGraph], [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec], [`fit`][spectrafit_core.fit].

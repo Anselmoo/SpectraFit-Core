@@ -11,7 +11,7 @@ loud. This script is the missing gate.
    silently exempt from the deny — it compiles clean with `unsafe` in it, and no
    existing check would say a word.
 
-2. **Rule 26 — no new `pub mod`.** Nine of eleven crates keep their modules
+2. **Rule 26 — no new `pub mod`.** Ten of twelve crates keep their modules
    private behind a curated `pub use`. `spectrafit-models` and `spectrafit-types`
    are deliberate library-shaped exceptions (see `PUB_MOD_ALLOWED` below). A new `pub mod`
    elsewhere defeats rule 21's curated re-export list — the module path still

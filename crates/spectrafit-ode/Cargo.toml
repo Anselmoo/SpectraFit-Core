@@ -1,0 +1,20 @@
+[package]
+name = "spectrafit-ode"
+description = "Stiff initial value problems with forward sensitivities (variable-order BDF of diffsol). Not part of the default wheel."
+version = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+homepage = { workspace = true }
+documentation = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+license = { workspace = true }
+keywords = { workspace = true }
+categories = { workspace = true }
+
+[dependencies]
+diffsol = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

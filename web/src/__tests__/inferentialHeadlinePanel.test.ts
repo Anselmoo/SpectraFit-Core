@@ -1,5 +1,5 @@
 /**
- * Task 5.7 render-level tests: inferential-headline panels (W10 + W11).
+ * Render-level tests: inferential-headline panels (W10 + W11).
  *
  * RED-FIRST: these tests fail until the panel body is implemented.
  * W10/W11 drift guard tests live in proseContractDrift.test.ts.

@@ -1,4 +1,8 @@
-use crate::Model;
+use crate::Partials;
+use std::f64::consts::LN_2;
+
+use crate::numdiff::size_or;
+use crate::{DerivativeRule, Model};
 
 /// Pearson VII peak: `A / [1 + ((x − c)/σ)² · (2^{1/m} − 1)]^m`.
 ///
@@ -14,6 +18,21 @@ use crate::Model;
 /// `A / (1 + ((x−c)/σ)² · (2**(1/m) − 1))**m` — so numpy↔Rust parity is exact.
 pub struct Pearson7;
 
+/// Shape and slopes of one Pearson VII side at the reduced position `z`:
+/// `(g, −A·∂g/∂z, A·∂g/∂m)` with `g = B^(−m)`, `B = 1 + z²w`, `w = 2^(1/m) − 1`.
+///
+/// `exp_m1` and `ln_1p` keep the digits of `w` at large `m` and of `ln B` at small `z`.
+#[inline]
+pub(crate) fn side(a: f64, z: f64, m: f64) -> (f64, f64, f64) {
+    let w = (LN_2 / m).exp_m1();
+    let z2 = z * z;
+    let base = 1.0 + z2 * w;
+    let g = base.powf(-m);
+    let slope = 2.0 * a * m * w * z * g / base;
+    let dm = a * g * (z2 * (w + 1.0) * LN_2 / (m * base) - (z2 * w).ln_1p());
+    (g, slope, dm)
+}
+
 impl Model for Pearson7 {
     fn eval(&self, x: &[f64], params: &[f64]) -> f64 {
         let (a, c, sigma, m) = (params[0], params[1], params[2], params[3]);
@@ -22,21 +41,29 @@ impl Model for Pearson7 {
         a / base.powf(m)
     }
 
-    /// Central finite-difference Jacobian (the `2^{1/m}` term makes the analytic
-    /// `m`-derivative awkward, so a numerical Jacobian is used, matching `log_normal`).
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let mut p = params.to_vec();
-        (0..params.len())
-            .map(|i| {
-                let h = 1e-7_f64 * params[i].abs().max(1e-7);
-                p[i] = params[i] + h;
-                let f_plus = self.eval(x, &p);
-                p[i] = params[i] - h;
-                let f_minus = self.eval(x, &p);
-                p[i] = params[i];
-                (f_plus - f_minus) / (2.0 * h)
-            })
-            .collect()
+    /// `∂f/∂c = −(∂f/∂z)/σ` and `∂f/∂σ = z·∂f/∂c`, with the parts of [`side`].
+    #[inline]
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
+        let (a, c, sigma, m) = (params[0], params[1], params[2], params[3]);
+        let z = (x[0] - c) / sigma;
+        let (g, slope, dm) = side(a, z, m);
+        out.set(0, || g);
+        out.set(1, || slope / sigma);
+        out.set(2, || slope * z / sigma);
+        out.set(3, || dm);
+    }
+
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma, m) = (params[0], params[2].abs(), params[3]);
+        vec![size_or(a, 1.0), sigma, sigma, size_or(m, 1.0)]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -89,5 +116,14 @@ mod tests {
         assert_relative_eq!(j[0], 1.0, epsilon = 1e-6);
         // ∂/∂center at the peak is 0 (stationary).
         assert_relative_eq!(j[1], 0.0, epsilon = 1e-6);
+    }
+
+    #[test]
+    fn the_gaussian_limit_keeps_its_exponent_derivative() {
+        // For large m, ∂f/∂m → f·L²·z²(1 − z²)/(2m²) with f → 2^(−z²) and L = ln 2.
+        let (m, z2) = (1e4, 4.0_f64);
+        let j = Pearson7.jacobian(&[2.0], &[1.0, 0.0, 1.0, m]);
+        let want = (-z2 * LN_2).exp() * LN_2 * LN_2 * z2 * (1.0 - z2) / (2.0 * m * m);
+        assert_relative_eq!(j[3], want, max_relative = 1e-3);
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "spectrafit-models"
-description = "The Model trait plus the full 37-kernel lineshape catalog with analytical/FD Jacobians."
+description = "The Model trait plus the full lineshape catalog with exact Jacobians."
 version = { workspace = true }
 edition = { workspace = true }
 rust-version = { workspace = true }
@@ -15,9 +15,34 @@ categories = { workspace = true }
 [dependencies]
 spectrafit-types = { workspace = true }
 libm = { workspace = true }
+# The Hermitian eigen-decomposition of `eigh` (the crate the solvers use as well).
+faer = { workspace = true }
+# Solves the rate equations of `kinetic_ode`.
+spectrafit-ode = { workspace = true, optional = true }
+
+[features]
+# Exports `spectrafit_models::testing` (the `check_jvp` Jacobian check) for
+# tests in this and downstream crates. Adds no dependency.
+testing = []
+# Links the stiff ODE solver behind `kinetic_ode`. Off by default: it brings twelve further crates.
+ode = ["dep:spectrafit-ode"]
 
 [dev-dependencies]
 approx = { workspace = true }
+serde_json = { workspace = true }
+rayon = { workspace = true }
+
+[[test]]
+name = "kinetic_ode"
+required-features = ["ode"]
+
+[[bench]]
+name = "eigh"
+harness = false
+
+[[bench]]
+name = "voigt_true_eval"
+harness = false
 
 [lints]
 workspace = true

@@ -86,6 +86,21 @@ class NistParam(_Contract):
             r"|\mathrm{certified}|\right)$; $\infty$-capped for exact agreement."
         ),
     )
+    stderr_certified: float | None = Field(
+        default=None,
+        description=(
+            "NIST certified standard deviation of the estimate. None for payloads written "
+            "before this field existed."
+        ),
+    )
+    stderr_lre: float | None = Field(
+        default=None,
+        description=(
+            r"Digits of the fitted standard error $\hat{s}$ that agree with the certified "
+            r"$s$: $-\log_{10}(|\hat{s}-s|/|s|)$, capped at 15. None without a fitted standard "
+            "error, and for payloads written before this field existed."
+        ),
+    )
 
 
 class NistDataset(_Contract):

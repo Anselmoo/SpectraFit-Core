@@ -135,3 +135,41 @@ fn newton_cg_recovers_larger_linear_system() {
         assert_relative_eq!(prob.x[i], t, epsilon = 1e-5);
     }
 }
+
+/// The forcing term is `min(0.5, √(‖g̃‖/‖r‖))`: the square root of the ratio
+/// below the cap, 0.5 above it and for a zero or NaN residual norm, and the
+/// same for any common scale of `g̃` and `r`.
+#[test]
+fn the_forcing_term_is_relative_to_the_residual_norm() {
+    use crate::step::forcing_term;
+    assert_eq!(forcing_term(1e-4, 1.0), 1e-2);
+    assert_eq!(forcing_term(1e-2, 4.0), 0.05);
+    assert_eq!(forcing_term(4.0, 1.0), 0.5);
+    assert_eq!(forcing_term(1.0, 0.0), 0.5);
+    assert_eq!(forcing_term(1.0, f64::NAN), 0.5);
+    for s in [2f64.powi(-40), 2f64.powi(30)] {
+        assert_eq!(
+            forcing_term(1e-4 * s, s),
+            forcing_term(1e-4, 1.0),
+            "S={s:e}"
+        );
+    }
+}
+
+/// With a small `‖g̃‖/‖r‖` the forcing term is tight, so CG runs past its
+/// first iterate to the exact Newton step `−H⁻¹g̃` (`H = diag(1, 9)`,
+/// `g̃ = (1, 1)`, two iterations). A loose inner tolerance would stop at the
+/// first iterate `−0.2·g̃`.
+#[test]
+fn a_tight_forcing_term_lets_cg_reach_the_newton_step() {
+    use faer::Mat;
+    use spectrafit_trust_region::{Subproblem, SubproblemStep};
+
+    let j = Mat::from_fn(2, 2, |i, c| if i == c { [1.0, 3.0][i] } else { 0.0 });
+    let g = Mat::from_fn(2, 1, |_, _| 1.0);
+    let sub = Subproblem::new(j.as_ref(), g.as_ref(), 1e6);
+    let result = crate::SteihaugStep.solve(&sub, 1e6);
+    assert_relative_eq!(result.step[(0, 0)], -1.0, epsilon = 1e-12);
+    assert_relative_eq!(result.step[(1, 0)], -1.0 / 9.0, epsilon = 1e-12);
+    assert!(!result.hit_boundary);
+}

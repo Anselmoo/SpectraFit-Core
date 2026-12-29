@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Build a release-candidate wheel and publish it to this project's PyPI package
-# registry (#93). Run by the manual CI job `rc-wheel:publish`
+# registry. Run by the manual CI job `rc-wheel:publish`
 # (.gitlab/72-rc-wheel.yml) from the repository root.
 #
 # The committed version stays untouched: only this checkout's pyproject.toml
@@ -12,8 +12,10 @@ set -euo pipefail
 #
 # Steps: validate RC_VERSION -> refuse if the registry already lists that version
 # -> rewrite the version -> `maturin build --release --locked` for the runner's
-# platform (no manylinux claim; maturin picks the tag) -> check the wheel and
-# write the manifest (scripts/rc_wheel_manifest.py) -> `uv publish`.
+# platform (no manylinux claim; maturin picks the tag) -> check what the wheel
+# requires (scripts/check_wheel_requirements.py) -> check its name and version and
+# write the manifest (scripts/rc_wheel_manifest.py) -> run the wheel in a clean
+# environment (`stamp_dev_version.py smoke`) -> `uv publish`.
 #
 # Duplicates fail twice over: the pre-check refuses any file of RC_VERSION already
 # in the registry (any platform tag), and the upload runs without --check-url, so
@@ -105,11 +107,17 @@ build_wheel() {
   rm -rf "$OUT_DIR"
   mkdir -p "$OUT_DIR"
   "${MATURIN_CMD[@]}" build --release --locked --interpreter python3 --out "$OUT_DIR"
+  python3 scripts/check_wheel_requirements.py "$OUT_DIR" || die "the wheel asks for the wrong packages"
 }
 
 write_manifest() {
   python3 scripts/rc_wheel_manifest.py --out-dir "$OUT_DIR" --version "$RC_VERSION" \
     --maturin-version "$("${MATURIN_CMD[@]}" --version)"
+}
+
+# A wheel can import and still crash in every fit, so run it before the upload.
+smoke_wheel() {
+  python3 -I scripts/stamp_dev_version.py smoke "$OUT_DIR"/*.whl
 }
 
 upload() {
@@ -125,6 +133,7 @@ main() {
   rewrite_version
   build_wheel
   write_manifest
+  smoke_wheel
   upload
   echo "published $DIST_NAME $RC_VERSION: $(cat "$OUT_DIR/SHA256SUMS")"
 }

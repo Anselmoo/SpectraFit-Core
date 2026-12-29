@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the JSON Schema of a fit graph to ``python/spectrafit_core/graph.schema.json`` (#93).
+"""Write the JSON Schema of a fit graph to ``python/spectrafit_core/graph.schema.json``.
 
 The schema is ``FitGraph.model_json_schema()``: the file a graph JSON written by
 ``FitGraph.model_dump_json()`` conforms to, so a second implementation (for example

@@ -47,6 +47,7 @@ manifest comes from.
 from __future__ import annotations
 
 import json
+import math
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -71,8 +72,17 @@ icon: lucide/gauge
 
 # Current performance
 
-No benchmark run is available for this build yet — this page is normally generated
+<div class="sf-empty-picture" markdown>
+
+![](../images/empty-not-run-light.webp#only-light){ width=1200 height=800 loading=lazy }
+![](../images/empty-not-run-dark.webp#only-dark){ width=1200 height=800 loading=lazy }
+
+</div>
+
+<!-- --8<-- [start:figures] -->
+No benchmark run is available for this build yet — these figures are normally generated
 from the latest run's `manifest.json` (geomean speedup, win rate, gate status).
+<!-- --8<-- [end:figures] -->
 
 See [Benchmark engine](../contributor-guide/benchmark-engine.md) for how to
 produce one (`uv run poe benchmark`) and the CI jobs that publish it on every push
@@ -146,6 +156,8 @@ class GateView(BaseModel):
 def gate_view(
     manifest: dict[str, Any],
     known_failures: Sequence[KnownFailure] = KNOWN_FAILURES,
+    *,
+    failed_check: bool = False,
 ) -> GateView:
     """Recompute the run's default gate with the known-failure list applied.
 
@@ -154,9 +166,10 @@ def gate_view(
     ``benchmark_gate`` command uses, and the remaining ids go through
     :func:`oracles.reports._compute_default_gate_state`, the function that wrote the
     manifest's ``gate_state``. The speed and accuracy axes use the same thresholds as
-    the stored state; only the regression count changes. The evidence-conditional axes
-    of ``benchmark_gate`` (stale list entries, model selection, calibration) need
-    ``results.json`` and are not part of this verdict. The import of
+    the stored state; only the regression count changes. The checks of the error bars and
+    of the speed-up over the cases need ``results.json``: :func:`statistics_failed` reads
+    them, and *failed_check* makes the verdict fail as ``benchmark_gate`` does. Stale list
+    entries are not part of this verdict. The import of
     :mod:`oracles.reports` is deferred because it loads the compiled extension, which a
     build without a manifest never needs.
 
@@ -164,6 +177,7 @@ def gate_view(
         manifest (dict[str, Any]): Parsed ``manifest.json`` of one run.
         known_failures (Sequence[KnownFailure]): The known-failure list; defaults to
             :data:`oracles.known_failures.KNOWN_FAILURES`.
+        failed_check (bool): Whether a statistical check of the run failed.
 
     Returns:
         GateView: Overall state, counted regressions and the listed cases that
@@ -176,7 +190,7 @@ def gate_view(
     regression_ids = manifest.get("regression_case_ids")
     if regression_ids is None:
         return GateView(
-            state=manifest["gate_state"],
+            state="fail" if failed_check else manifest["gate_state"],
             regressions=int(manifest["regressions"]),
             known_failures=[],
         )
@@ -192,7 +206,234 @@ def gate_view(
         for r in results
         if r.status == "failing"
     ]
-    return GateView(state=state, regressions=len(counted), known_failures=rows)
+    return GateView(
+        state="fail" if failed_check else state,
+        regressions=len(counted),
+        known_failures=rows,
+    )
+
+
+class ErrorBarView(BaseModel):
+    """Result of the check of the reported error bars in one run.
+
+    Attributes:
+        passed (bool): Whether the check passed.
+        coverage (float): Share of the fitted values within one reported error bar
+            of the true value.
+        nominal (float): Share expected when the error bars are right.
+    """
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    passed: bool
+    coverage: float
+    nominal: float
+
+
+def error_bar_view(manifest_path: Path) -> ErrorBarView | None:
+    """Read the check of the error bars from the ``results.json`` beside the manifest.
+
+    Args:
+        manifest_path (Path): Path of the run's ``manifest.json``.
+
+    Returns:
+        ErrorBarView | None: The result, or ``None`` when the run has no
+        ``results.json`` there, no such check, or too few values for it.
+    """
+    results = manifest_path.with_name("results.json")
+    if not results.is_file():
+        return None
+    inference = json.loads(results.read_text(encoding="utf-8")).get("inference") or {}
+    calibration = inference.get("calibration")
+    if not calibration or calibration.get("skipped"):
+        return None
+    return ErrorBarView.model_validate(calibration)
+
+
+def statistics_failed(manifest_path: Path) -> bool:
+    """Whether the check of the error bars or of the speed-up over the cases failed.
+
+    Args:
+        manifest_path (Path): Path of the run's ``manifest.json``.
+
+    Returns:
+        bool: ``True`` when ``results.json`` holds a failed check. A check that is absent
+        or was skipped does not count, as in ``benchmark_gate``.
+    """
+    results = manifest_path.with_name("results.json")
+    if not results.is_file():
+        return False
+    inference = json.loads(results.read_text(encoding="utf-8")).get("inference") or {}
+    checks = (inference.get("calibration"), inference.get("speedInference"))
+    return any(c and not c.get("skipped") and not c["passed"] for c in checks)
+
+
+def results_missing(manifest_path: Path) -> bool:
+    """Whether the ``results.json`` beside the manifest is missing.
+
+    Args:
+        manifest_path (Path): Path of the run's ``manifest.json``.
+
+    Returns:
+        bool: ``True`` when there is no such file, so the page can name the reason.
+    """
+    return not manifest_path.with_name("results.json").is_file()
+
+
+class NistView(BaseModel):
+    """Comparison of one run with the certified values of NIST StRD.
+
+    Attributes:
+        passed (int): Datasets that agree to the required number of digits.
+        total (int): Datasets that were fitted.
+        digits (float): Smallest number of digits in agreement over all of them.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    passed: int
+    total: int
+    digits: float
+
+
+class AccuracyView(BaseModel):
+    """Whether the numbers of one run are right; no speed figure enters.
+
+    Attributes:
+        state (str): ``passed``, ``failed``, or ``unknown`` when a check has no result.
+        nist (NistView | None): Comparison with certified values.
+        max_delta_r2 (float): Largest difference to the $r^2$ of the baseline.
+        same_fit (bool): Whether that difference is within the threshold of the gate.
+        error_bars (ErrorBarView | None): Check of the reported error bars.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    state: str
+    nist: NistView | None
+    max_delta_r2: float
+    same_fit: bool
+    error_bars: ErrorBarView | None
+
+
+def nist_view(manifest_path: Path) -> NistView | None:
+    """Read the comparison with NIST StRD from the ``results.json`` beside the manifest.
+
+    Args:
+        manifest_path (Path): Path of the run's ``manifest.json``.
+
+    Returns:
+        NistView | None: The result, or ``None`` when the run has none.
+    """
+    results = manifest_path.with_name("results.json")
+    if not results.is_file():
+        return None
+    block = json.loads(results.read_text(encoding="utf-8")).get("trustBlock") or {}
+    datasets = (block.get("nistValidation") or {}).get("datasets")
+    if not datasets:
+        return None
+    return NistView(
+        passed=sum(bool(d["passed"]) for d in datasets),
+        total=len(datasets),
+        digits=min(d["minSigFigs"] for d in datasets),
+    )
+
+
+def accuracy_view(
+    manifest: dict[str, Any],
+    gate: GateView,
+    *,
+    nist: NistView | None = None,
+    error_bars: ErrorBarView | None = None,
+) -> AccuracyView:
+    """Judge the accuracy of one run from its own results.
+
+    Four checks count: the certified values of NIST, the $r^2$ of the baseline, the
+    error bars, and that no case fails that is not on the known-failure list. The gate
+    checks the speed as well, so its verdict can differ from this one.
+
+    Args:
+        manifest (dict[str, Any]): Parsed ``manifest.json`` of the run.
+        gate (GateView): Verdict of :func:`gate_view`, read for its regressions.
+        nist (NistView | None): Result of :func:`nist_view`.
+        error_bars (ErrorBarView | None): Result of :func:`error_bar_view`.
+
+    Returns:
+        AccuracyView: A failed check makes the state ``failed``; without one, a missing
+        result makes it ``unknown``.
+    """
+    from oracles.reports import _GATE_DEFAULT_MAX_DR2
+
+    max_delta_r2 = float(manifest["max_abs_delta_r2"])
+    same_fit = max_delta_r2 <= _GATE_DEFAULT_MAX_DR2 and not manifest.get("nonfinite_dr2_case_ids")
+    failed = (
+        not same_fit
+        or gate.regressions > 0
+        or (nist is not None and nist.passed < nist.total)
+        or (error_bars is not None and not error_bars.passed)
+    )
+    missing = nist is None or error_bars is None
+    return AccuracyView(
+        state="failed" if failed else "unknown" if missing else "passed",
+        nist=nist,
+        max_delta_r2=max_delta_r2,
+        same_fit=same_fit,
+        error_bars=error_bars,
+    )
+
+
+_ACCURACY_BADGES = {
+    "passed": "✅ **PASSED**",
+    "failed": "❌ **FAILED**",
+    "unknown": "not known, a result is missing",
+}
+
+
+def _format_accuracy_rows(accuracy: AccuracyView | None) -> str:
+    """Table rows with the verdict on the accuracy and the comparison with NIST StRD."""
+    if accuracy is None:
+        return ""
+    nist = accuracy.nist
+    values = (
+        f"{nist.passed} of {nist.total} datasets, at least {math.floor(nist.digits)} digits agree"
+        if nist
+        else "no result available"
+    )
+    return (
+        "| Accuracy (certified values, same fit as the baseline, error bars, no new failure) "
+        f"| {_ACCURACY_BADGES[accuracy.state]} |\n"
+        f"| Certified values of NIST StRD | {values} |\n"
+    )
+
+
+def _power_of_ten(value: float) -> str:
+    r"""Write a small number as the pages do, ``$1.34 \times 10^{-4}$``."""
+    if not value:
+        return "0"
+    mantissa, exponent = f"{value:.2e}".split("e")
+    return f"${mantissa} \\times 10^{{{int(exponent)}}}$"
+
+
+def _format_error_bar_row(error_bars: ErrorBarView | None, *, no_results: bool = False) -> str:
+    """Table row with the check of the error bars, which is part of the gate.
+
+    Args:
+        error_bars (ErrorBarView | None): Result of the check, ``None`` when unknown.
+        no_results (bool): Whether the run's ``results.json`` was missing.
+
+    Returns:
+        str: One Markdown table row with its line end.
+    """
+    label = "| Check of the error bars |"
+    if no_results:
+        return f"{label} not known, because the `results.json` of the run was missing |\n"
+    if error_bars is None:
+        return f"{label} no result available |\n"
+    badge = "✅ **PASS**" if error_bars.passed else "❌ **FAIL**"
+    return (
+        f"{label} {badge}: {error_bars.coverage:.1%} of the values within one error bar, "
+        f"{error_bars.nominal:.1%} expected |\n"
+    )
 
 
 def _format_known_failures_section(gate: GateView) -> str:
@@ -212,8 +453,7 @@ def _format_known_failures_section(gate: GateView) -> str:
 
 These cases regress in this run and are on the known-failure list of the benchmark
 gate, which does not count them as regressions. An entry is removed from the list when
-its removal condition holds. The interactive report (report.html) still counts these
-cases as regressions until it is updated.
+its removal condition holds. The interactive report (report.html) counts in the same way.
 
 | Case | Failure class |
 | --- | --- |
@@ -227,6 +467,9 @@ def _format_summary(
     gate: GateView,
     *,
     ci_runner: bool = False,
+    error_bars: ErrorBarView | None = None,
+    no_results: bool = False,
+    accuracy: AccuracyView | None = None,
 ) -> str:
     """Render the manifest's headline fields as a markdown page.
 
@@ -237,7 +480,8 @@ def _format_summary(
     *gate* is the verdict from :func:`gate_view`; the gate and regression rows read
     it instead of the manifest's stored ``gate_state`` and ``regressions``. With
     *ci_runner* the speedup row and the run line state that timings come from a CI
-    runner.
+    runner. *error_bars* is the result from :func:`error_bar_view`, *no_results* that of
+    :func:`results_missing`, *accuracy* the verdict of :func:`accuracy_view`.
     """
     gate_badge = "✅ **PASS**" if gate.state == "pass" else f"❌ **{gate.state.upper()}**"
     baseline = manifest["baseline_solver_id"]
@@ -245,6 +489,7 @@ def _format_summary(
     win_rate = manifest["spectrafit_win_rate"]
     max_dr2 = manifest["max_abs_delta_r2"]
     speedup_label = f" ({CI_RUNNER_LABEL})" if ci_runner else ""
+    checks = "speed, accuracy, regressions" + (", error bars" if error_bars else "")
     timing_note = (
         " Timings were measured on a CI runner; speed figures on other hardware can differ."
         if ci_runner
@@ -262,46 +507,63 @@ baseline solver `{baseline}`. Regenerated on every docs build from the latest be
 run — see [Benchmark engine](../contributor-guide/benchmark-engine.md) for how
 this number is produced and what it gates.{timing_note}
 
-!!! note "This page is a teaser — the full report is one click away"
-    Everything below is a summary. For the complete, self-contained
-    interactive benchmark report — every one of the
-    {manifest["n_cases"]} cases, every backend, every diagnostic plot from
-    this same run — open `report.html`. Linked page-relative (`../report.html`),
-    not root-absolute: GitLab Pages happens to serve this project from its own
-    unique domain root, but GitHub Pages serves it as a project page under
-    `/SpectraFit-Core/`, so a root-absolute `/report.html` 404s there even
-    though it isn't part of the docs source tree itself (see
-    `tests/audit/test_audit_built_site_links.py`'s `_CI_ASSEMBLED` handling,
-    which resolves relative CI-assembled links against the page before
-    exempting them).
+!!! note "This page is a summary"
+    The interactive report has every one of the {manifest["n_cases"]} cases, every backend and every
+    plot of the same run.
 
     [Open interactive report :lucide-external-link:](../report.html){{ .md-button .md-button--primary target="_blank" rel="noopener" }}
 
+<!-- --8<-- [start:figures] -->
 | Metric | Value |
 | --- | --- |
-| Gate | {gate_badge} |
-| Geomean speedup vs. `{baseline}`{speedup_label} | {speedup:.2f}× |
-| spectrafit win rate | {win_rate:.1%} |
-| Max `\\|Δr²\\|` vs. `{baseline}` | {max_dr2:.2e} |
+{_format_accuracy_rows(accuracy)}{_format_error_bar_row(error_bars, no_results=no_results)}| Max $\\lvert\\Delta r^2\\rvert$ vs. `{baseline}`, without `optfn` and `robust` | {_power_of_ten(max_dr2)} |
 | Regressions | {gate.regressions} |
 | Known failures | {len(gate.known_failures)} |
+| Gate ({checks}) | {gate_badge} |
+| Geomean speedup vs. `{baseline}`{speedup_label} | {speedup:.2f}× |
+{_format_median_rows(manifest)}| spectrafit win rate (largest $r^2$ × speedup) | {win_rate:.1%} |
+<!-- --8<-- [end:figures] -->
+
+The home page shows the verdict on the accuracy. The gate also checks the speed, so the two can differ.
 {_format_known_failures_section(gate)}
-!!! note "Reading the win rate: `optfn` pulls it down on quality, not speed"
-    `spectrafit win rate` is a composite score (r²·speedup) blended across
-    **every** case category, including `optfn` — deliberately multimodal
-    global-optimization landscapes. On those cases spectrafit's `"global"`
-    solver is typically the *fastest* backend (its median per-case speedup
-    there tends to be the highest of any category), but it can converge to a
-    different — sometimes worse — local optimum than lmfit's
-    population-based differential-evolution search, so it loses on the
-    composite score more often than every other category despite winning on
-    raw wall-clock time. `optfn` is excluded from the accuracy (`|Δr²|`)
-    gate above for the same reason (see
+The geometric mean averages the ratio of the two times over all cases; the median is the ratio of the case in the middle. A few cases with
+a very large gain raise the mean, so the median is closer to what a single fit gains.
+
+!!! note "Reading the win rate: it measures mostly speed"
+    In each case the backend with the largest r²·speedup wins. Most backends reach an
+    r² near 1, so the winner is nearly always the fastest one; for the accuracy see the row
+    with $\\lvert\\Delta r^2\\rvert$. The rate covers **every** case category, including `optfn` — deliberately multimodal
+    global-optimization landscapes. There spectrafit and lmfit both search the
+    whole range, and spectrafit is the faster of the two, but it can end in a
+    different, sometimes worse, minimum. The SciPy backends make a single
+    local fit instead and are much faster than both. `optfn` and the robust fits are excluded from the accuracy
+    ($\\lvert\\Delta r^2\\rvert$) gate above for the same reason (see
     [Benchmark engine](../contributor-guide/benchmark-engine.md)).
     A single blended win-rate number can't show this split — see
     [`report.html`](../report.html) to filter by category and check yourself.
 {_format_speedup_figure(figures, baseline)}
 {_format_backend_table(manifest, figures)}"""
+
+
+def _format_median_rows(manifest: dict[str, Any]) -> str:
+    """Rows with the median speedup of spectrafit and of the fastest SciPy setting.
+
+    Empty for a manifest without ``backend_facts``, as the table of the backends is.
+    """
+    facts = manifest.get("backend_facts") or {}
+    medians = {name: f["med_speedup"] for name, f in facts.items() if f.get("med_speedup")}
+    baseline = manifest["baseline_solver_id"]
+    rows = []
+    if "spectrafit" in medians:
+        rows.append(f"| Median speedup vs. `{baseline}` | {medians['spectrafit']:.2f}× |\n")
+    scipy = {name: value for name, value in medians.items() if name.startswith("scipy")}
+    if scipy:
+        best = max(scipy, key=lambda name: scipy[name])
+        rows.append(
+            f"| For comparison: `{best}`, the fastest SciPy setting, vs. `{baseline}` (median) "
+            f"| {scipy[best]:.2f}× |\n",
+        )
+    return "".join(rows)
 
 
 def _fmt_ms(value: float | None) -> str:
@@ -372,7 +634,7 @@ same medians the dashboard shows, computed by the same reduction.
 
 
 # --------------------------------------------------------------------------- #
-# Figures (gap B9) — the manifest read above already drives two text
+# Figures — the manifest read above already drives two text
 # artifacts; these render 0-6 static SVGs from the SAME manifest, using only
 # fields the manifest actually carries (nothing here is a stand-in for data
 # the manifest doesn't have — see each figure function's docstring for which
@@ -459,8 +721,7 @@ def _rgba(hex_color: str, alpha: float) -> tuple[float, float, float, float]:
 def _bar_color(solver_id: str) -> tuple[float, float, float, float]:
     """Bar/point colour: spectrafit-core highlighted, every other backend muted.
 
-    Per explicit follow-up feedback on this page: on a quick-glance teaser,
-    the reader's eye should go to spectrafit-core first without the other
+    On a quick-glance teaser, the reader's eye should go to spectrafit-core first without the other
     backends' data disappearing entirely — full-opacity identity colour for
     ``spectrafit``, the same hue at reduced opacity for everything else.
     Applied uniformly across every backend-comparison figure on this page.
@@ -1019,43 +1280,60 @@ it — how consistent each backend actually is from case to case.
 """
 
 
-def _format_hero_proof(manifest: dict[str, Any], gate: GateView, *, ci_runner: bool = False) -> str:
-    """Render the manifest's headline fields as a compact homepage proof strip.
+def _format_hero_proof(manifest: dict[str, Any], gate: GateView, accuracy: AccuracyView) -> str:
+    """Render the verdict on the accuracy as a compact strip for the home page.
 
-    Carries the run scope (case count, run id, date) alongside the headline
-    numbers, even though the sibling ``_format_summary`` reads the same dict
-    without repeating them: the proof strip is the first number a visitor
-    meets, so it must not be the one figure on the site with no denominator,
-    and its scope must stay traceable back to the run it came from rather than
-    silently disagreeing with an older, smaller pinned run quoted elsewhere
-    (e.g. ``LIMITATIONS.md``).
+    The strip says in plain words what was checked and how it came out. It has no speed
+    figure and neither the run id nor case ids; those stand on the performance page. The
+    number of known failures stays, with a link to their list.
 
-    *gate* is the verdict from :func:`gate_view`: the badge and the regression count
-    read it, and the known failures get their own metric with their case ids. With
-    *ci_runner* the speedup is labelled with :data:`CI_RUNNER_LABEL`.
+    Args:
+        manifest (dict[str, Any]): Parsed ``manifest.json`` of the run.
+        gate (GateView): Verdict of :func:`gate_view`, read for failures only.
+        accuracy (AccuracyView): Verdict of :func:`accuracy_view`.
+
+    Returns:
+        str: An HTML fragment.
     """
-    passed = gate.state == "pass"
-    badge_class = "sf-hero__proof-badge--pass" if passed else "sf-hero__proof-badge--fail"
-    badge_text = "Gate: PASS" if passed else f"Gate: {gate.state.upper()}"
-    baseline = manifest["baseline_solver_id"]
-    speedup = manifest["geomean_speedup_vs_baseline"]
-    run_id = manifest["run_id"]
-    date = manifest["date"]
-    n_cases = manifest["n_cases"]
-    speedup_label = f", {CI_RUNNER_LABEL}" if ci_runner else ""
-    known = ""
-    if gate.known_failures:
-        ids = ", ".join(row.case_id for row in gate.known_failures)
-        count = len(gate.known_failures)
-        noun = "known failure" if count == 1 else "known failures"
-        known = f'\n  <span class="sf-hero__proof-metric">{count} {noun}: {ids}</span>'
+    badge, word = {
+        "passed": ("pass", "passed"),
+        "failed": ("fail", "failed"),
+        "unknown": ("pending", "not known"),
+    }[accuracy.state]
+    nist, bars, n_cases = accuracy.nist, accuracy.error_bars, manifest["n_cases"]
+    mantissa, exponent = f"{accuracy.max_delta_r2:.1e}".split("e")
+    power = f"{mantissa}&nbsp;&times;&nbsp;10<sup>&minus;{abs(int(exponent))}</sup>"
+    largest = power if accuracy.max_delta_r2 else "0"
+    difference = f"<i>r</i>&sup2; differs by {largest} at most where the two can be compared"
+    if not accuracy.same_fit:
+        difference = f"<i>r</i>&sup2; differs too much, by up to {largest}"
+    lines = [
+        f"<strong>NIST:</strong> {nist.passed} of {nist.total} certified datasets, "
+        f"to {math.floor(nist.digits)} digits or more"
+        if nist
+        else "<strong>NIST:</strong> result missing",
+        f"<strong>{manifest['baseline_solver_id']}:</strong> {difference}",
+        f"<strong>Error bars:</strong> {bars.coverage:.1%} of the values within one, "
+        f"{bars.nominal:.1%} expected"
+        if bars
+        else "<strong>Error bars:</strong> result missing",
+    ]
+    if gate.regressions:
+        lines.append(f"<strong>New failures:</strong> {gate.regressions} of {n_cases} cases")
+    if count := len(gate.known_failures):
+        verb = "is" if count == 1 else "are"
+        lines.append(
+            f"{count} of {n_cases} cases {verb} <a href=\"{{{{ 'performance/' | url }}}}#known-failures\">"
+            "known to fail</a>",
+        )
+    items = "\n".join(f"    <li>{line}</li>" for line in lines)
     return f"""\
 <div class="sf-hero__proof">
-  <span class="sf-hero__proof-badge {badge_class}">{badge_text}</span>
-  <span class="sf-hero__proof-metric">{speedup:.2f}&times; geomean vs. {baseline}{speedup_label}</span>
-  <span class="sf-hero__proof-metric">{gate.regressions} regressions</span>{known}
+  <span class="sf-hero__proof-badge sf-hero__proof-badge--{badge}">Accuracy check {word}</span>
   <a class="sf-hero__proof-link" href="{{{{ 'performance/' | url }}}}">Full benchmark &rarr;</a>
-  <span class="sf-hero__proof-scope">{n_cases} cases &middot; run <code>{run_id}</code> &middot; {date}</span>
+  <ul class="sf-hero__proof-list">
+{items}
+  </ul>
 </div>
 """
 
@@ -1069,7 +1347,7 @@ def render(manifest_path: str | None, *, ci_runner: bool = False) -> tuple[Path,
     not empty/placeholder ones, and it means matplotlib is never even imported for a
     no-data build — the same "don't pay for what you don't need" reasoning as
     ``resolve_manifest``'s lazy ``oracles.reports`` import below. *ci_runner* labels
-    the speed figures as CI-runner measurements on both artifacts.
+    the speed figures of the page as CI-runner measurements.
     """
     PAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
     HERO_PROOF_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -1079,15 +1357,28 @@ def render(manifest_path: str | None, *, ci_runner: bool = False) -> tuple[Path,
         return PAGE_PATH, HERO_PROOF_PATH
     manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     figures = _render_figures(manifest)
-    gate = gate_view(manifest)
+    gate = gate_view(manifest, failed_check=statistics_failed(Path(manifest_path)))
+    error_bars = error_bar_view(Path(manifest_path))
+    no_results = results_missing(Path(manifest_path))
+    accuracy = accuracy_view(
+        manifest,
+        gate,
+        nist=nist_view(Path(manifest_path)),
+        error_bars=error_bars,
+    )
     PAGE_PATH.write_text(
-        _format_summary(manifest, figures, gate, ci_runner=ci_runner),
+        _format_summary(
+            manifest,
+            figures,
+            gate,
+            ci_runner=ci_runner,
+            error_bars=error_bars,
+            no_results=no_results,
+            accuracy=accuracy,
+        ),
         encoding="utf-8",
     )
-    HERO_PROOF_PATH.write_text(
-        _format_hero_proof(manifest, gate, ci_runner=ci_runner),
-        encoding="utf-8",
-    )
+    HERO_PROOF_PATH.write_text(_format_hero_proof(manifest, gate, accuracy), encoding="utf-8")
     return PAGE_PATH, HERO_PROOF_PATH
 
 

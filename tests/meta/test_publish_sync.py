@@ -15,6 +15,7 @@ end-to-end against a local bare "mirror": see the `main()` tests at the end.
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -24,9 +25,47 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
+import check_export as ce
 import publish_sync as sync  # ty: ignore[unresolved-import]
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "publish_sync.py"
+
+
+class NetworkError(BaseException):
+    """A test tried to reach the network. No handler of the script catches it."""
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every test of this file off the network, also when the script is broken.
+
+    git may only use local paths, a program that is started finds a proxy that does not exist, and
+    a connection from this process raises an error that nothing catches.
+    """
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise NetworkError
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(sync.urllib.request, "urlopen", refuse)
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    for name in ("http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+        monkeypatch.setenv(name.upper(), "http://127.0.0.1:9")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+
+
+def test_the_network_is_blocked(tmp_path: Path) -> None:
+    with pytest.raises(NetworkError):
+        sync._api_request("https://api.github.com/", "x")
+    with pytest.raises(NetworkError):
+        socket.create_connection(("127.0.0.1", 9))
+    _init_repo(tmp_path / "repo")
+    with pytest.raises(subprocess.CalledProcessError) as info:
+        _git(tmp_path / "repo", "ls-remote", "https://127.0.0.1:9/x.git")
+    assert "transport 'https' not allowed" in info.value.stderr
 
 
 def _git(
@@ -58,11 +97,41 @@ def _write(repo: Path, files: dict[str, str]) -> None:
         path.write_text(content, encoding="utf-8")
 
 
-def _commit(repo: Path, files: dict[str, str], message: str) -> str:
+def _commit(repo: Path, files: dict[str, str], message: str, committer: str = "") -> str:
+    """Commit ``files``; the list, if there is one, approves the new content of known paths."""
     _write(repo, files)
+    if (repo / ce.LIST_FILE).exists() and ce.LIST_FILE not in files:
+        _write(repo, {ce.LIST_FILE: _approving(repo)})
     _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", message)
+    env = {**os.environ, "GIT_COMMITTER_EMAIL": committer} if committer else None
+    _git(repo, "commit", "-q", "-m", message, env=env)
     return _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def _approving(repo: Path) -> str:
+    """The list with the present content of each path of ``_APPROVED``."""
+    present = {path: repo / path for path in _APPROVED if (repo / path).exists()}
+    approved = {path: ce.digest(file.read_bytes()) for path, file in present.items()}
+    return ce.write_list(ce.FileList(approved, frozenset(), None))
+
+
+_BOT = ("spectrafit-core-sync[bot]", "334580965+spectrafit-core-sync[bot]@users.noreply.github.com")
+
+_SETTINGS = f"""
+identity = "{_BOT[0]} <{_BOT[1]}>"
+[patterns]
+host = ['bigbox']
+reference = ['CASE-']
+repository = ['hidden-project']
+program = ['SpectroPro']
+"""
+_APPROVED = (
+    "README.md",
+    ".github/workflows/ci.yml",
+    "python/spectrafit_core/fit.py",
+    "docs/a.md",
+    "docs/contrib.md",
+)
 
 
 def _make_repo_with_remote(tmp_path: Path) -> tuple[Path, Path]:
@@ -87,14 +156,18 @@ def _make_repo_with_remote(tmp_path: Path) -> tuple[Path, Path]:
     )
     _git(repo, "remote", "add", "origin", str(remote))
     _git(repo, "push", "-q", "origin", "main:main")
+    # The private files of the check; the sync reads them from HEAD and never publishes them.
+    _commit(
+        repo,
+        {ce.SETTINGS_FILE: _SETTINGS, ce.LIST_FILE: _approving(repo)},
+        "private files of the check",
+    )
     return repo, remote
 
 
 # --------------------------------------------------------------------------
 # Pure logic
 # --------------------------------------------------------------------------
-
-_BOT = ("spectrafit-core-sync[bot]", "334580965+spectrafit-core-sync[bot]@users.noreply.github.com")
 
 
 def test_parse_sync_trailer_finds_the_value() -> None:
@@ -235,6 +308,61 @@ def test_build_filtered_tree_excludes_matched_paths(tmp_path: Path) -> None:
     assert ".github/workflows/ci.yml" in names
 
 
+def _tree_names(repo: Path, tree: str) -> list[str]:
+    """Every path in `tree`, unquoted."""
+    out = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--name-only", tree],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    ).stdout
+    return [os.fsdecode(name) for name in out.split(b"\0") if name]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems refuse some of these names")
+@pytest.mark.parametrize(
+    "name",
+    [
+        "gr\u00f6\u00dfe.md",
+        'a "quoted" name.md',
+        "a\ttab.md",
+        "a\nnewline.md",
+        "a\rreturn.md",
+        "back\\slash.md",
+        os.fsdecode(b"latin-\xf6.md"),
+    ],
+    ids=["non-ascii", "quote", "tab", "newline", "carriage-return", "backslash", "not-utf8"],
+)
+def test_build_filtered_tree_handles_names_git_would_quote(tmp_path: Path, name: str) -> None:
+    """A private path git prints quoted is removed; a public one of that name stays."""
+    repo, _remote = _make_repo_with_remote(tmp_path)
+    _commit(repo, {f"analysis/{name}": "private\n", f"docs/{name}": "public\n"}, "add")
+
+    names = _tree_names(repo, sync.build_filtered_tree(repo, "HEAD"))
+
+    assert sorted(names) == sorted([".github/workflows/ci.yml", "README.md", f"docs/{name}"])
+
+
+def test_sync_refuses_a_tree_that_still_holds_an_excluded_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The written tree is read again: a removal that did nothing stops the sync."""
+    repo, remote = _make_repo_with_remote(tmp_path)
+    _commit(repo, {"analysis/kept.md": "private\n"}, "add excluded path")
+    monkeypatch.setattr(sync, "excluded_tracked_paths", lambda _tracked: [])
+
+    with pytest.raises(sync.SyncError, match=r"analysis/kept\.md"):
+        sync.build_filtered_tree(repo, "HEAD")
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GITHUB_TOKEN", "")
+    assert sync.main(["--remote", "origin", "--push-remote", "origin"]) == 1
+    assert "analysis/kept.md" in capsys.readouterr().out
+    assert "sync/gitlab" not in _git(remote, "for-each-ref", "--format=%(refname)").stdout
+
+
 def test_build_filtered_tree_does_not_touch_working_tree_or_real_index(
     tmp_path: Path,
 ) -> None:
@@ -312,6 +440,7 @@ def test_commit_sync_tree_parents_on_remote_and_carries_trailer(tmp_path: Path) 
 def _secret_gitlab_commit(repo: Path) -> str:
     """A GitLab HEAD commit whose author, committer and message must never leak."""
     _write(repo, {"python/spectrafit_core/fit.py": "# new\n"})
+    _write(repo, {ce.LIST_FILE: _approving(repo)})
     _git(repo, "add", "-A")
     env = {
         **os.environ,
@@ -533,6 +662,109 @@ def _run_main(repo: Path, monkeypatch, *extra: str) -> int:
     return sync.main(["--remote", "origin", "--push-remote", "origin", *extra])
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize(
+    ("files", "reported"),
+    [
+        ({"docs/a.md": "x\nran on bigbox\n"}, "host: docs/a.md:2"),
+        ({"docs/a.md": "2026-01-02 03:04:05 x\n" * 3}, "log: docs/a.md:1"),
+        ({"docs/run.log": "x\n"}, "log: docs/run.log"),
+        ({"docs/b.md": "x\n"}, "unlisted: docs/b.md"),
+        (
+            {"docs/b.md": "x\n", ce.LIST_FILE: f"{ce.NEW_MARKER}\ndocs/b.md\n"},
+            "unapproved: docs/b.md",
+        ),
+        ({ce.SETTINGS_FILE: ""}, f"{ce.SETTINGS_FILE}: patterns.host is missing"),
+    ],
+)
+def test_main_sends_nothing_when_the_export_is_refused(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+    files: dict[str, str],
+    reported: str,
+    dry_run: bool,
+) -> None:
+    repo, remote = _make_repo_with_remote(tmp_path)
+    _commit(repo, {"python/spectrafit_core/fit.py": "# new\n", **files}, "a change")
+    before = _git(remote, "for-each-ref").stdout
+
+    with mock.patch.object(sync, "sync_pr") as pr_mock:
+        assert _run_main(repo, monkeypatch, *["--dry-run"] * dry_run) == 1
+
+    out = capsys.readouterr().out
+    assert "REFUSED" in out
+    assert reported in out
+    assert "bigbox" not in out
+    assert _git(remote, "for-each-ref").stdout == before
+    pr_mock.assert_not_called()
+
+
+def test_main_sends_nothing_after_an_approved_file_changed(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    repo, remote = _make_repo_with_remote(tmp_path)
+    _commit(repo, {"docs/a.md": "approved\n"}, "approved")
+    _commit(repo, {"docs/a.md": "later\n", ce.LIST_FILE: _approving(repo)}, "later")
+    before = _git(remote, "for-each-ref").stdout
+
+    assert _run_main(repo, monkeypatch) == 1
+
+    out = capsys.readouterr().out
+    assert "changed: docs/a.md (since the approval)" in out
+    assert "later" not in out
+    assert _git(remote, "for-each-ref").stdout == before
+
+
+def test_main_does_not_show_the_text_of_an_error_nobody_expected(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    repo, _remote = _make_repo_with_remote(tmp_path)
+    _commit(repo, {"docs/a.md": "x\n"}, "a change")
+    with mock.patch.object(sync, "check_commit", side_effect=ValueError("hidden")):
+        assert _run_main(repo, monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "REFUSED" in out
+    assert "unexpected ValueError" in out
+    assert "hidden" not in out
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_the_copy_holds_the_commit_and_not_the_working_tree(tmp_path: Path, staged: bool) -> None:
+    repo, _remote = _make_repo_with_remote(tmp_path)
+    head = _commit(repo, {"docs/a.md": "committed\n"}, "a change")
+    tree = sync.build_filtered_tree(repo, head)
+    _write(repo, {"docs/a.md": "bigbox, not committed\n", "docs/contrib.md": "x\n"})
+    if staged:
+        _git(repo, "add", "-A")
+    assert sync.build_filtered_tree(repo, "HEAD") == tree
+    assert _git(repo, "show", f"{tree}:docs/a.md").stdout == "committed\n"
+
+
+@pytest.mark.parametrize("name", [ce.SETTINGS_FILE, ce.LIST_FILE])
+def test_main_sends_nothing_without_the_private_files(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+    name: str,
+) -> None:
+    """A copy in the working tree does not count: the commit has to hold them."""
+    repo, remote = _make_repo_with_remote(tmp_path)
+    _git(repo, "rm", "-q", "--cached", name)
+    _git(repo, "commit", "-q", "-m", "without")
+    _write(repo, {"python/spectrafit_core/fit.py": "# new\n"})
+    _git(repo, "add", "python")
+    _git(repo, "commit", "-q", "-m", "a change")
+
+    assert _run_main(repo, monkeypatch) == 1
+    assert f"{name} is missing" in capsys.readouterr().out
+    assert "refs/heads/sync/gitlab" not in _git(remote, "for-each-ref").stdout
+
+
 def test_main_lands_the_anonymous_commit_by_fast_forward_after_green_checks(
     tmp_path: Path,
     monkeypatch,
@@ -645,13 +877,19 @@ def test_bot_identity_is_one_github_app_bot_everywhere() -> None:
 # --------------------------------------------------------------------------
 
 
-def _push_to_remote(tmp_path: Path, remote: Path, files: dict[str, str], message: str) -> str:
+def _push_to_remote(
+    tmp_path: Path,
+    remote: Path,
+    files: dict[str, str],
+    message: str,
+    committer: str = "noreply@github.com",
+) -> str:
     """Commit on the mirror's main from a throwaway clone (GitHub-side work)."""
     clone = tmp_path / f"clone-{len(list(tmp_path.glob('clone-*')))}"
     _git(tmp_path, "clone", "-q", str(remote), str(clone))
     _git(clone, "config", "user.email", "contrib@example.org")
     _git(clone, "config", "user.name", "Contributor")
-    sha = _commit(clone, files, message)
+    sha = _commit(clone, files, message, committer)
     _git(clone, "push", "-q", "origin", "HEAD:main")
     return sha
 
@@ -667,6 +905,7 @@ def _sync_boundary_on_remote(
         remote,
         files,
         f"sync: gitlab main\n\nGitLab-Commit: {gitlab_sha}",
+        _BOT[1],
     )
 
 
@@ -712,6 +951,56 @@ def test_sync_refuses_while_github_work_is_not_backported(
     _git(repo, "cherry-pick", "-x", contribution)
     assert _run_main(repo, monkeypatch, "--dry-run") == 0
     assert "REFUSED" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("committer", ["noreply@github.com", _BOT[1]], ids=["github", "forged"])
+def test_a_quoted_line_does_not_let_the_sync_revert_the_commit(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+    committer: str,
+) -> None:
+    repo, remote = _make_repo_with_remote(tmp_path)
+    synced = _commit(repo, {"a.txt": "2\n"}, "g2")
+    _sync_boundary_on_remote(tmp_path, remote, {"a.txt": "2\n"}, synced)
+    message = f"docs: contribution\n\nGitLab-Commit: {synced}"
+    files = {"docs.md": "contributed\n"}
+    contribution = _push_to_remote(tmp_path, remote, files, message, committer)
+    _commit(repo, {"b.txt": "gitlab-only\n"}, "g3")
+
+    assert _run_main(repo, monkeypatch, "--dry-run") == 1
+    out = capsys.readouterr().out
+    assert "REFUSED" in out
+    assert f"{contribution[:10]} docs: contribution" in out
+
+
+def test_a_mirror_whose_syncs_are_not_recognised_is_not_overwritten(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    """The line is there and the identity is another one: that is no mirror before its first sync."""
+    repo, remote = _make_repo_with_remote(tmp_path)
+    synced = _commit(repo, {"a.txt": "2\n"}, "g2")
+    message = f"sync: gitlab main\n\nGitLab-Commit: {synced}"
+    _push_to_remote(tmp_path, remote, {"a.txt": "2\n"}, message, "other@example.org")
+    _commit(repo, {"b.txt": "gitlab-only\n"}, "g3")
+    assert _run_main(repo, monkeypatch, "--dry-run") == 1
+    assert "REFUSED" in capsys.readouterr().out
+
+
+def test_a_sync_is_recognised_after_a_file_became_private(tmp_path: Path) -> None:
+    """What is published today does not decide what an earlier sync was."""
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    source = _commit(repo, {"a.txt": "1\n", "b.txt": "1\n"}, "gitlab")
+    _git(repo, "rm", "-q", "b.txt")
+    message = f"sync\n\nGitLab-Commit: {source}"
+    assert sync.sync_source(repo, _commit(repo, {}, message, _BOT[1])) == source
+    assert sync.sync_source(repo, _commit(repo, {"a.txt": "2\n"}, message, _BOT[1])) is None
+    assert sync.sync_source(repo, _commit(repo, {"a.txt": "1\n"}, message, "x@example.org")) is None
+    short = "sync\n\nGitLab-Commit: abc"
+    assert sync.sync_source(repo, _commit(repo, {"a.txt": "3\n"}, short, _BOT[1])) is None
 
 
 def test_sync_pr_is_opened_as_a_draft() -> None:

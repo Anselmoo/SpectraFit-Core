@@ -1,4 +1,7 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::reach::span;
+use crate::Partials;
+use crate::{Break, DerivativeRule, Model};
 
 /// Tauc optical band-gap edge: `A · ((x − e_gap) · H(x − e_gap))^p`.
 ///
@@ -28,22 +31,41 @@ impl Model for Tauc {
         }
     }
 
-    /// Central finite-difference Jacobian. The Heaviside cut-off makes the closed-form
-    /// derivative piecewise (and the power law's `∂/∂e_gap` diverges as `x → e_gap⁺` for
-    /// `exponent < 1`), so a numerical Jacobian is used — matching `log_normal`.
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let mut p = params.to_vec();
-        (0..params.len())
-            .map(|i| {
-                let h = 1e-7_f64 * params[i].abs().max(1e-7);
-                p[i] = params[i] + h;
-                let f_plus = self.eval(x, &p);
-                p[i] = params[i] - h;
-                let f_minus = self.eval(x, &p);
-                p[i] = params[i];
-                (f_plus - f_minus) / (2.0 * h)
-            })
-            .collect()
+    /// With `u = x − e_gap`: `∂f/∂e_gap = −A·p·u^(p−1)` and `∂f/∂p = f·ln u`. All are 0
+    /// for `u ≤ 0`, where the model is 0 for every parameter value.
+    #[inline]
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
+        let (a, e_gap, exponent) = (params[0], params[1], params[2]);
+        let u = x[0] - e_gap;
+        if u > 0.0 {
+            let power = u.powf(exponent);
+            out.set(0, || power);
+            out.set(1, || -a * exponent * u.powf(exponent - 1.0));
+            out.set(2, || a * power * u.ln());
+        } else {
+            out.fill(0.0);
+        }
+    }
+
+    /// A power law has no length of its own, so `e_gap` has the length of one unit of
+    /// `x`. A difference with it is valid from about 0.01 above the edge.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        vec![size_or(params[0], 1.0), 1.0, size_or(params[2], 1.0)]
+    }
+
+    /// What an edge at the start of the axis reaches at its end, wherever `e_gap` lies. For
+    /// `exponent = 1` that is the reach of a slope.
+    fn linear_reach(&self, params: &[f64], axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(span(axis).powf(params[2])), None, None]
+    }
+
+    /// The gap.
+    fn breaks(&self, params: &[f64], _moves: &[bool]) -> Vec<Break> {
+        vec![Break::of_power(params[1], params[2])]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -88,5 +110,17 @@ mod tests {
         assert_eq!(j.len(), 3);
         // ∂/∂amplitude above the gap is (x − e_gap)^p = 4.0.
         assert_relative_eq!(j[0], 4.0, epsilon = 1e-6);
+    }
+
+    #[test]
+    fn derivative_is_zero_up_to_the_edge() {
+        let p = [2.0, 1.5, 0.5];
+        assert_eq!(Tauc.jacobian(&[1.0], &p), [0.0; 3]);
+        assert_eq!(Tauc.jacobian(&[1.5], &p), [0.0; 3]);
+        let above = Tauc.jacobian(&[1.5_f64.next_up()], &p);
+        assert!(
+            above.iter().all(|v| v.is_finite() && *v != 0.0),
+            "{above:?}"
+        );
     }
 }

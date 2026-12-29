@@ -26,7 +26,7 @@ export function convergencePlot(lines:ConvLine[], o:{colors:Record<string,string
 }
 
 /**
- * The REAL convergence-to-truth metric (Invariant V, Phase 4): spectrafit's
+ * The REAL convergence-to-truth metric (Invariant V): spectrafit's
  * scale-normalized per-iteration distance dₖ = ‖(θₖ − θ_true)/s‖₂ to the known
  * synthetic truth (log-y), drawn as a line over every accepted iteration. A
  * dashed ruleY marks the recovery tolerance ("truth reached"). This is the

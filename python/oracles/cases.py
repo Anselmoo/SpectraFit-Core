@@ -158,6 +158,15 @@ CATEGORY_REGISTRY: dict[str, CategoryDef] = {
             count=6,  # == len(_ROBUST_GRID), asserted in tests
             baseline_comparable=False,
         ),
+        # Kinetics and growth curves: decays convolved with a decay or a Gaussian, their
+        # integrals, a line after post-collision interaction and a Hill curve.
+        CategoryDef(
+            id="kinetics",
+            label="Kinetics and growth",
+            prefix="KG",
+            hue="var(--c-lmfit)",
+            count=7,
+        ),
     )
 }
 """Single source of truth: one `CategoryDef` per category. Adding the next category
@@ -555,6 +564,72 @@ class ExpOverLinearSpec(_Component):
     lin_slope: float
 
 
+class PciSpec(_Component):
+    r"""Line after post-collision interaction; ``asymmetry`` above 0 moves it to high ``x``."""
+
+    model: Literal["pci_approx"] = "pci_approx"
+    amplitude: float
+    center: float
+    sigma: float
+    asymmetry: float
+
+
+class ConvolvedDecaySpec(_Component):
+    """Two convolved exponential decays or their integral, with the onset at ``center``."""
+
+    model: Literal["exp_conv_exp", "exp_conv_exp_step"]
+    amplitude: float
+    center: float
+    lam1: float
+    lam2: float
+
+
+class ExpGaussianFormSpec(_Component):
+    """Exponentially-modified Gaussian with its tail to low ``x``, or the integral of the other."""
+
+    model: Literal["exp_gaussian_left", "exp_gaussian_step"]
+    amplitude: float
+    center: float
+    sigma: float
+    gamma: float
+
+
+class IrfExpSpec(_Component):
+    """Exponential decay from ``center`` on behind a Gaussian instrument response."""
+
+    model: Literal["irf_exp"] = "irf_exp"
+    amplitude: float
+    center: float
+    sigma: float
+    tau: float
+
+
+class HillSpec(_Component):
+    """Hill curve over a positive axis."""
+
+    model: Literal["hill"] = "hill"
+    amplitude: float
+    x_half: float
+    n: float
+
+
+class LogarithmicSpec(_Component):
+    r"""Shifted logarithm $A\ln(x + x_{\mathrm{off}})$, for data with $x + x_{\mathrm{off}} > 0$."""
+
+    model: Literal["logarithmic"] = "logarithmic"
+    amplitude: float
+    x_off: float
+
+
+class SinusoidSpec(_Component):
+    r"""Sine wave $A\sin(\omega x + \varphi)$."""
+
+    model: Literal["sinusoid"] = "sinusoid"
+    amplitude: float
+    omega: float
+    phase: float
+
+
 Component = Annotated[
     GaussianSpec
     | LorentzianSpec
@@ -584,7 +659,14 @@ Component = Annotated[
     | Mgh09RationalSpec
     | RationalCubicSpec
     | GeneralisedLogisticSpec
-    | ExpOverLinearSpec,
+    | ExpOverLinearSpec
+    | PciSpec
+    | ConvolvedDecaySpec
+    | ExpGaussianFormSpec
+    | IrfExpSpec
+    | HillSpec
+    | LogarithmicSpec
+    | SinusoidSpec,
     Field(discriminator="model"),
 ]
 
@@ -1264,7 +1346,7 @@ def _edge_case(rng: random.Random, k: int) -> tuple[list[Component], dict[str, A
 
 
 # --------------------------------------------------------------------------- #
-# Asymmetric / true-Voigt lineshapes (deep-research Tier 2 models)
+# Asymmetric / true-Voigt lineshapes
 # --------------------------------------------------------------------------- #
 _ASYM = Literal["true_voigt", "skewed_gaussian", "exp_gaussian", "doniach_sunjic"]
 _LINESHAPE_GRID: list[tuple[str, str]] = [
@@ -1397,7 +1479,7 @@ def _lineshape_recipe(
 
 
 # --------------------------------------------------------------------------- #
-# Fixed-param family generators (Track 3)
+# Fixed-param family generators
 # --------------------------------------------------------------------------- #
 _FIXED_GRID: list[tuple[str, str, float]] = [
     ("gaussian", "center-fixed/clean", 0.02),
@@ -1433,7 +1515,7 @@ def _fixed_case(rng: random.Random, k: int) -> tuple[list[Component], dict[str, 
 
 
 # --------------------------------------------------------------------------- #
-# Tied/shared-param family generators (Track 3)
+# Tied/shared-param family generators
 # --------------------------------------------------------------------------- #
 _TIED_GRID: list[tuple[str, str, str]] = [
     # (model for both peaks, tie description, condition tag)
@@ -1550,6 +1632,67 @@ def _robust_case(
     }
 
 
+_KINETICS_GRID: list[tuple[str, tuple[float, float]]] = [
+    ("pci_approx", (-6.0, 6.0)),
+    ("exp_conv_exp", (-1.0, 12.0)),
+    ("exp_gaussian_left", (-8.0, 5.0)),
+    ("exp_conv_exp_step", (-1.0, 12.0)),
+    ("exp_gaussian_step", (-5.0, 10.0)),
+    ("hill", (0.05, 10.0)),
+    ("irf_exp", (-3.0, 12.0)),
+]
+"""KINETICS: one case per shape, with the range its curve needs."""
+
+
+def _kinetics(rng: random.Random, k: int) -> tuple[list[Component], dict[str, Any]]:
+    """One curve of the kinetics family.
+
+    The two rates of a convolution are drawn apart, because exchanging them gives the same curve.
+    """
+    model, x_range = _KINETICS_GRID[k]
+    amplitude = round(rng.uniform(3.0, 6.0), 3)
+    center = round(rng.uniform(-0.5, 0.5), 3)
+    curve: Component
+    match model:
+        case "pci_approx":
+            curve = PciSpec(
+                amplitude=amplitude,
+                center=center,
+                sigma=round(rng.uniform(0.5, 0.9), 3),
+                asymmetry=round(rng.uniform(0.3, 1.0), 3),
+            )
+        case "exp_conv_exp" | "exp_conv_exp_step":
+            curve = ConvolvedDecaySpec(
+                model=model,
+                amplitude=amplitude,
+                center=center,
+                lam1=round(rng.uniform(1.5, 2.5), 3),
+                lam2=round(rng.uniform(0.3, 0.6), 3),
+            )
+        case "exp_gaussian_left" | "exp_gaussian_step":
+            curve = ExpGaussianFormSpec(
+                model=model,
+                amplitude=amplitude,
+                center=center,
+                sigma=round(rng.uniform(0.6, 1.0), 3),
+                gamma=round(rng.uniform(0.5, 1.0), 3),
+            )
+        case "irf_exp":
+            curve = IrfExpSpec(
+                amplitude=amplitude,
+                center=center,
+                sigma=round(rng.uniform(0.4, 0.8), 3),
+                tau=round(rng.uniform(2.0, 3.0), 3),
+            )
+        case _:
+            curve = HillSpec(
+                amplitude=amplitude,
+                x_half=round(rng.uniform(1.5, 3.0), 3),
+                n=round(rng.uniform(1.5, 3.0), 3),
+            )
+    return [curve], {"name": model, "condition": model, "x_range": x_range}
+
+
 FAMILIES: list[CaseFamily] = [
     CaseFamily(
         category="easy",
@@ -1637,7 +1780,7 @@ FAMILIES: list[CaseFamily] = [
         guess_scale=0.1,
         name_template="{name} #{k}",
     ),
-    # Fixed/shrunk-parameter cases (Track 3): realistic constrained fits where the
+    # Fixed/shrunk-parameter cases: realistic constrained fits where the
     # center is held fixed at truth and only amplitude + sigma are free.
     CaseFamily(
         category="fixed",
@@ -1650,7 +1793,7 @@ FAMILIES: list[CaseFamily] = [
         guess_scale=0.12,
         name_template="{name} #{k}",
     ),
-    # Tied/shared-parameter cases (Track 3): two-peak fits with a parameter tied
+    # Tied/shared-parameter cases: two-peak fits with a parameter tied
     # across peaks via expr_edges. spectrafit + lmfit only; jax/scipy excluded.
     CaseFamily(
         category="tied",
@@ -1672,6 +1815,18 @@ FAMILIES: list[CaseFamily] = [
         compose=_robust_case,
         x_range=(-5.0, 5.0),
         n_points=160,
+        noise=0.03,
+        difficulty=(0.3, 0.6),
+        guess_scale=0.10,
+        name_template="{name} #{k}",
+    ),
+    # Last, because all families draw from one random stream: a new family anywhere else would
+    # change the cases behind it.
+    CaseFamily(
+        category="kinetics",
+        count=len(_KINETICS_GRID),
+        compose=_kinetics,
+        n_points=200,
         noise=0.03,
         difficulty=(0.3, 0.6),
         guess_scale=0.10,

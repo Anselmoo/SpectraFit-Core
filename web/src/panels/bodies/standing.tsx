@@ -2,7 +2,7 @@
  * Standing destination body functions — the bespoke hero cards rendered bare
  * (their JSX already carries the .glass card; no PanelCard wrapper).
  *
- * Unit 5 (facts landing): the old gateVerdictCard + renderTruthCard pair has been
+ * Facts landing: the old gateVerdictCard + renderTruthCard pair has been
  * replaced by factsLandingCard — a neutral two-column masthead + a subject-blind
  * per-backend results table. The old functions are kept exported for tests that
  * directly import them (shell/standingHeadlineRung.test.tsx, standingAuditNoSvg).
@@ -12,6 +12,7 @@ import type { BenchReport } from "../../contract";
 import { RungLadder, wiresOf } from "../../narrative";
 import { harmonicMeanFromSuite } from "../../series/harmonicMeanSpeedup";
 import { backendFacts } from "../../series/backendFacts";
+import { gateTone, gateVerdict, calibrationScope, tooFew, type GateVerdict } from "../../series/gateChecks";
 import type { BackendFact } from "../../series/backendFacts";
 import { fmtP } from "../../series/format";
 import { Badge } from "../../ui/Badge";
@@ -51,8 +52,9 @@ export function gateVerdictCard(report: BenchReport): ReactNode {
   const m = report.manifest;
   const tb = report.trustBlock;
   const hmSpeedup = resolveHarmonicMean(report);
+  const { state, failed } = gateVerdict(report);
 
-  // Compose the speed+rung linked headline phrase (Wave B1 — Part 3).
+  // Compose the speed+rung linked headline phrase.
   // Reads geomean from manifest and rung from trustBlock; derives both from
   // data — never hardcoded. This is the "two views can't contradict" fix:
   // a reader on Standing sees the same rung as Audit shows.
@@ -76,17 +78,18 @@ export function gateVerdictCard(report: BenchReport): ReactNode {
         >
           Gate verdict
         </h2>
-        {m?.gateState != null && (
-          <Badge tone={m.gateState === "pass" ? "success" : m.gateState === "warn" ? "warning" : "danger"}>
-            {m.gateState}
-          </Badge>
-        )}
+        {state != null && <Badge tone={gateTone(state)}>{state}</Badge>}
+        {failed.map((check) => (
+          <span key={check} style={{ color: "var(--danger)", fontSize: "0.85rem" }}>
+            {check}
+          </span>
+        ))}
       </div>
 
-      {/* Speed–rung linked headline (Wave B1, Part 3): links the geomean speedup
+      {/* Speed–rung linked headline: links the geomean speedup
           to the verification-completeness level (inspired by ASME V&V credibility
           levels, not conformant) so a reader can't see a great speedup here while
-          the rung shows a different level. Quiet/tertiary size (Dye: this is the
+          the rung shows a different level. Quiet/tertiary size (this is the
           supporting context, not the hero claim — the gate-state badge is the hero). */}
       {speedRungHeadline != null && (
         <p
@@ -170,7 +173,7 @@ export function gateVerdictCard(report: BenchReport): ReactNode {
             </>
           )}
 
-          {/* Verification-completeness level row — links speed to trust in a scannable dl row (Dye) */}
+          {/* Verification-completeness level row — links speed to trust in a scannable dl row */}
           {tb != null && (
             <>
               <dt style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: "0.8rem" }}>
@@ -361,7 +364,7 @@ export function renderTruthCard(report: BenchReport): ReactNode {
           <li>
             <strong>Inferential tests partially exercised.</strong>{" "}
             {w10Present
-              ? `W10 σ-calibration: ${w10Pass ? "pass" : "fail"} (coverage ${(cal!.coverage * 100).toFixed(1)}%, p = ${cal!.binomialP.toFixed(4)}).`
+              ? `W10 σ-calibration: ${w10Pass ? "pass" : "fail"} (${tooFew(report) ? `only ${cal!.n} values, too few to judge` : `coverage ${(cal!.coverage * 100).toFixed(1)}%, p = ${cal!.binomialP.toFixed(4)}`}).`
               : "W10 σ-calibration: implemented but not exercised in this run."}{" "}
             {w11Present
               ? `W11 speed significance: ${w11Pass ? "pass" : "fail"} (geomean ${speed!.geomeanSpeedup.toFixed(2)}×).`
@@ -423,7 +426,7 @@ export function renderTruthCard(report: BenchReport): ReactNode {
 }
 
 // ---------------------------------------------------------------------------
-// Unit 5 — Facts landing card (replaces the two-card Standing layout)
+// Facts landing card (replaces the two-card Standing layout)
 //
 // Neutral two-column masthead + per-backend results table (alphabetical, no row
 // crowned). Matches mockup v3 tone: facts, no verdict, no advocacy language.
@@ -520,19 +523,32 @@ function computeRunDate(report: BenchReport): string | null {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/** The accepted failures of the run: the manifest counts regressions without them. With none
+ *  left, every case still flagged in the suite is one; otherwise the two cannot be told apart. */
+function knownFailures(report: BenchReport): string[] {
+  if (report.manifest?.regressions !== 0) return [];
+  return (report.suite ?? []).filter((c) => c.regression).map((c) => c.id);
+}
+
 /** Two-column masthead: title/description on the left, key facts on the right. */
 function FactsMasthead({
   manifest,
+  verdict,
+  scope,
   nCases,
   nBackends,
   baseline,
   runDate,
+  known,
 }: {
   manifest: BenchReport["manifest"];
+  verdict: GateVerdict;
+  scope: string | null;
   nCases: number;
   nBackends: number;
   baseline: string;
   runDate: string | null;
+  known: string[];
 }): ReactNode {
   return (
     <div
@@ -597,18 +613,36 @@ function FactsMasthead({
           gap: "var(--space-3)",
         }}
       >
-        {manifest?.gateState != null && (
+        {verdict.state != null && (
           <div style={FACT_ROW}>
             <span style={FACT_KEY}>gate</span>
             <span style={FACT_VAL}>
-              {/^pass$/i.test(manifest.gateState) ? (
-                <span style={PASS_STYLE}>{manifest.gateState}</span>
+              {/^pass$/i.test(verdict.state) ? (
+                <span style={PASS_STYLE}>{verdict.state}</span>
               ) : (
                 <span style={{ ...PASS_STYLE, borderColor: "var(--danger)", color: "var(--danger)" }}>
-                  {manifest.gateState}
+                  {verdict.state}
                 </span>
               )}
             </span>
+          </div>
+        )}
+        {verdict.failed.map((check) => (
+          <div key={check} style={FACT_ROW}>
+            <span style={FACT_KEY}>failed</span>
+            <span style={{ ...FACT_VAL, color: "var(--danger)" }}>{check}</span>
+          </div>
+        ))}
+        {scope != null && (
+          <div style={FACT_ROW}>
+            <span style={FACT_KEY}>standard errors</span>
+            <span style={FACT_VAL}>{scope}</span>
+          </div>
+        )}
+        {known.length > 0 && (
+          <div style={FACT_ROW}>
+            <span style={FACT_KEY}>known failures</span>
+            <span style={{ ...FACT_VAL, textAlign: "right" }}>{known.join(", ")}</span>
           </div>
         )}
         <div style={FACT_ROW}>
@@ -799,10 +833,13 @@ export function factsLandingCard(report: BenchReport): ReactNode {
     <>
       <FactsMasthead
         manifest={report.manifest}
+        verdict={gateVerdict(report)}
+        scope={calibrationScope(report)}
         nCases={nCases}
         nBackends={nBackends}
         baseline={baseline}
         runDate={runDate}
+        known={knownFailures(report)}
       />
       <ResultsTable facts={facts} baseline={baseline} />
       <EvidenceFlowLink />

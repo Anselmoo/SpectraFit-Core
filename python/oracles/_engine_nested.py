@@ -1,4 +1,4 @@
-"""Nested-model adequacy V&V for a benchmark case (G27 split).
+"""Nested-model adequacy V&V for a benchmark case.
 
 Extracted from ``oracles.engine``: the nested-order refit oracle
 (``_run_nested_adequacy``) and its order-construction helpers. Depends only on
@@ -61,6 +61,9 @@ def _is_peak_component(comp: Component) -> bool:
             | "breit_wigner"
             | "asym_ir"
             | "harmonic_ir"
+            | "pci_approx"
+            | "exp_conv_exp"
+            | "exp_gaussian_left"
         ):
             return True
         case _:

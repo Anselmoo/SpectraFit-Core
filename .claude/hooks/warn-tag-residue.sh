@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # [GIT PRE-COMMIT · WARNING ONLY, NEVER BLOCKS]
 #
-# GOV-14: internal tracking identifiers (an audit-cycle tag, a scan-generation
+# Internal tracking identifiers (an audit-cycle tag, a scan-generation
 # label, a lettered/numbered internal plan) do not belong in shipped source
 # comments — they mean nothing to a reader without the (private, ephemeral)
 # tracking doc they came from. Two dedicated sweep plans each closed their own
@@ -48,7 +48,7 @@ import re
 import sys
 
 # Loaded once; the pattern is the hook's contract with the rest of the repo —
-# keep it here (not in a shared module) since, unlike GOV-07, no PreToolUse
+# keep it here (not in a shared module) since, unlike the match/case check, no PreToolUse
 # hook needs the same check today.
 PATTERN = re.compile(r"EF-[A-Z]+-[0-9]+|Cycle [0-9]+|Plan [A-Z][0-9]?|G[0-9]{2}\b")
 

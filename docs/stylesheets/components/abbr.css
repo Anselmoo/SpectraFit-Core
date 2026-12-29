@@ -30,7 +30,7 @@
  */
 abbr.sf-abbr-active {
   background-color: var(--md-accent-fg-color--transparent);
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius-sm);
 }
 
 /* An abbr whose term resolved to a glossary anchor is wrapped in this link
@@ -55,7 +55,7 @@ abbr.sf-abbr-active {
   z-index: 20;
   max-width: 20rem;
   padding: var(--space-2, 8px) var(--space-3, 12px);
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius-sm);
   background-color: var(--md-default-bg-color);
   color: var(--md-default-fg-color);
   font-family: var(--md-text-font-family);

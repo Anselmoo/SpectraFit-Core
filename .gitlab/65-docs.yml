@@ -17,11 +17,10 @@
 # against lmfit — and a dev-profile (no LTO, no codegen-units=1, debug
 # assertions on) build is dramatically slower than release for compute-heavy
 # Rust code, which would make the gallery's advertised speed claims wrong.
-# build:ext:release's `rules:` (.rules_full_only plus schedule/web) are
-# already a strict superset of build:ext:dev's (.rules_full_only only), so
-# build:ext:release is guaranteed to already be running in every pipeline
-# this job runs in (build:report_html and benchmark:deep already consume
-# it) — this adds zero marginal compile cost, it's a consumer reassignment,
+# build:ext:release's `rules:` (.rules_full_only plus schedule/web/api) cover
+# build:docs's (.rules_full_only), so build:ext:release is guaranteed to already
+# be running in every pipeline this job runs in (build:report_html and
+# benchmark:deep already consume it) — this adds zero marginal compile cost, it's a consumer reassignment,
 # not a new compile. The build:ext:dev job itself stays (test:python:pytest
 # still consumes it).
 #
@@ -30,7 +29,18 @@
 # any regression here (a new pub item landing without a doc comment) fails
 # this job rather than silently shipping an incomplete rustdoc page.
 build:docs:
-  rules: !reference [.rules_full_only, rules]
+  rules:
+    # On the default branch, whose site is published, the job waits for the benchmark of
+    # its own pipeline: the pages show that run. `pages` waits for the same job anyway.
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_IMAGE_REBUILD != "true" && $CREDENTIAL_CHECK != "true" && $MUTATION_TESTS != "true" && $BACKPORT_GITHUB != "true"'
+      needs:
+        - job: setup
+          artifacts: true
+        - job: build:ext:release
+          artifacts: true
+        - job: build:report_html
+          artifacts: true
+    - !reference [.rules_full_only, rules]
   stage: build
   # ci-job-timeout-declaration: pulls the compiled extension from
   # build:ext:release (~7 min warm, only ~2 min more than dev — see above
@@ -44,17 +54,10 @@ build:docs:
       artifacts: true
     - job: build:ext:release
       artifacts: true
-    # build:report_html deliberately NOT listed here (even as an optional
-    # need): it can take up to its 2h timeout budget, and any `needs` entry —
-    # optional or not — still makes GitLab wait for it to finish before
-    # build:docs can start. That wait can race setup's artifact TTL and make
-    # build:docs fail with missing_dependency_failure before ever running,
-    # and it would gate `pages` (which needs build:docs) behind the slowest
-    # job in the whole pipeline. The
-    # script below always uses the curl fallback further down — fetching the
-    # last successful main-branch build:report_html's manifest.json via the
-    # GitLab API — so the "Current performance" docs page is at most one
-    # pipeline behind instead of blocking the docs+pages build on freshness.
+    # In a merge request build:report_html is deliberately not listed, not even as an
+    # optional need: GitLab would wait for it, up to its 2h budget, before this job
+    # starts. The script below then takes the manifest of the last main-branch run, or
+    # shows that there is none.
   cache:
     - key: "rust-$CI_COMMIT_REF_SLUG"
       fallback_keys:
@@ -71,11 +74,11 @@ build:docs:
     - |
       UV_CACHE_DIR=.uv-cache uv sync --no-install-project --group docs
       # Required-artifact guard (exemplar: .gitlab/40-coverage.yml:25-30). The
-      # compile moved to build:ext:dev (.gitlab/50-build.yml) — no silent
+      # compile moved to build:ext:release (.gitlab/50-build.yml) — no silent
       # `maturin develop` fallback here, which would mask a broken producer
       # and reintroduce the compile this design removes.
       test -f python/spectrafit_core/_core*.so || {
-        echo "ERROR python/spectrafit_core/_core*.so missing — build:ext:dev did not emit it."
+        echo "ERROR python/spectrafit_core/_core*.so missing — build:ext:release did not emit it."
         exit 1
       }
       echo "python/spectrafit_core/_core*.so OK: $(du -h python/spectrafit_core/_core*.so | cut -f1)"
@@ -100,21 +103,27 @@ build:docs:
       # them via docs/tutorials/gallery/index.md's thumbnail grid).
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync python docs/tutorials/gallery/_render.py
 
-      # "Current performance" docs page: build:docs no longer needs
-      # build:report_html (that wait raced setup's artifact TTL — see the
-      # `needs:` comment above), so it always fetches the last successful
-      # main-branch build:report_html's manifest.json via the GitLab
-      # jobs-artifacts API — the same fallback `pages` (60-pages.yml) already
-      # uses for report.html. Never fails the build:
-      # docs/_render_benchmark_summary.py renders a "no data yet" placeholder
-      # when no manifest is found either.
-      echo "Fetching the last successful build:report_html run's manifest.json"
-      curl --fail --location --silent --show-error \
-        --header "JOB-TOKEN: $CI_JOB_TOKEN" \
-        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/jobs/artifacts/$CI_DEFAULT_BRANCH/raw/artifacts/manifest.json?job=build:report_html" \
-        --output /tmp/benchmark-manifest.json \
-        && export BENCHMARK_MANIFEST_PATH=/tmp/benchmark-manifest.json \
-        || echo "No manifest.json available yet — performance page will render its no-data placeholder"
+      # "Current performance" page: the benchmark of this pipeline on the default branch
+      # (see `rules:`), elsewhere the last main-branch run through the artifacts API. That
+      # artifact expires after a week. Never fails the build:
+      # docs/_render_benchmark_summary.py renders a page that says there is no run.
+      if [ -f artifacts/manifest.json ]; then
+        echo "Using the manifest.json of this pipeline"
+        export BENCHMARK_MANIFEST_PATH="$PWD/artifacts/manifest.json"
+      else
+        # results.json holds the check of the error bars. The renderer looks for it beside
+        # the manifest, and the page says so when it is missing.
+        echo "Fetching manifest.json and results.json of the last successful build:report_html run"
+        mkdir -p /tmp/benchmark
+        for file in manifest.json results.json; do
+          curl --fail --location --silent --show-error \
+            --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+            "$CI_API_V4_URL/projects/$CI_PROJECT_ID/jobs/artifacts/$CI_DEFAULT_BRANCH/raw/artifacts/$file?job=build:report_html" \
+            --output "/tmp/benchmark/$file" \
+            || { rm -f "/tmp/benchmark/$file"; echo "No $file available — the performance page says so"; }
+        done
+        export BENCHMARK_MANIFEST_PATH=/tmp/benchmark/manifest.json
+      fi
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync python docs/_render_benchmark_summary.py
 
       # PYTHONPATH=python is now required: this job no longer runs `maturin
@@ -134,11 +143,19 @@ build:docs:
       # `poe docs_build` -- enforced by tests/meta/test_docs_build_parity.py.
       UV_CACHE_DIR=.uv-cache uv run --no-sync python docs/_render_nist_tables.py
       UV_CACHE_DIR=.uv-cache uv run --no-sync python docs/_render_model_formulas.py
+      PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync python docs/_render_catalogue.py
+      PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync python docs/_render_examples.py
       UV_CACHE_DIR=.uv-cache uv run --no-sync python docs/_render_tags.py
       UV_CACHE_DIR=.uv-cache uv run --no-sync python docs/_render_abbr_map.py
       UV_CACHE_DIR=.uv-cache uv run --no-sync python docs/_render_references.py
+      UV_CACHE_DIR=.uv-cache uv run --no-sync python docs/_render_status.py
 
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync zensical build --clean
+
+      # A browser may keep an old style sheet and show the new pages with it, so
+      # every reference carries the hash of its file. Before the link checks,
+      # which then see the addresses that are published.
+      UV_CACHE_DIR=.uv-cache uv run --no-sync python scripts/version_site_assets.py site
 
       # Autodoc smoke test: at least one rendered API page must have real
       # mkdocstrings output, not an empty/degraded page (guards against the
@@ -206,7 +223,7 @@ build:docs:
       PYTHONPATH=python UV_CACHE_DIR=.uv-cache uv run --no-sync \
         pytest tests/audit/test_audit_built_site_links.py -q
   artifacts:
-    expire_in: 30 days
+    expire_in: 1 week
     paths:
       - site/
       - target/doc/

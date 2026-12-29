@@ -8,7 +8,7 @@ description: |
   content lives in references/. Use when the user asks to scaffold a
   new skill, write a sub-agent definition, design a hook configuration,
   draft a one-shot prompt, or create workspace instruction files.
-  Composes with superpowers:writing-skills and superpowers:writing-plans.
+  Composes with agent agentic-engineer and loom:work-packages.
 license: MIT
 ---
 
@@ -46,11 +46,11 @@ insertion point with Grep/Glob first, same as any other stream.
 
 ## Composes with
 
-1. `superpowers:writing-skills` — the canonical framework for skill
+1. Agent `agentic-engineer` — the canonical framework for skill
    shape, evaluation, and verification.
-2. `superpowers:writing-plans` — for any multi-step generation task
+2. `loom:work-packages` — for any multi-step generation task
    (new skill scaffolds typically benefit).
-3. `superpowers:brainstorming` — when the artifact's purpose isn't yet
+3. `loom:brainstorm` — when the artifact's purpose isn't yet
    clear.
 
 ## Anti-pattern: don't grow the catalog

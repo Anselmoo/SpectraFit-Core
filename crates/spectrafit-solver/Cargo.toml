@@ -15,6 +15,7 @@ categories = { workspace = true }
 [dependencies]
 spectrafit-types = { workspace = true }
 spectrafit-graph = { workspace = true }
+spectrafit-models = { workspace = true }
 spectrafit-varpro = { workspace = true }
 spectrafit-levenberg-marquardt = { workspace = true }
 spectrafit-dogleg = { workspace = true }
@@ -22,13 +23,22 @@ spectrafit-newton-cg = { workspace = true }
 nalgebra = { workspace = true }
 levenberg-marquardt = { workspace = true }
 faer = { workspace = true }
+realfft = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 rayon = { workspace = true }
 
+[features]
+# Links the solver behind the model `kinetic_ode`, for the tests of this crate.
+ode = ["spectrafit-models/ode"]
+
 [dev-dependencies]
 approx = { workspace = true }
+
+[[test]]
+name = "kinetic_ode"
+required-features = ["ode"]
 
 [lints]
 workspace = true

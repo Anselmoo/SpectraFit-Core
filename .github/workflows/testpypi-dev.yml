@@ -1,0 +1,266 @@
+name: TestPyPI dev upload
+
+# Upload of <next_prerelease>.dev<UTC commit time> files of the mirrored GitLab
+# commit to TestPyPI, and to no other index. Starts by itself on each new state of
+# main. A state whose last commit has no GitLab-Commit trailer is work that was
+# merged here and is not on GitLab yet: the run ends green and builds nothing.
+# A start by hand takes `gitlab_sha`, which must equal the trailer of HEAD. The
+# upload step lives here because a reusable workflow cannot be a trusted
+# publisher. The version and every check are scripts/stamp_dev_version.py and
+# scripts/release_check.py.
+#
+# The files are built once. A second run for the same commit has the same version:
+# it is green without an upload if TestPyPI has equal files, and red if not. After a
+# failure run the failed jobs again and not all of them, because a new build of the
+# same commit does not have to give the same bytes.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      gitlab_sha:
+        description: GitLab commit SHA (40 hex) that HEAD of main was synced from
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testpypi-dev
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve commit and version
+    runs-on: ubuntu-latest
+    outputs:
+      upload: ${{ steps.resolve.outputs.upload }}
+      version: ${{ steps.resolve.outputs.version }}
+      core_sha: ${{ steps.resolve.outputs.core_sha }}
+      source_commit: ${{ steps.resolve.outputs.source_commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0  # the release tags say which pre-release comes next
+
+      - name: Check ref and trailer, compute the version
+        id: resolve
+        env:
+          EVENT: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          GITLAB_SHA: ${{ inputs.gitlab_sha }}
+        run: |
+          set -euo pipefail
+          start=(--gitlab-sha "$GITLAB_SHA")
+          if [ "$EVENT" = push ]; then start=(--automatic); fi
+          python3 scripts/stamp_dev_version.py resolve --ref "$GIT_REF" "${start[@]}" >> "$GITHUB_OUTPUT"
+
+  build:
+    # Every later job needs this one, so all of them are skipped with it.
+    needs: resolve
+    if: needs.resolve.outputs.upload == 'true'
+    uses: ./.github/workflows/build-wheels.yml
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+      core_sha: ${{ needs.resolve.outputs.core_sha }}
+      source_commit: ${{ needs.resolve.outputs.source_commit }}
+
+  compare:
+    # Every file of every package is explained by the commit, before anything is uploaded.
+    name: Compare the files with the commit
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Download distribution artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: dist/
+
+      - name: Compare the files with the SHA-256 of the build
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SUMS" > SHA256SUMS
+          (cd dist && sha256sum --strict --check ../SHA256SUMS)
+          [ "$(find dist -type f | wc -l)" -eq "$(wc -l < SHA256SUMS)" ]
+
+      - name: Compare the files with the commit
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          SOURCE_COMMIT: ${{ needs.resolve.outputs.source_commit }}
+        run: python3 scripts/dist_compare.py dist --commit HEAD --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
+  check:
+    name: Check distributions (${{ matrix.os }}, py${{ matrix.python-version }})
+    needs: [resolve, build]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.13", "3.14"]
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.resolve.outputs.version }}
+      CORE_SHA: ${{ needs.resolve.outputs.core_sha }}
+      SUMS: ${{ needs.build.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+
+      - name: Download distributions
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: dist/
+
+      - name: Check version and Source-Commit of every distribution
+        run: |
+          set -euo pipefail
+          python scripts/stamp_dev_version.py check-dist dist --version "$VERSION" --sha "$CORE_SHA"
+          printf '%s\n' "$SUMS" > SHA256SUMS
+          python scripts/stamp_dev_version.py verify-sums dist SHA256SUMS
+
+      - name: Check core_sha of the installed wheel and run it
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: |
+          set -euo pipefail
+          python scripts/stamp_dev_version.py verify-binary dist "$CORE_SHA" --python "$PYTHON_VERSION"
+
+      - name: Write SHA256SUMS to the job summary
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
+        run: |
+          set -euo pipefail
+          { echo "## SHA256SUMS of $VERSION"; echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  index:
+    name: Compare with TestPyPI
+    needs: [resolve, build, compare, check]
+    runs-on: ubuntu-latest
+    outputs:
+      upload: ${{ steps.index.outputs.upload }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Find out whether this version is there already
+        id: index
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_check.py index "$VERSION" --index testpypi >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish to TestPyPI
+    needs: [build, compare, check, index]
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi-dev
+      url: https://test.pypi.org/p/spectrafit-core
+    permissions:
+      id-token: write  # for trusted publishing
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: dist/
+
+      - name: Compare the files with the SHA-256 of the build
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SUMS" > SHA256SUMS
+          (cd dist && sha256sum --strict --check ../SHA256SUMS)
+          [ "$(find dist -type f | wc -l)" -eq "$(wc -l < SHA256SUMS)" ]
+
+      # skip-existing is for an upload that broke off. It cannot hide another file: the job before
+      # this one and the one after it compare what TestPyPI has.
+      - name: Publish to TestPyPI
+        if: needs.index.outputs.upload == 'true'
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33  # release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
+  verify:
+    name: Verify TestPyPI upload (${{ matrix.os }}, py${{ matrix.python-version }})
+    needs: [resolve, build, publish]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.13", "3.14"]
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.resolve.outputs.version }}
+      SUMS: ${{ needs.build.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Compare every file on TestPyPI with the build
+        run: python scripts/release_check.py index "$VERSION" --index testpypi --complete
+
+      - name: Download the wheel from TestPyPI, compare and install it
+        env:
+          WORK: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python -m venv "$WORK/venv"
+          if [ "$RUNNER_OS" = "Windows" ]; then py="$WORK/venv/Scripts/python"; else py="$WORK/venv/bin/python"; fi
+          for attempt in {1..8}; do
+            if "$py" -m pip download --no-deps --only-binary :all: --no-cache-dir \
+              --index-url https://test.pypi.org/simple/ -d "$WORK/wheel" "spectrafit-core==$VERSION"; then
+              break
+            fi
+            [ "$attempt" -lt 8 ] || { echo "::error::$VERSION is not downloadable from TestPyPI"; exit 1; }
+            sleep 20
+          done
+          printf '%s\n' "$SUMS" > "$WORK/SHA256SUMS"
+          python scripts/stamp_dev_version.py verify-sums "$WORK/wheel" "$WORK/SHA256SUMS"
+          wheel=$(find "$WORK/wheel" -name '*.whl' | head -1)
+          "$py" -m pip install "$wheel"
+          echo "PY=$py" >> "$GITHUB_ENV"
+
+      - name: Quick start (README)
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$PY" - <<'PYTHON'
+          import numpy as np
+          import spectrafit_core
+          from spectrafit_core import MeasurementData, compose, fit, gaussian
+
+          assert "site-packages" in spectrafit_core.__file__
+          x = np.linspace(-5, 5, 200)
+          y = 3.0 * np.exp(-0.5 * ((x - 0.5) / 1.2) ** 2) + np.random.default_rng(0).normal(0, 0.05, x.size)
+          graph = compose([gaussian("peak1", amplitude=1.0, center=0.0, sigma=1.0)]).build()
+          result = fit(graph, MeasurementData(x=x.tolist(), y=y.tolist()))
+          assert result.r_squared > 0.99, result.r_squared
+          print("r_squared", result.r_squared)
+          PYTHON

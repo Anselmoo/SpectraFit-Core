@@ -50,9 +50,6 @@ jobs:
         with:
           components: clippy
 
-      - name: Install LAPACK/OpenBLAS (nalgebra-lapack, needed by cargo-clippy's --all-features)
-        run: sudo apt-get install -y liblapack-dev libopenblas-dev
-
       - name: Cache Cargo artifacts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
@@ -68,10 +65,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-precommit-
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          enable-cache: true
+
       - name: Install dependencies with uv
         run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          export PATH="$HOME/.cargo/bin:$PATH"
           # `--extra benchmark` installs the LIGHT optional deps (fastapi, typer,
           # lmfit→scipy) so the `ty` hook can resolve+type-check the bench/api
           # modules' imports. The HEAVY `jax` extra is intentionally omitted to keep

@@ -52,6 +52,7 @@ import backport_from_github as backport  # ty: ignore[unresolved-import]
 
 _SCRIPT = _SCRIPTS_DIR / "backport_from_github.py"
 _FAKE_SHA = "0" * 40
+_SYNC_EMAIL = "334580965+spectrafit-core-sync[bot]@users.noreply.github.com"
 
 
 def _git(
@@ -82,8 +83,9 @@ def _commit(
     content: str,
     message: str,
     author: tuple[str, str, str] | None = None,
+    committer: str = "",
 ) -> str:
-    """Commit `filename`; `author` = (name, email, ISO date) for a distinct author."""
+    """Commit `filename`; `author` = (name, email, ISO date), `committer` = another e-mail address."""
     (repo / filename).write_text(content)
     _git(repo, "add", filename)
     env = None
@@ -95,6 +97,8 @@ def _commit(
             "GIT_AUTHOR_EMAIL": email,
             "GIT_AUTHOR_DATE": date,
         }
+    if committer:
+        env = {**(env or os.environ), "GIT_COMMITTER_EMAIL": committer}
     _git(repo, "commit", "-q", "-m", message, env=env)
     return _git(repo, "rev-parse", "HEAD").stdout.strip()
 
@@ -133,6 +137,7 @@ def _make_boundary_repo(tmp_path: Path) -> Path:
         "f.txt",
         "one\n",
         f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}",
+        committer=_SYNC_EMAIL,
     )
     _commit(repo, "f.txt", "two\n", "chore(deps): bump numpy (dependabot)")
     _commit(repo, "f.txt", "three\n", "fix: outside PR merged straight to main")
@@ -154,8 +159,7 @@ def test_find_sync_boundary_and_candidates_after_it(tmp_path: Path) -> None:
     try:
         boundary = backport.find_sync_boundary("github/main")
         assert boundary is not None
-        message = backport.commit_message(boundary)
-        assert backport.parse_sync_trailer(message) == _FAKE_SHA
+        assert backport.sync_source(ci_checkout, boundary) == _FAKE_SHA
 
         candidates = backport.candidates_after_boundary("github/main", boundary)
     finally:
@@ -252,7 +256,13 @@ def test_main_boundary_mode_lists_candidates_with_cherry_pick_recipe(
 def test_main_boundary_mode_no_candidates_is_clean_noop(tmp_path: Path) -> None:
     repo = tmp_path / "github_main_clean"
     _init_repo(repo)
-    _commit(repo, "f.txt", "one\n", f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}")
+    _commit(
+        repo,
+        "f.txt",
+        "one\n",
+        f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}",
+        committer=_SYNC_EMAIL,
+    )
 
     result = subprocess.run(
         [
@@ -287,7 +297,13 @@ def _make_repo_with_feature_branch_off_github_main(
     ref — exercising that the merge-base is computed against github/main."""
     repo = tmp_path / "github_repo"
     _init_repo(repo)
-    _commit(repo, "f.txt", "one\n", f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}")
+    _commit(
+        repo,
+        "f.txt",
+        "one\n",
+        f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}",
+        committer=_SYNC_EMAIL,
+    )
     _git(repo, "checkout", "-q", "-b", "feature/widget")
     _commit(repo, "f.txt", "two\n", "widget: first pass")
     _commit(repo, "f.txt", "three\n", "widget: fix typo")
@@ -354,7 +370,13 @@ def test_main_squash_flag_suggests_squash_merge_not_cherry_pick(
 def test_squash_and_open_mr_are_mutually_exclusive(tmp_path: Path) -> None:
     repo = tmp_path / "github_main_clean"
     _init_repo(repo)
-    _commit(repo, "f.txt", "one\n", f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}")
+    _commit(
+        repo,
+        "f.txt",
+        "one\n",
+        f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}",
+        committer=_SYNC_EMAIL,
+    )
 
     result = subprocess.run(
         [
@@ -385,7 +407,13 @@ def _make_open_mr_fixture(tmp_path: Path) -> tuple[Path, Path, list[tuple[str, s
     cwd NOT changed (caller chdir's)."""
     github_repo = tmp_path / "github_repo"
     _init_repo(github_repo)
-    _commit(github_repo, "f.txt", "one\n", f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}")
+    _commit(
+        github_repo,
+        "f.txt",
+        "one\n",
+        f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}",
+        committer=_SYNC_EMAIL,
+    )
     _commit(
         github_repo,
         "f.txt",
@@ -718,6 +746,7 @@ def test_candidates_after_boundary_expands_a_merge_into_its_pr_commits(tmp_path:
         "f.txt",
         "one\n",
         f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}",
+        committer=_SYNC_EMAIL,
     )
     _git(github_repo, "checkout", "-q", "-b", "contrib")
     first = _commit(
@@ -781,6 +810,7 @@ def test_cherry_pick_onto_branch_backports_expanded_pr_commits_individually(
         "f.txt",
         "base\n",
         f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}",
+        committer=_SYNC_EMAIL,
     )
     _git(github_repo, "checkout", "-q", "-b", "contrib")
     first = _commit(github_repo, "a.txt", "a\n", "docs: first", author=_OUTSIDER)
@@ -903,7 +933,13 @@ def _make_open_mr_fixture_with_prior_backport(
     not changed (caller chdir's)."""
     github_repo = tmp_path / "github_repo"
     _init_repo(github_repo)
-    _commit(github_repo, "f.txt", "one\n", f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}")
+    _commit(
+        github_repo,
+        "f.txt",
+        "one\n",
+        f"Initial commit\n\nGitLab-Commit: {_FAKE_SHA}",
+        committer=_SYNC_EMAIL,
+    )
     candidate_a_sha = _commit(github_repo, "f.txt", "two\n", "chore(deps): bump numpy (dependabot)")
     _commit(github_repo, "f.txt", "three\n", "fix: outside PR merged straight to main")
 

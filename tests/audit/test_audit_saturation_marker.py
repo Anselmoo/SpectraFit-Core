@@ -1,16 +1,16 @@
 """Audit test: saturation markers in the latest manifest reflect the
-raised-floor rule (EF-PY-09: _SATURATION_R2_FLOOR = 0.99).
+raised-floor rule (_SATURATION_R2_FLOOR = 0.99).
 
 A category is 'saturated' when EVERY case in it has:
   - inter-backend r² spread  ≤ 1e-3  (backends agree), AND
   - min(r²)                  ≥ 0.99  (agreement at a near-perfect fit, not mediocre)
 
-Background: before EF-PY-09 the floor was 0.5, so a mediocre-but-unanimous
+Background: the floor was once 0.5, so a mediocre-but-unanimous
 cluster (every backend equally wrong at r²≈0.5) was reported as "too easy /
-solved".  After EF-PY-09 the floor is 0.99, which is a *real* fit-quality
+solved".  Now it is 0.99, which is a *real* fit-quality
 ceiling.
 
-Why 'easy' no longer saturates (changed with EF-PY-09):
+Why 'easy' no longer saturates:
   EZ-010 ("single lorentzian · faint #10") is a low-SNR case where the best
   achievable r² is ≈0.9886 — all five backends agree to within 1e-12, but
   min(r²) < 0.99, so the floor correctly excludes it.  Agreement at a
@@ -50,7 +50,7 @@ def _results_for(manifest_path: Path) -> list[dict]:
 def test_easy_no_longer_saturates_under_raised_floor() -> None:
     """'easy' is NOT saturated: EZ-010 (faint, low-SNR) has min r²≈0.9886 < 0.99 floor.
 
-    The raised floor (EF-PY-09) is intentional — noise-limited agreement is not
+    The raised floor is intentional — noise-limited agreement is not
     "solved".  This test documents the new reality and will catch any regression
     that silently re-admits 'easy' without all its cases genuinely meeting the floor.
     """
@@ -60,7 +60,7 @@ def test_easy_no_longer_saturates_under_raised_floor() -> None:
     saturated = manifest.get("saturated_categories") or manifest.get("saturatedCategories") or []
     assert "easy" not in saturated, (
         f"manifest.saturated_categories = {saturated!r}; 'easy' should NOT be saturated "
-        "under the 0.99 floor (EF-PY-09): EZ-010 (faint) has min r²≈0.9886 which is "
+        "under the 0.99 floor: EZ-010 (faint) has min r²≈0.9886 which is "
         "below the floor.  If 'easy' appears here, either the floor was lowered again "
         "or EZ-010 was replaced — check _SATURATION_R2_FLOOR and the easy suite."
     )

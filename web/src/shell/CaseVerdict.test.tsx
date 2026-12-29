@@ -153,7 +153,7 @@ const saturatedWithSiblingReport = {
   ],
 } as unknown as BenchReport;
 
-// Stub where the FAILED backend has the SMALLEST medMs — EF-PANELS-01/02.
+// Stub where the FAILED backend has the SMALLEST medMs.
 // spectrafit: success=false, medMs=0.05 (fastest raw)
 // lmfit:      success=true,  medMs=0.40
 // The component must crown lmfit, not spectrafit.
@@ -221,7 +221,7 @@ describe("CaseVerdict", () => {
     expect(text.toLowerCase()).not.toContain("spectrafit");
   });
 
-  // T3.1 — the saturated state is a prominent, labelled badge, not just prose.
+  // The saturated state is a prominent, labelled badge, not just prose.
   it("saturated case carries a labelled 'saturated case' badge", () => {
     const { container } = render(<CaseVerdict report={saturatedReport} caseId="EZ-001" />);
     const badge = container.querySelector('[aria-label="saturated case"]');
@@ -229,7 +229,7 @@ describe("CaseVerdict", () => {
     expect(badge?.textContent?.toLowerCase()).toContain("saturated");
   });
 
-  // T3.3 — completeness: a backend on the global roster but absent from the case's
+  // Completeness: a backend on the global roster but absent from the case's
   // .m is disclosed (n/a — did not run this case), never silently dropped. The
   // converged count must not pretend the absent backend ran.
   it("discloses a roster backend that did not run this case (no silent gap)", () => {
@@ -250,7 +250,7 @@ describe("CaseVerdict", () => {
     expect(text.toLowerCase()).not.toContain("n/a");
   });
 
-  // T3.2 — a saturated case offers a jump to the most-discriminating case so the
+  // A saturated case offers a jump to the most-discriminating case so the
   // defaultCaseId spread logic isn't bypassed by a deep link.
   it("saturated case offers a jump to a discriminating case", () => {
     const { container } = render(<CaseVerdict report={saturatedWithSiblingReport} caseId="EZ-001" />);
@@ -265,7 +265,7 @@ describe("CaseVerdict", () => {
     expect(container.querySelector("a[href^='#case=']")).toBeNull();
   });
 
-  // EF-PANELS-01/02 — a backend that FAILED (success: false) but ran fastest
+  // A backend that FAILED (success: false) but ran fastest
   // must NOT be crowned "fastest". Only converged backends are eligible.
   it("does not crown a fast non-converged backend as fastest", () => {
     const { container } = render(<CaseVerdict report={fastFailureReport} caseId="ED-9" />);
@@ -276,10 +276,10 @@ describe("CaseVerdict", () => {
     expect(text).toMatch(/lmfit/);
   });
 
-  // EF-PANELS-10 — "fastest" backend must display as the human label (from
+  // "fastest" backend must display as the human label (from
   // report.solvers), not the raw solver id, matching the display used by every
   // other registry panel via solverLabelMap.
-  it("EF-PANELS-10: fastest backend shows the human label, not the raw id", () => {
+  it("fastest backend shows the human label, not the raw id", () => {
     // Fixture: scipy-ls-lm is fastest converged, but has a distinct human label.
     const labeledReport = {
       solvers: [

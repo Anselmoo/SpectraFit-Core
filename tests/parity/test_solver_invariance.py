@@ -23,11 +23,12 @@ Canonical string       Aliases                         Family
                         ``"steihaug"``
 ``"global"``            —                               Differential Evolution + LM refinement
 ``"varpro"``            —                               Variable Projection
+``"nnls"``              —                               Bounded linear least squares
 ``"auto"``              —                               Structure-based routing (varpro or trf)
 ``"irls"``              ``"irls:<weight>"`` suffix       Iteratively re-weighted least squares
 =====================  =============================  ============================================
 
-Two arms are **deliberately excluded** from the strict, same-$\hat\theta$
+Three arms are **deliberately excluded** from the strict, same-$\hat\theta$
 comparison:
 
 * ``"global"`` runs differential evolution before its LM refinement step.
@@ -40,7 +41,9 @@ comparison:
   It is not being unfair to ``"irls"`` to loosen its tolerance; comparing it
   to plain LM at ``rtol=1e-6`` would be comparing two different problems.
 
-Both get their own test (:func:`test_stochastic_and_reweighting_arms_land_near_truth`)
+* ``"nnls"`` refuses a Gaussian with a free width; ``test_nnls.py`` compares it with SciPy.
+
+The first two get their own test (:func:`test_stochastic_and_reweighting_arms_land_near_truth`)
 that asserts convergence and proximity to the analytic truth, at a looser
 tolerance, instead of bit-for-bit agreement with the ``"lm"`` reference.
 """
@@ -63,7 +66,7 @@ from spectrafit_core import (
 
 # The eight arms compared strictly against the "lm" reference. "global" and
 # "irls" are excluded — see the module docstring — and get their own,
-# looser test below.
+# looser test below. "nnls" refuses this fit.
 _STRICT_ARMS: list[str] = [
     "lm",
     "lm-legacy",
@@ -128,7 +131,7 @@ def _fit(x: np.ndarray, y: np.ndarray, solver: str) -> FitResult:
     """Run ``fit`` against the clean single-Gaussian graph with the given solver string."""
     data = MeasurementData(x=x.tolist(), y=y.tolist())
     graph = _gaussian_graph()
-    options = FitOptions(solver=solver, max_iterations=500)
+    options = FitOptions(solver=solver, max_iterations=500, seed=42 if solver == "global" else None)
     return fit(graph, data, options)
 
 

@@ -1,14 +1,16 @@
 """Unit tests for GlobalFitGraph.to_fit_graph() transformation.
 
-Tests the node-replication and expr_edge-generation logic in isolation,
+Tests the replication of the nodes and the shared parameters in isolation,
 without invoking the Rust engine or full fit pipeline.
 """
 
 from __future__ import annotations
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from spectrafit_core.graph import ExprEdge, FitGraph, GlobalFitGraph
+from spectrafit_core.exceptions import SpecError
+from spectrafit_core.graph import FitGraph, GlobalFitGraph
 from spectrafit_core.models import ModelNodeSpec, ModelType
 from spectrafit_core.parameters import Parameter
 
@@ -102,49 +104,54 @@ def test_all_node_ids_are_unique() -> None:
 
 
 # ---------------------------------------------------------------------------
-# shared_local_params → expr_edges
+# shared_local_params → FitGraph.parameters
 # ---------------------------------------------------------------------------
 
 
-def test_shared_param_generates_correct_edge_count() -> None:
-    """1 local × 1 shared param × (n_slices-1) → (n_slices-1) expr_edges."""
-    n = 4
+def test_a_shared_parameter_is_one_parameter_of_the_graph() -> None:
+    """Every replica refers to it; nothing is tied."""
     g = GlobalFitGraph(
         global_nodes=[],
-        local_nodes=[_gaussian("l", amplitude=1.0)],
-        n_slices=n,
-        shared_local_params=["amplitude"],
-    )
-    flat = g.to_fit_graph()
-    assert len(flat.expr_edges) == n - 1  # 3 edges: s1→s0, s2→s0, s3→s0
-
-
-def test_shared_param_edge_targets_slice_zero() -> None:
-    """Each shared-param expr_edge ties slice i to slice 0's value."""
-    g = GlobalFitGraph(
-        global_nodes=[],
-        local_nodes=[_gaussian("p", amplitude=1.0)],
+        local_nodes=[_gaussian("p", amplitude=1.5, sigma=0.4)],
         n_slices=3,
         shared_local_params=["amplitude"],
     )
     flat = g.to_fit_graph()
-    expected = [
-        ExprEdge(
-            target_node="p_s1",
-            target_param="amplitude",
-            expression="p_s0.amplitude",
-        ),
-        ExprEdge(
-            target_node="p_s2",
-            target_param="amplitude",
-            expression="p_s0.amplitude",
-        ),
-    ]
-    assert flat.expr_edges == expected
+    assert flat.expr_edges == []
+    assert flat.parameters == {"p_amplitude": Parameter(value=1.5)}
+    assert [n.shared for n in flat.nodes] == [{"amplitude": "p_amplitude"}] * 3
+    assert all(list(n.parameters) == ["sigma"] for n in flat.nodes)
+    assert flat.schema_version == "0.2"
 
 
-def test_missing_shared_param_generates_no_edges() -> None:
-    """shared_local_params naming a non-existent param produces zero edges."""
+def test_two_nodes_with_the_same_joined_name_keep_two_parameters() -> None:
+    """``a`` with ``lin_slope`` and ``a_lin`` with ``slope`` are written alike."""
+
+    def one(node_id: str, kind: ModelType, name: str, value: float) -> ModelNodeSpec:
+        return ModelNodeSpec(
+            id=node_id,
+            model_type=kind,
+            parameters={name: Parameter(value=value)},
+        )
+
+    flat = GlobalFitGraph(
+        global_nodes=[],
+        local_nodes=[
+            one("a", ModelType.EXP_OVER_LINEAR, "lin_slope", 1.0),
+            one("a_lin", ModelType.LINEAR, "slope", 2.0),
+        ],
+        n_slices=2,
+        shared_local_params=["lin_slope", "slope"],
+    ).to_fit_graph()
+    assert {name: p.value for name, p in flat.parameters.items()} == {
+        "a_lin_slope": 1.0,
+        "a_lin_slope_": 2.0,
+    }
+    assert flat.nodes[1].shared == flat.nodes[3].shared == {"slope": "a_lin_slope_"}
+
+
+def test_a_missing_shared_parameter_is_ignored() -> None:
+    """shared_local_params naming a parameter the node does not have changes nothing."""
     g = GlobalFitGraph(
         global_nodes=[],
         local_nodes=[_gaussian("l")],  # no 'sigma' parameter
@@ -153,6 +160,8 @@ def test_missing_shared_param_generates_no_edges() -> None:
     )
     flat = g.to_fit_graph()
     assert flat.expr_edges == []
+    assert flat.parameters == {}
+    assert flat.schema_version == "0.1"
 
 
 # ---------------------------------------------------------------------------
@@ -174,3 +183,33 @@ def test_to_fit_graph_always_produces_valid_dag(n_slices: int) -> None:
     assert isinstance(flat, FitGraph)
     # FitGraph validates acyclicity at construction; reaching here means no cycle
     assert len(flat.nodes) == 1 + n_slices  # 1 global + n_slices local replicas
+
+
+@pytest.mark.parametrize("n_local", [1, 3])
+def test_a_graph_of_too_many_nodes_is_refused_before_it_is_made(
+    monkeypatch: pytest.MonkeyPatch,
+    n_local: int,
+) -> None:
+    """The limit counts the copies of the local nodes, not the slices."""
+    monkeypatch.setattr("spectrafit_core.graph._MAX_LOCAL_COPIES", 12)
+    local = [_gaussian(f"l{i}") for i in range(n_local)]
+    largest = 12 // n_local
+    g = GlobalFitGraph(global_nodes=[_gaussian("g0")], local_nodes=local, n_slices=largest)
+    assert len(g.to_fit_graph().nodes) == 13
+    g = GlobalFitGraph(global_nodes=[], local_nodes=local, n_slices=largest + 1)
+    with pytest.raises(SpecError, match=f"n_slices can be at most {largest};") as refused:
+        g.to_fit_graph()
+    assert refused.value.kind == "invalid_option"
+
+
+@pytest.mark.parametrize("n_slices", [2**20 + 1, 10**5000], ids=["one", "digits"])
+def test_a_small_request_cannot_ask_for_any_number_of_copies(n_slices: int) -> None:
+    g = GlobalFitGraph(global_nodes=[], local_nodes=[_gaussian("bg")], n_slices=n_slices)
+    with pytest.raises(SpecError, match="at most 1048576;"):
+        g.to_fit_graph()
+
+
+def test_slices_without_local_nodes_need_no_copy() -> None:
+    """There is nothing to replicate, so their number costs nothing and has no limit."""
+    g = GlobalFitGraph(global_nodes=[_gaussian("g0")], local_nodes=[], n_slices=10**12)
+    assert [node.id for node in g.to_fit_graph().nodes] == ["g0"]

@@ -18,7 +18,17 @@ Before executing any terminal command (`grep`, `find`, `cat`) or relying on trai
 | **Upstream Repos, Issues, PRs** | MCP: `github` | Use for searching code/issues/PRs. Prefer over `gh` CLI (unreliable OAuth). |
 | **GitLab Pipeline / MR Status** | CLI: `glab` (Authenticated to `gitlab.mpcdf.mpg.de`) | Run `glab ci status -b <branch>` or `glab mr list`. **Never** use `WebFetch` (auth-less 403). |
 | **General Web / GHA Logs** | WebSearch / WebFetch / `gh run view --log` | Use ONLY for topics outside repo scope. Note: log downloads require `gh` CLI. |
+| **Numeric second opinion** | An independent derivation | See "Independent numeric check" below. |
 | **Durable Fact Storage** | File-based Memory (`~/.claude/projects/...`) | Write to the `MEMORY.md` index. Architecture decision records are not kept in this repository. |
+
+### Independent numeric check
+
+A changed solver verdict, Jacobian, standard error, bound or other edge case needs a check that does not come from the code itself.
+
+- Derive or recompute the quantity first (closed form, limit, finite differences or another implementation), and only then compare it with the code.
+- Record file and line, the input, expected against actual, and what was run and what was only read.
+- Reproduce a finding before acting on it. It does not replace the tests.
+- Send no secrets, personal data or tracker ids to an outside tool.
 
 ### Tool Composition Chain (Examples)
 - Single-stack fix: `Grep` (locate symbol) ➔ `context7` (confirm API) ➔ `github` (read upstream PR) ➔ Record in file-based memory.
@@ -30,7 +40,6 @@ Before executing any terminal command (`grep`, `find`, `cat`) or relying on trai
 
 - **The 1-Retry Rule:** If an MCP connection fails, a tool returns 401/403, or a CLI is missing, **STOP immediately and ask the user**. Never silently fall back to a degraded or manual path.
 - **No decision log in this repository.** Architecture decision records are kept outside the repository; do not create `DECISIONS.md`, `DECISIONS-archive.md` or `ADR-INDEX.md` here. Put the rationale for a load-bearing change in the MR description instead.
-- **`analysis/` layout + a write-gate gotcha:** see `analysis/INDEX.md` before writing anywhere under `analysis/`. Short version: once `analysis/self-assess/` exists (it does, permanently), the `self-assess` plugin's `guard_target_edit.py` `PreToolUse` hook denies every `Write`/`Edit`/`MultiEdit` call repo-wide unless `.claude/self-assess.local.md` sets `idiom_fix.mode: 'fix'` or `transform.mode: 'execute'` — **do not set those** (that authorizes self-assess's own automated skills to edit source, not "let me keep working"). Use `Bash` (heredoc / `sed` / a small Python script) instead; the hook only matches those three tool names.
 
 ---
 
@@ -38,31 +47,28 @@ Before executing any terminal command (`grep`, `find`, `cat`) or relying on trai
 
 | Directory | Language / Stack | Toolchain | Primary Commands |
 | :--- | :--- | :--- | :--- |
-| `crates/*` (11 crates) | Rust (PyO3 extension) | `cargo`, `maturin` | `cargo check --workspace`, `cargo clippy --workspace --all-targets --all-features`, `uv run --with maturin maturin develop --release` |
+| `crates/*` (12 crates) | Rust (PyO3 extension) | `cargo`, `maturin` | `cargo check --workspace`, `cargo clippy --workspace --all-targets --all-features`, `uv run --with maturin maturin develop --release` |
 | `python/oracles/`, `python/spectrafit_core/` | Python (Pydantic-first) | `uv`, `ruff`, `ty`, `pytest` | `uv run poe lint_ci`, `uv run poe coverage`, `uv run poe scenario_smoke`, `uv run poe benchmark_gate` |
 | `web/` | TypeScript / React (Vite) | `npm`, `vitest`, Playwright | `cd web && npm run typecheck && npm run test`, `uv run poe web_smoke`, `uv run poe web_e2e` |
 | `docs/`, `zensical.toml` | Zensical docs site | `uv run --group docs zensical` | `uv run poe docs_build`, `uv run poe docs_serve` |
-| `.superpowers/` | Superpowers working artifacts (specs, plans, ledgers) | — | see below |
-| `analysis/` | codebase-consistency / self-assess / andon output | — | written by the plugins' own skills |
 
-### Where working artifacts go — `.superpowers/`, never `docs/`
+### Where working artifacts go — outside this repository, never `docs/`
 
-**`.superpowers/` (dot-prefixed, top level) is THE standard.** Brainstorming specs,
-writing-plans plans and semantic-debugging ledgers go in `.superpowers/{specs,plans,ledgers}/`.
+**Working artifacts are kept outside this repository**: specs, plans, ledgers,
+measurements and the list of open work never go into git. A maintainer's checkout names
+the exact places in `.claude/working-artifacts.local.md`, which git ignores and which is never
+published; without that file, ask where to put them.
 
 - **Never `docs/`.** `docs/` is the published Zensical site source — product
-  documentation only. The superpowers skills default to `docs/superpowers/**`;
-  override it every time.
+  documentation only. If a skill defaults to a path under `docs/`, override it every
+  time.
+- **Never `.superpowers/`.** The folder is gone from the tree. It stays in `PRIVATE_ROOTS`,
+  because older commits carry it.
 - **Never the undotted `superpowers/`.** It is listed in `PRIVATE_ROOTS`
-  (`scripts/publish_exclusions.py`) only so guards recognise it. It is not a second
+  (`scripts/publish_exclusions.py`) only so guards recognise it. It is not a
   valid location — do not create it.
-- **One archived third location exists.** `.claude/docs/superpowers/plans/` holds a few
-  older docs plans. It is kept private via `.claude/docs/*` in `EXCLUDE_PATTERNS`. Do not
-  add to it.
-- **`analysis/` is NOT dot-prefixed, deliberately.** The codebase-consistency
-  plugin writes `analysis/<area>/…` as a hardcoded path; renaming it breaks every
-  `/consistency-*` run. Rule of thumb: **dot-prefix what we control, leave
-  tool-owned paths as the tool names them.**
+- **Never `analysis/`.** Some plugins write there by default. It stays in `PRIVATE_ROOTS`, and what they
+  write is moved out before a commit.
 
 **What reaches the public GitHub mirror is an include list** —
 `PUBLISH_INCLUDE` in `scripts/publish_exclusions.py`. A new top-level directory is
@@ -80,14 +86,14 @@ work, no working notes.
 - **Data Modeling:** Use Pydantic `BaseModel` exclusively (No `@dataclass`). Use `ConfigDict(arbitrary_types_allowed=True)` for numpy arrays; use `extra="forbid"` for contracts.
 - **Declarative Registries:** Registry-over-map. Register new shapes once in `oracles.models.MODEL_REGISTRY`. Backends must read the registry, never a private map.
 - **Strict Dispatching:** Use `match`/`case` over `if/elif ==` chains for dispatching on discriminators. *Enforced:* 2+ `if/elif` branches on the same variable in `python/oracles/**` or `tests/**` will fail at edit time (Exit 2).
-- **Math notation in Python docstrings is real LaTeX, never a hand-typed unicode/ASCII approximation** — write `$\chi^2$`, `$\pm$`, `$\kappa(J)$`, not `χ²`, `±`, `κ(J)`. This rule is **Python-only** for now; Rust/TS doc comments aren't covered. A class docstring or `Field(description=...)` on any Pydantic model serialized into `BenchReport` (`python/oracles/bench_contract.py`, `trust_ledger.py`, `contract.py`) becomes OpenAPI `description` text byte-for-byte — editing it, even for "docs-only" cleanup, **is a contract change**. If you touch one of those descriptions, run `uv run poe contract_regen` before committing (regenerates the Python golden, `web/src/openapi.gen.ts`, and `web/openapi.snapshot.json` together) — do **not** "fix" a resulting golden-drift failure by de-LaTeX-ing the source. **Enforced** by `scripts/audit_latex.py` (blocking since 2026-08-21, run by `uv run poe audit_latex` in both CI pipelines): an AST pass flags unicode math in every docstring and `Field(description=...)` under `python/**`, and it also resolves `--8<--` snippet includes so files outside `docs/` that render on a docs page (e.g. root `LIMITATIONS.md`) are covered too. *Boundary:* Greek letters, super/subscript digits and analysis operators (`± ≤ ≥ ≠ ≈ ∞ √ ∑ ∫ ∂ ∇ ‖ ·`) must be LaTeX; prose `→` and `×` are deliberately **out** of scope — see `UNICODE_MATH_GLYPHS` in that script to revisit the line. Separately, `pre-merge-contract-golden` guards the OpenAPI golden itself (schema drift only, not notation).
+- **Math notation in Python docstrings is real LaTeX, never a hand-typed unicode/ASCII approximation** — write `$\chi^2$`, `$\pm$`, `$\kappa(J)$`, not `χ²`, `±`, `κ(J)`. This rule is **Python-only** for now; Rust/TS doc comments aren't covered. A class docstring or `Field(description=...)` on any Pydantic model serialized into `BenchReport` (`python/oracles/bench_contract.py`, `trust_ledger.py`, `contract.py`) becomes OpenAPI `description` text byte-for-byte — editing it, even for "docs-only" cleanup, **is a contract change**. If you touch one of those descriptions, run `uv run poe contract_regen` before committing (regenerates the Python golden, `web/src/openapi.gen.ts`, and `web/openapi.snapshot.json` together) — do **not** "fix" a resulting golden-drift failure by de-LaTeX-ing the source. **Enforced** by `scripts/audit_latex.py` (blocking, run by `uv run poe audit_latex` in both CI pipelines): an AST pass flags unicode math in every docstring and `Field(description=...)` under `python/**`, and it also resolves `--8<--` snippet includes so files outside `docs/` that render on a docs page (e.g. root `LIMITATIONS.md`) are covered too. *Boundary:* Greek letters, super/subscript digits and analysis operators (`± ≤ ≥ ≠ ≈ ∞ √ ∑ ∫ ∂ ∇ ‖ ·`) must be LaTeX; prose `→` and `×` are deliberately **out** of scope — see `UNICODE_MATH_GLYPHS` in that script to revisit the line. Separately, `pre-merge-contract-golden` guards the OpenAPI golden itself (schema drift only, not notation).
 - **Import style differs by package, deliberately:** `spectrafit_core` uses sibling-relative imports (`from .models import …`), while `oracles` uses absolute imports (`from oracles.models import …`); both pass ruff TID. Do not unify.
 
 ### Rust (`crates/*`)
-- **PyO3 boundary:** every `#[pyfunction]` must return a JSON string only — **with exactly one exemption**, `fit_arrays_numpy`, which returns `(json, ndarray)` so the fitted curve on the zero-copy path never round-trips through JSON. Enforced by the `pre-merge-pyO3` hook (wired at `pre-commit` **and** `pre-push` in `.pre-commit-config.yaml`), which joins each multi-line signature before testing its return type and carries that single name in a commented allowlist. Adding a second exemption means editing the hook's allowlist *and* this bullet — don't do one without the other.
-- **PyO3 panic boundary:** every solver-invoking `#[pyfunction]` wraps its body in the `guard` helper (`catch_unwind` → `PyValueError`), so a Rust panic reaches Python as a catchable `ValueError` instead of an uncatchable `pyo3_runtime.PanicException`. The array paths capture PyO3 handles and so pass `std::panic::AssertUnwindSafe`; `tests/unit/spectrafit_core/test_panic_boundary.py` pins the roster statically.
+- **PyO3 boundary:** every `#[pyfunction]` must return a JSON string only — **with exactly two exemptions**: `fit_arrays_numpy`, which returns `(json, 1-D ndarray)` so the fitted curve on the zero-copy path never round-trips through JSON, and `kernel_jacobian`, which returns `(json, 2-D ndarray)` so the analytic Jacobian matrix does not either. Enforced by the `pre-merge-pyO3` hook (wired at `pre-commit` **and** `pre-push` in `.pre-commit-config.yaml`), which joins each multi-line signature before testing its return type and carries those two names (pinned to their exact return types) in a commented allowlist. Adding a further exemption means editing the hook's allowlist *and* this bullet — don't do one without the other.
+- **PyO3 panic boundary:** every solver-invoking `#[pyfunction]` wraps its body in the `guard` helper (`catch_unwind` → `InternalError`), so a Rust panic reaches Python as a catchable `InternalError` (a `RuntimeError`, not a `ValueError`) instead of an uncatchable `pyo3_runtime.PanicException`. The array paths capture PyO3 handles and so pass `std::panic::AssertUnwindSafe`; `tests/unit/spectrafit_core/test_panic_boundary.py` pins the roster statically.
 - **Crate DAG:** dependency direction is enforced by the `pre-merge-dag` hook — add or move code to satisfy it, don't introduce a back-edge as a shortcut.
-- **Schema sync:** Python↔Rust JSON-boundary alignment is checked by `pre-merge-schema-sync`, which compares serde **wire field names** in `crates/spectrafit-types/src/types.rs` against their Pydantic mirrors in `python/spectrafit_core/` (9 registered pairings, static stdlib parse, ~0.6 s). Renaming a field — or its `#[serde(rename)]` — on one side only fails the gate, and adding a new serde struct fails until you register it in the hook's `PAIRS`. The `ModelTypeStr` variant set is **not** covered here: that is `enforce-modeltype-parity.sh` plus `tests/parity/test_schema_parity.py`.
+- **Schema sync:** Python↔Rust JSON-boundary alignment is checked by `pre-merge-schema-sync`, which compares serde **wire field names** in `crates/spectrafit-types/src/types.rs` against their Pydantic mirrors in `python/spectrafit_core/` (27 registered pairings, static stdlib parse, ~0.6 s). Renaming a field — or its `#[serde(rename)]` — on one side only fails the gate, and adding a new serde struct fails until you register it in the hook's `PAIRS`. The `ModelTypeStr` variant set is **not** covered here: that is `enforce-modeltype-parity.sh` plus `tests/parity/test_schema_parity.py`.
 - **Binding audit:** every new `#[pyfunction]` registered in `crates/spectrafit-core/src/lib.rs` or `Solver::` variant in `crates/spectrafit-solver/src/dispatch.rs` needs a one-line entry in `scripts/binding_audit_notes.toml`, then run `uv run poe audit_bindings_regen` — enforced by `scripts/audit_bindings.py` in CI (checked directly against that TOML file, no `docs/` dependency).
 
 ### TypeScript / React (`web/`)

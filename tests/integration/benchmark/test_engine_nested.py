@@ -1,11 +1,5 @@
 """Integration test: engine populates nested_adequacy for the featured case.
 
-TDD red-first:
-  Step 1 — write this failing test (field is None / absent).
-  Step 2 — run, confirm fail.
-  Step 3 — implement fit_order + engine wiring.
-  Step 4 — run, confirm pass.
-
 The featured case is a known tri-Gaussian (3 peaks, true_order = 3).
 We assert that nested-model selection recovers the true order under BIC, and
 that the documented AIC/BIC disagreement is present (AIC over-selects the

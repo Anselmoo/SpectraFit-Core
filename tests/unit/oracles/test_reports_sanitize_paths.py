@@ -1,6 +1,6 @@
-"""G5 residual — ``reports._sanitize`` must disclose what it suppressed.
+"""``reports._sanitize`` must disclose what it suppressed.
 
-TDD: red-first. ``oracles.reports._sanitize`` coerces non-finite floats to 0.0
+``oracles.reports._sanitize`` coerces non-finite floats to 0.0
 for presentation. The *silent* half of that
 FAILS framing-integrity: a consumer cannot tell a measured 0.0 from a
 suppressed NaN. The contract-safe fix (every model is ``extra="forbid"``, so
@@ -165,7 +165,7 @@ def test_write_run_results_json_round_trips_canonically(tmp_path: Path) -> None:
 
 def test_write_run_manifest_artifact_discloses_its_own_paths(tmp_path: Path) -> None:
     """manifest.json carries its own (possibly empty) sanitized_value_paths key —
-    presence is the contract; silence is what the tribunal ruled out."""
+    presence is the contract; silence is what is ruled out."""
     run_dir = write_run(_report_with_nan_r2(), root=tmp_path)
     manifest = json.loads((run_dir / "manifest.json").read_text())
     assert "sanitized_value_paths" in manifest

@@ -1,5 +1,5 @@
 /**
- * Multi-dimensional fit showcase body (G18, SP-2).
+ * Multi-dimensional fit showcase body.
  *
  * Renders the `analyzed[].multidim` block from the first case that carries it
  * (the engine attaches the showcase to the featured case only): headline
@@ -68,7 +68,7 @@ export function multidimShowcaseBody(report: BenchReport): ReactNode {
           lineHeight: 1.5,
         }}
       >
-        The native N-D kernel (<code>gaussian_nd</code>, SP-2) is{" "}
+        The native N-D kernel (<code>gaussian_nd</code>) is{" "}
         <strong>implemented</strong> but this served run did not record the
         showcase. Regenerate the benchmark to populate it; the panel then shows
         the fitted N-D surface's axis-pair projections and recovered peak

@@ -1,6 +1,6 @@
-"""G5 — _nullify_non_finite() must annotate suppressed non-finite values.
+"""_nullify_non_finite() must annotate suppressed non-finite values.
 
-TDD: red-first. The unit tests here exercise the annotation contract:
+The unit tests here exercise the annotation contract:
 
 - A non-finite float in a dict value is nulled AND a sibling ``*_suppressed``
   annotation string is added.

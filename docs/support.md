@@ -22,8 +22,7 @@ Open an issue at
 There is no issue template yet, so include, wherever relevant:
 
 - The installed version, and whether it came from source or a wheel.
-- Your OS and platform — results can depend on the platform's LAPACK
-  backend (see the platform caveats below).
+- Your OS and platform (see the platform caveats below).
 - A minimal script that reproduces the issue, including the model shape
   (peak count, dimensionality, tied/fixed parameters).
 - The full error output or traceback, not just the last line.
@@ -37,20 +36,19 @@ Before filing, check whether a report is really a build-environment gap
 rather than a spectrafit-core bug — see
 [Installation](getting-started/installation.md) for the full detail:
 
-- **Linux**: building from source needs a Fortran compiler, CMake, and
-  LAPACK/OpenBLAS headers (`gfortran`, `cmake`, `liblapack-dev`,
-  `libopenblas-dev` on Debian/Ubuntu). A missing-library error at build
-  time is usually one of these, not a spectrafit-core bug.
-- **macOS**: no extra system packages are needed — the VarPro solver links
+- **Linux**: building from source needs a Rust toolchain and a C
+  toolchain (`build-essential` on Debian/Ubuntu); no Fortran compiler,
+  CMake or LAPACK is involved. A linker error at build time is usually a
+  missing C toolchain, not a spectrafit-core bug.
+- **macOS**: no extra system packages are needed — the model kernels link
   against the OS-provided Accelerate framework.
-- **Windows**: unverified. This project's test CI has no Windows job, so
-  the Windows build path has never been exercised by the test suite — only
-  wheel-building is automated there. A Windows-specific issue may be the
-  first report of its kind; please file it anyway.
+- **Windows**: tested in part. The CI builds the extension there and runs the
+  tests of the Python binding, but not the full suite, and a failure there does
+  not block a change. Please report a Windows-specific issue.
 
 ## What to expect
 
-This is beta software from a small team. Issues are read and triaged as
+This is software before version 1.0, from a small team. Issues are read and triaged as
 time allows; there is no guaranteed response time or support SLA. Pull
 requests that fix a reported bug are welcome — see
 [Contributing](contributor-guide/index.md).

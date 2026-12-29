@@ -10,6 +10,8 @@
 // cdylib output and makes `cargo build -p spectrafit-core` succeed on macOS.
 
 fn main() {
+    // The core commit is read by `option_env!` in lib.rs; rebuild when it changes.
+    println!("cargo:rerun-if-env-changed=SPECTRAFIT_CORE_SHA");
     #[cfg(target_os = "macos")]
     {
         println!("cargo:rustc-cdylib-link-arg=-undefined");

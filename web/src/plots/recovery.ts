@@ -30,7 +30,7 @@ export function recoveryPlot(
       ...axes(PLOT_SPECS["recovery"]),
       marks: [
         // Truth reference: every parameter's truth maps to 0 on the normalized
-        // axis (EF-PLOTS-07). Landing the fit dot on this line means recovered.
+        // axis. Landing the fit dot on this line means recovered.
         Plot.ruleX([0], {
           stroke: "var(--text-secondary)",
           strokeOpacity: 0.5,

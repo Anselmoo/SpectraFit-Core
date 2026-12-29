@@ -2,7 +2,7 @@
   "$defs": {
     "ExprEdge": {
       "additionalProperties": false,
-      "description": "A directed expression edge that constrains one parameter to a formula.\n\nAttributes:\n    target_node (str): ID of the node whose parameter is constrained.\n    target_param (str): Name of the parameter to constrain.\n    expression (str): Formula referencing other node params as\n        ``node_id.param``.\n\nNote:\n    Expression edges are validated for cycles and unknown nodes at\n    construction time.  The engine parses them into a dependency-ordered,\n    cycle-checked plan (a DAG) and evaluates them per solver iteration, so\n    ``fit()`` applies the tie during fitting — they are not rejected.",
+      "description": "A directed expression edge that constrains one parameter to a formula.\n\nAttributes:\n    target_node (str): ID of the node whose parameter is constrained.\n    target_param (str): Name of the parameter to constrain.\n    expression (str): Formula referencing other node params as\n        ``node_id.param``: numbers, ``+ - * /``, parentheses, ``sqrt(...)`` and\n        powers with a constant exponent, written ``^`` or ``**``.\n\nNote:\n    Expression edges are validated for cycles and unknown nodes at\n    construction time.  The engine parses them into a dependency-ordered,\n    cycle-checked plan (a DAG) and evaluates them per solver iteration, so\n    ``fit()`` applies the tie during fitting — they are not rejected.",
       "properties": {
         "target_node": {
           "title": "Target Node",
@@ -27,7 +27,7 @@
     },
     "ModelNodeSpec": {
       "additionalProperties": false,
-      "description": "One model node: a unique ``id``, a ``model_type``, and its parameters.\n\nAttributes:\n    id (str): Unique node identifier within a graph.\n    model_type (ModelType): Which model kernel this node evaluates.\n    parameters (dict[str, Parameter]): Parameter definitions keyed by\n        parameter name.\n    dataset_index (int | None): Dataset scope for simultaneous\n        multi-dataset (\"global analysis\") fits. ``None`` (default) =\n        global node, contributing to every dataset's points. ``i`` =\n        local to dataset ``i``, contributing residuals/Jacobian only to\n        that dataset's contiguous point-range.",
+      "description": "One model node: a unique ``id``, a ``model_type``, and its parameters.\n\nAttributes:\n    id (str): Unique node identifier within a graph.\n    model_type (ModelType): Which model kernel this node evaluates.\n    parameters (dict[str, Parameter]): Parameter definitions keyed by\n        parameter name.\n    dataset_index (int | None): Dataset scope for simultaneous\n        multi-dataset (\"global analysis\") fits. ``None`` (default) =\n        global node, contributing to every dataset's points. ``i`` =\n        local to dataset ``i``, contributing residuals/Jacobian only to\n        that dataset's contiguous point-range.\n    shared (dict[str, str]): Parameters of this node that are shared\n        parameters of the graph, as parameter name to the name in\n        ``FitGraph.parameters``: ``{\"sigma\": \"width\"}``. Such a parameter is\n        left out of ``parameters``.\n    table (ReferenceTable | None): The measured curve of a ``reference`` node, which\n        needs one; no other model takes one.",
       "properties": {
         "id": {
           "title": "Id",
@@ -54,6 +54,24 @@
           ],
           "default": null,
           "title": "Dataset Index"
+        },
+        "shared": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Shared",
+          "type": "object"
+        },
+        "table": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReferenceTable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -75,6 +93,10 @@
         "constant",
         "linear",
         "quadratic",
+        "polynomial2",
+        "chebyshev",
+        "bspline",
+        "poly2d",
         "arctan_step",
         "tanh_step",
         "erfc_step",
@@ -103,14 +125,147 @@
         "mgh09_rational",
         "rational_cubic",
         "generalised_logistic",
-        "exp_over_linear"
+        "exp_over_linear",
+        "pci_approx",
+        "exp_conv_exp",
+        "exp_gaussian_left",
+        "irf_exp",
+        "kinetic_species",
+        "kinetic_ode",
+        "exp_conv_exp_step",
+        "exp_gaussian_step",
+        "hill",
+        "logarithmic",
+        "reference",
+        "sinusoid",
+        "gaussian2d_corr"
       ],
       "title": "ModelType",
       "type": "string"
     },
+    "Operator": {
+      "additionalProperties": false,
+      "description": "An operator on the summed curve of its inputs, listed in ``FitGraph.operators``.\n\n``\"broaden\"`` convolves the sum with a kernel of area 1 and takes the place of its\ninputs in the model:\n\n$$y(x) = \\sum_j w_j\\, f(x - j\\,\\Delta x), \\qquad \\sum_j w_j = 1$$\n\n``\"shirley\"`` and ``\"tougaard\"`` calculate the background of electrons that\nlost energy from the sum, and it is added to the model. With the energy loss\n$T = |x' - x|$ and the integral over all $x'$ of the data on the side of higher\nkinetic energy:\n\n$$B(x) = k \\int f(x')\\,dx' \\qquad\n  B(x) = \\int \\frac{b\\,T}{(c + T^2)^2}\\, f(x')\\,dx'$$\n\nThe step $\\Delta x$ is that of the data, so the points of each dataset have to\nbe equally spaced, and the peaks and the kernel have to be wider than it. Steps that\ndiffer by up to $5 \\cdot 10^{-4}$ of their mean are taken. If every point lies\nwithin 1/256 of a step of the even grid through the first and the last one, as on an\naxis stored as ``float32``, a fit takes about 1.6 times as long. Otherwise every point has a sum of its own, which is\nmuch slower. Masked points count for the spacing, and\na mask changes no value elsewhere. The inputs are evaluated also beyond the ends of\nthe data, as far as the kernel reaches, and the table of a ``reference`` has to reach that\nfar too. Every dataset is treated on its own.\n``solver=\"varpro\"`` refuses a graph with operators.\n\nA graph may nest at most 32 operators in a chain and read a curve in at most 1024 ways\nthrough its operators. The values that all operators read in one evaluation are limited\ntoo: 32 times those that the graph has at its data points (16 times if the points are\nequally spaced only within the tolerance), or 262,144 if that is more, and never more\nthan 400 million on one dataset with those of the kernels of\nall datasets. A chain or ways beyond the limit raise a\n``ValidationError`` when the graph is built, too many values a ``SpecError`` of kind\n``invalid_operator`` in the fit or the evaluation. Each names the operator.\n\nAn evaluation takes the step, the default window and the range of the integrals from the\n``x`` it is given and not from an earlier fit. To get the fitted curve on a part of the\ndata, evaluate it at all points of the dataset and cut the result.\n\nAttributes:\n    id (str): Unique name, also among the nodes. The parameters are called\n        ``\"id.name\"`` in ties and results.\n    kind (str): ``\"broaden\"``, ``\"shirley\"`` or ``\"tougaard\"``.\n    inputs (list[str]): The ids of nodes and other operators. A node with a\n        ``dataset_index`` is refused, and a node can be the input of\n        one ``\"broaden\"`` only.\n    kernel (str | None): For ``\"broaden\"``: ``\"gaussian\"`` with the parameter\n        ``sigma`` (the standard deviation), ``\"lorentzian\"`` with ``gamma`` (the half\n        width at half maximum), ``\"voigt\"`` with both, or ``\"tabulated\"``.\n    table (list[float] | None): The values of a tabulated kernel at equal\n        steps: an odd number with the centre in the middle; the later ones shift to\n        larger ``x``. They are divided by their sum.\n    table_step (float | None): The step of ``table``. It must be that of the data.\n    window (float | None): How far a kernel with parameters reaches to\n        each side, in units of ``x``. The default is the length of the dataset, or\n        $8\\sigma$ for a Gaussian whose ``sigma`` is fixed or has finite bounds, if\n        that is shorter. It stays the same during a fit. One below the step of the\n        data is refused. The part of a Lorentzian\n        beyond it is lost and the rest is scaled to area 1.\n    energy_axis (str | None): For a background: ``\"binding\"`` when ``x`` is a binding\n        energy, so that the background lies above a line, or ``\"kinetic\"`` when it\n        lies below.\n    parameters (dict[str, Parameter]): Those of the kernel, ``k`` for\n        ``\"shirley\"``, ``b`` and ``c`` for ``\"tougaard\"``.\n    shared (dict[str, str]): As ``ModelNodeSpec.shared``.\n\nExample:\n    >>> resolution = Operator(\n    ...     id=\"resolution\",\n    ...     kind=\"broaden\",\n    ...     inputs=[\"line\"],\n    ...     kernel=\"gaussian\",\n    ...     parameters={\"sigma\": Parameter(value=0.2, vary=False)},\n    ... )",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "broaden",
+            "shirley",
+            "tougaard"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
+        "kernel": {
+          "anyOf": [
+            {
+              "enum": [
+                "gaussian",
+                "lorentzian",
+                "voigt",
+                "tabulated"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kernel"
+        },
+        "table": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Table"
+        },
+        "table_step": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Table Step"
+        },
+        "window": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window"
+        },
+        "energy_axis": {
+          "anyOf": [
+            {
+              "enum": [
+                "kinetic",
+                "binding"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Axis"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Parameter"
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "shared": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Shared",
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "inputs"
+      ],
+      "title": "Operator",
+      "type": "object"
+    },
     "Parameter": {
       "additionalProperties": false,
-      "description": "A single fit parameter: a value, optional bounds, and constraints.\n\nAttributes:\n    value (float): Initial (or fixed) parameter value.\n    min (float): Lower bound; defaults to $-\\infty$ (unbounded), written as\n        ``null`` in JSON and read back from ``null``.\n    max (float): Upper bound; defaults to $+\\infty$ (unbounded), written as\n        ``null`` in JSON and read back from ``null``.\n    vary (bool): Whether the solver may adjust this parameter.  Ignored\n        when ``expr`` is set — the engine always derives the value from\n        the expression and excludes the parameter from the free set.\n    expr (str | None): Optional symbolic expression tying this parameter\n        to others; re-evaluated on every solver iteration\n        (dependency-ordered), so the model always sees the current tied\n        value. References other parameters as ``node_id.param`` (e.g.\n        ``\"g1.sigma\"``). When set, the parameter is excluded from the\n        free set regardless of ``vary``.\n    scale (float | None): Positive scale factor for the solver's working\n        variable: the optimiser iterates on ``value / scale`` so\n        parameters of very different magnitude are conditioned alike.\n        Does not change the reported physical value. ``None`` (default)\n        disables scaling for this parameter.",
+      "description": "A single fit parameter: a value, optional bounds, and constraints.\n\nAttributes:\n    value (float): Initial (or fixed) parameter value.\n    min (float): Lower bound; defaults to $-\\infty$ (unbounded), written as\n        ``null`` in JSON and read back from ``null``.\n    max (float): Upper bound; defaults to $+\\infty$ (unbounded), written as\n        ``null`` in JSON and read back from ``null``. ``min`` and ``max`` of a tied parameter are checked where the\n        fit ends: a value outside raises ``SpecError``.\n    vary (bool): Whether the solver may adjust this parameter.  Ignored\n        when ``expr`` is set — the engine always derives the value from\n        the expression and excludes the parameter from the free set.\n    expr (str | None): Optional symbolic expression tying this parameter\n        to others; re-evaluated on every solver iteration\n        (dependency-ordered), so the model always sees the current tied\n        value. References other parameters as ``node_id.param`` (e.g.\n        ``\"g1.sigma\"``). When set, the parameter is excluded from the\n        free set regardless of ``vary``.\n    scale (float | None): Positive scale factor for the solver's working\n        variable: the optimiser iterates on ``value / scale`` so\n        parameters of very different magnitude are conditioned alike.\n        Does not change the reported physical value. ``None`` (default)\n        disables scaling for this parameter.",
       "properties": {
         "value": {
           "title": "Value",
@@ -177,10 +332,96 @@
       ],
       "title": "Parameter",
       "type": "object"
+    },
+    "ReferenceTable": {
+      "additionalProperties": false,
+      "description": "A curve known at points: the measured spectrum of a ``reference`` node.\n\nBetween the points it is the monotone cubic interpolant of\n``scipy.interpolate.PchipInterpolator``: it goes through every point, does not overshoot\nbetween two of them and has a continuous slope.\n\nAttributes:\n    x (list[float]): The positions, finite and strictly increasing, at least two.\n    y (list[float]): The value at each position, finite.\n    extrapolate (bool): Whether the curve goes on outside the positions, as the cubic of the first or\n        last interval. By default a point there is an error,\n        [`OutOfTableError`][spectrafit_core.OutOfTableError].\n\nExamples:\n    >>> ReferenceTable(x=[0.0, 1.0, 2.0], y=[0.0, 1.0, 0.5]).extrapolate\n    False",
+      "properties": {
+        "x": {
+          "items": {
+            "type": "number"
+          },
+          "title": "X",
+          "type": "array"
+        },
+        "y": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Y",
+          "type": "array"
+        },
+        "extrapolate": {
+          "default": false,
+          "title": "Extrapolate",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "title": "ReferenceTable",
+      "type": "object"
+    },
+    "Relation": {
+      "additionalProperties": false,
+      "description": "A limit on how two parameters stand to each other, listed in ``FitGraph.relations``.\n\nWith the kind ``\"gap\"`` the limits hold for the difference, with ``\"ratio\"`` for the ratio:\n\n$$\\min \\leq p - r \\leq \\max \\qquad \\min \\leq p / r \\leq \\max$$\n\nwhere $p$ is ``parameter`` and $r$ is ``reference``. An order is a gap of at least 0. It\ngives two equal peaks fixed names, so that the first centre is the lower one in every result\n([`ordered`][spectrafit_core.Relation.ordered]).\n\nEvery step of a fit keeps the limits, and so do the bounds of both parameters. A solver\nfits the gap or the ratio in place of one of the two; results, ``params_history``\nand [`describe`][spectrafit_core.describe] speak of the two parameters\nall the same. Only ``FitResult.condition_number`` and\n``FitResult.gradient_norm_history`` are those of the variables the solver used.\n\nAttributes:\n    kind (Literal[\"gap\", \"ratio\"]): What is limited.\n    parameter (str): ``\"node_id.param_name\"``, or the name of a shared parameter.\n    reference (str): The parameter it is compared with, named the same way.\n    min (float): The lower limit, 0 by default. ``-inf`` for none (a gap only), ``null`` in JSON.\n    max (float): The upper limit, ``inf`` (none) by default, ``null`` in JSON.\n\nNote:\n    Relations between more than two parameters form a chain or a tree. Refused are, before\n    any curve is calculated: a parameter that does not exist, an order that contradicts itself\n    (``a < b`` and ``b < a``), two relations between the same parameters, limits\n    that leave no value, and a relation that no solver could keep together with the bounds of both\n    parameters. The message names what to leave out. A fixed gap or ratio is a tie\n    (``Parameter.expr``). ``solver=\"varpro\"`` and ``\"nnls\"`` refuse a graph with relations.\n\n    A start that breaks an order is sorted; any other start outside the limits is\n    moved to the nearest one.\n\nExamples:\n    >>> Relation.ordered(\"a.center\", \"b.center\").model_dump()\n    {'kind': 'gap', 'parameter': 'b.center', 'reference': 'a.center', 'min': 0.0, 'max': inf}\n    >>> Relation.ratio(\"b.amplitude\", \"a.amplitude\", 0.4, 0.6).holds(\n    ...     {\"a.amplitude\": 2.0, \"b.amplitude\": 1.0}\n    ... )\n    True",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/RelationKind"
+        },
+        "parameter": {
+          "title": "Parameter",
+          "type": "string"
+        },
+        "reference": {
+          "title": "Reference",
+          "type": "string"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 0.0,
+          "title": "Min"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max"
+        }
+      },
+      "required": [
+        "kind",
+        "parameter",
+        "reference"
+      ],
+      "title": "Relation",
+      "type": "object"
+    },
+    "RelationKind": {
+      "enum": [
+        "gap",
+        "ratio"
+      ],
+      "type": "string"
     }
   },
   "additionalProperties": false,
-  "description": "A directed acyclic graph specifying the model topology for a fit.\n\nAttributes:\n    schema_version (str): IR schema version string (default ``\"0.1\"``).\n    nodes (list[ModelNodeSpec]): Ordered list of model nodes (each with a\n        unique ``id``).\n    expr_edges (list[ExprEdge]): Optional parameter-constraint edges.\n        Must form a DAG.\n\nNote:\n    The Rust engine parses ``expr_edges`` into a dependency-ordered,\n    cycle-checked plan (``CompiledGraph.tied_plan``) and the LM/TRF solver\n    loop applies that plan per iteration, so calling ``fit()`` with\n    non-empty ``expr_edges`` evaluates the tied parameters during the fit.\n    Per-parameter ``Parameter.expr`` is an equivalent constraint surface:\n    both ``expr_edges`` and ``Parameter.expr`` are validated for cycles and\n    unknown nodes at construction time and evaluated identically at fit-time.",
+  "description": "A directed acyclic graph specifying the model topology for a fit.\n\nAttributes:\n    schema_version (str): IR schema version string (default ``\"0.1\"``, and\n        ``\"0.2\"`` for a graph with ``derived``, ``parameters``,\n        ``operators``, ``relations`` or a ``table``).\n    nodes (list[ModelNodeSpec]): Ordered list of model nodes (each with a\n        unique ``id``).\n    expr_edges (list[ExprEdge]): Optional parameter-constraint edges.\n        Must form a DAG.\n    derived (dict[str, str]): Quantities to calculate from the fitted\n        parameters, by name: ``{\"ratio\": \"a.amplitude / b.amplitude\"}``.\n        An expression has the grammar of a tie and can refer to another\n        derived quantity by its name. They have no part in the fit. Values\n        and standard errors, from the full covariance and through ties, are\n        in [`FitResult.derived`][spectrafit_core.FitResult] under the same\n        names. An unknown name and a cycle are refused at construction.\n    parameters (dict[str, Parameter]): Parameters that several nodes share,\n        by name. A node uses one through ``ModelNodeSpec.shared``. The fit\n        has one value, one Jacobian column and one standard error for it,\n        and the result holds it once, under its name; every other parameter\n        is called ``node_id.param``. A name is an identifier, so it has no\n        dot. An expression refers to a shared parameter through any node that\n        uses it (``\"a.sigma\"``); a tie of the shared parameter itself is its\n        ``expr``. A shared parameter that no node uses is refused.\n    operators (list[Operator]): Convolutions with a resolution function, and\n        backgrounds that follow the peaks, see\n        [`Operator`][spectrafit_core.Operator]. ``FitResult.components`` holds\n        the broadened curve of each node and the curve of each background,\n        and they add up to the best fit.\n    relations (list[Relation]): Limits on the difference or the ratio of two parameters,\n        such as the order of two centres, see [`Relation`][spectrafit_core.Relation].\n\nNote:\n    The Rust engine parses ``expr_edges`` into a dependency-ordered,\n    cycle-checked plan (``CompiledGraph.tied_plan``) and the LM/TRF solver\n    loop applies that plan per iteration, so calling ``fit()`` with\n    non-empty ``expr_edges`` evaluates the tied parameters during the fit.\n    Per-parameter ``Parameter.expr`` is an equivalent constraint surface:\n    both ``expr_edges`` and ``Parameter.expr`` are validated for cycles and\n    unknown nodes at construction time and evaluated identically at fit-time.",
   "properties": {
     "schema_version": {
       "default": "0.1",
@@ -199,6 +440,34 @@
         "$ref": "#/$defs/ExprEdge"
       },
       "title": "Expr Edges",
+      "type": "array"
+    },
+    "derived": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Derived",
+      "type": "object"
+    },
+    "parameters": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Parameter"
+      },
+      "title": "Parameters",
+      "type": "object"
+    },
+    "operators": {
+      "items": {
+        "$ref": "#/$defs/Operator"
+      },
+      "title": "Operators",
+      "type": "array"
+    },
+    "relations": {
+      "items": {
+        "$ref": "#/$defs/Relation"
+      },
+      "title": "Relations",
       "type": "array"
     }
   },

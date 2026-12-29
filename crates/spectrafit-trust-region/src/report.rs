@@ -5,10 +5,16 @@
 //! framework owns these so consumers speak one vocabulary regardless of which
 //! method ran.
 
+use serde::{Deserialize, Serialize};
+use spectrafit_types::IterationRecord;
+
 /// Why the solve stopped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Termination {
-    /// `‖Jᵀr‖_∞ ≤ gtol` — first-order optimality. For a bounded problem the
+    /// First-order optimality: the largest scaled cosine between the residual
+    /// vector and a Jacobian column, `max_i |v_i (Jᵀr)_i| / (‖J_i‖ ‖r‖)`, is at
+    /// most `gtol` (see [`scaled_cosine_optimality`](crate::scaled_cosine_optimality)).
+    /// For a bounded problem the
     /// LM driver also reports it when the projected gradient vanishes: every
     /// component is held at a bound with an outward gradient, or the
     /// active-set projected step is fully clamped by the box (a step that
@@ -20,12 +26,22 @@ pub enum Termination {
     Xtol,
     /// Residuals are (numerically) zero.
     ResidualsZero,
+    /// No step the cost can resolve is left (LM driver); counted as a success.
+    /// Either no trial lowered the cost and the undamped Gauss-Newton decrease
+    /// at the accepted point is within a few `ε · cost`, or, with some
+    /// parameter on a finite bound, a trial with such a predicted reduction
+    /// was rejected where the projected-gradient cosine is within a small
+    /// multiple of `gtol`.
+    ConvergedAtFloor,
     /// Exhausted the residual-evaluation budget.
     MaxEval,
-    /// The trust-region control diverged without an accepted step.
+    /// The trust-region control diverged without an accepted step, and the
+    /// point is not known to be a minimum.
     NoImprovement,
     /// A residual/Jacobian evaluation failed.
     NumericalError,
+    /// The caller ended the run before the solver did.
+    Cancelled,
 }
 
 impl Termination {
@@ -33,7 +49,11 @@ impl Termination {
     pub fn was_successful(&self) -> bool {
         matches!(
             self,
-            Termination::Gtol | Termination::Ftol | Termination::Xtol | Termination::ResidualsZero
+            Termination::Gtol
+                | Termination::Ftol
+                | Termination::Xtol
+                | Termination::ResidualsZero
+                | Termination::ConvergedAtFloor
         )
     }
 }
@@ -88,4 +108,6 @@ pub struct Report {
     /// Empty for solvers that do not track it (only the faer LM driver records
     /// it today; the trust-region / dogleg / newton-cg drivers leave it empty).
     pub params_history: Vec<Vec<f64>>,
+    /// One record per accepted step, from the LM driver only.
+    pub iterations: Vec<IterationRecord>,
 }

@@ -222,7 +222,7 @@ done < .claude/audit/enforcement-errors.jsonl
 ## Troubleshooting
 
 ### "Hook file not found"
-Verify hook exists at `.claude/hooks/<hook-name>.sh` and is executable.
+Verify hook exists at `.claude/hooks/<hook-name>.sh` or `scripts/checks/<hook-name>.sh` and is executable.
 
 ### "Timeout (30s exceeded)"
 Hook took longer than 30 seconds. Either:

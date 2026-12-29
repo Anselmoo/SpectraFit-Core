@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Skewed Gaussian: a Gaussian modulated by an error-function skew factor.
 ///
@@ -28,7 +30,7 @@ impl Model for SkewedGaussian {
     /// ∂f/∂center = A·g · [  dx/σ² · skew − β · erf_d ]   (∂dx/∂c = −1)
     /// ∂f/∂sigma  = A·g · [ dx²/σ³ · skew − β·dx/σ · erf_d ]
     /// ∂f/∂gamma  = A·g · [ dx/(σ√2) · erf_d ]
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let (a, c, sigma, gamma) = (params[0], params[1], params[2], params[3]);
         let sqrt2 = std::f64::consts::SQRT_2;
         let dx = x[0] - c;
@@ -51,13 +53,25 @@ impl Model for SkewedGaussian {
         // ∂f/∂γ: ∂(β·dx)/∂γ = dx/(σ√2)
         let dg = a * g * (dx / (sigma * sqrt2)) * erf_d;
 
-        vec![da, dc, ds, dg]
+        out.set(0, || da);
+        out.set(1, || dc);
+        out.set(2, || ds);
+        out.set(3, || dg);
     }
 
-    #[inline]
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
-        let jac = self.jacobian(x, params);
-        out[..4].copy_from_slice(&jac);
+    /// The error-function edge is `1 + |gamma|` times narrower than the Gaussian. `gamma` is the argument of `erf` at one `sigma`.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma, gamma) = (params[0], params[2].abs(), params[3].abs());
+        vec![size_or(a, 1.0), sigma / (1.0 + gamma), sigma, 1.0]
+    }
+
+    /// The peak is between 1 and 2 times `amplitude` high.
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -73,6 +87,7 @@ impl Model for SkewedGaussian {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     #[test]
@@ -93,10 +108,6 @@ mod tests {
 
     #[test]
     fn jacobian_matches_central_difference_across_regimes() {
-        // Central difference is O(h^2); the old forward-difference pattern
-        // (see fano.rs::jacobian_finite_diff_check) was O(h), i.e. its own
-        // truncation error was the size of the 1e-4 tolerance it asserted
-        // against.
         let m = SkewedGaussian;
         let param_sets = [
             [3.0, 0.0, 1.0, 1.5],   // nominal, positive skew
@@ -104,16 +115,13 @@ mod tests {
             [5.0, -2.0, 3.0, -2.0], // offset centre, wide, negative skew
         ];
         for p in param_sets {
-            for &x in &[-3.0_f64, -0.5, 0.0, p[1], 0.5, 1.0, 7.0] {
-                let j = m.jacobian(&[x], &p);
-                for i in 0..p.len() {
-                    let h = 1e-6 * p[i].abs().max(1.0);
-                    let (mut a, mut b) = (p, p);
-                    a[i] += h;
-                    b[i] -= h;
-                    let fd = (m.eval(&[x], &a) - m.eval(&[x], &b)) / (2.0 * h);
-                    assert_relative_eq!(j[i], fd, epsilon = 1e-7, max_relative = 1e-6);
-                }
+            for &u in &[-3.0_f64, -0.5, 0.0, 0.5, 1.0, 2.0] {
+                let x = p[1] + u * p[2];
+                let errors = difference_errors(&m, &[x], &p);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{p:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }

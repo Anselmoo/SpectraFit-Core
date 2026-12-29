@@ -1,4 +1,4 @@
-"""TDD red-first: Finding #6 — dead model_key in tied grid.
+"""Dead model_key in tied grid.
 
 _TIED_GRID entry at index 2 declares model_key="gaussian" but the
 match arm hardcodes pseudo_voigt. The grid entry must say pseudo_voigt

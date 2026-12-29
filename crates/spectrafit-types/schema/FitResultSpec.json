@@ -1,0 +1,1233 @@
+{
+  "$defs": {
+    "DatasetSliceSpec": {
+      "properties": {
+        "best_fit": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "chi2": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mask": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "n_points": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "n_points_used": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "noise_scale": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "redundancy": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "residuals": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "rss": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "best_fit",
+        "chi2",
+        "n_points",
+        "residuals"
+      ],
+      "title": "DatasetSliceSpec",
+      "type": "object"
+    },
+    "DerivedQuantitySpec": {
+      "properties": {
+        "fold": {
+          "anyOf": [
+            {
+              "enum": [
+                "sigma_zero",
+                "fraction_zero",
+                "fraction_one",
+                "gamma_zero"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fold_distance_se": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stderr": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stderr_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "fit_failed",
+                "no_covariance",
+                "tied_dependency",
+                "at_bound",
+                "near_fold",
+                "no_free_dependency",
+                "non_finite_variance"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "value": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "DerivedQuantitySpec",
+      "type": "object"
+    },
+    "IterationRecord": {
+      "properties": {
+        "cost": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gradient_norm": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lambda": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rejected_trials": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rho": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step_norm": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cost",
+        "gradient_norm",
+        "lambda",
+        "rejected_trials",
+        "rho",
+        "step_norm"
+      ],
+      "title": "IterationRecord",
+      "type": "object"
+    },
+    "OdeSolveSpec": {
+      "properties": {
+        "atol": {
+          "type": "number"
+        },
+        "node": {
+          "type": "string"
+        },
+        "rtol": {
+          "type": "number"
+        },
+        "solver": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "atol",
+        "node",
+        "rtol",
+        "solver"
+      ],
+      "title": "OdeSolveSpec",
+      "type": "object"
+    },
+    "OperatorRunSpec": {
+      "properties": {
+        "dataset": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kernel_points": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operator": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "step": {
+          "type": "number"
+        },
+        "window": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "dataset",
+        "kernel_points",
+        "operator",
+        "path",
+        "step"
+      ],
+      "title": "OperatorRunSpec",
+      "type": "object"
+    },
+    "ParameterResultSpec": {
+      "properties": {
+        "at_bound": {
+          "anyOf": [
+            {
+              "enum": [
+                "lower",
+                "upper"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "expr": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "type": "string"
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stderr": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stderr_method": {
+          "anyOf": [
+            {
+              "enum": [
+                "delta_method_analytic"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stderr_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "at_bound",
+                "tied_no_free_dependency",
+                "tied_source_without_stderr",
+                "tied_non_finite_variance",
+                "relation_active",
+                "not_stationary"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "value": {
+          "type": "number"
+        },
+        "vary": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "vary"
+      ],
+      "title": "ParameterResultSpec",
+      "type": "object"
+    },
+    "RegularisationSpec": {
+      "properties": {
+        "ridge": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ridge"
+      ],
+      "title": "RegularisationSpec",
+      "type": "object"
+    },
+    "RelationResultSpec": {
+      "properties": {
+        "active": {
+          "anyOf": [
+            {
+              "enum": [
+                "lower",
+                "upper"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "enum": [
+            "gap",
+            "ratio"
+          ],
+          "type": "string"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "parameter": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "stderr": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "kind",
+        "parameter",
+        "reference"
+      ],
+      "title": "RelationResultSpec",
+      "type": "object"
+    },
+    "ResultWarningSpec": {
+      "properties": {
+        "kind": {
+          "enum": [
+            "dof_clamped",
+            "parameter_at_bound",
+            "parameter_unidentified",
+            "covariance_ill_conditioned",
+            "parameter_poorly_determined",
+            "noise_scale_uncertain",
+            "relation_active",
+            "noise_ill_conditioned"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "parameters": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "title": "ResultWarningSpec",
+      "type": "object"
+    },
+    "RngRecordSpec": {
+      "properties": {
+        "algorithm": {
+          "enum": [
+            "lcg64_mmix_v1"
+          ],
+          "type": "string"
+        },
+        "draws": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seed_drawn": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "algorithm",
+        "draws",
+        "seed",
+        "seed_drawn"
+      ],
+      "title": "RngRecordSpec",
+      "type": "object"
+    },
+    "SearchMinimumSpec": {
+      "properties": {
+        "chi2": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parameters": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "chi2",
+        "parameters"
+      ],
+      "title": "SearchMinimumSpec",
+      "type": "object"
+    },
+    "StationaritySpec": {
+      "properties": {
+        "gn_decrease_rel": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stationary": {
+          "type": "boolean"
+        },
+        "tolerance": {
+          "type": "number"
+        },
+        "zero_residual": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stationary",
+        "tolerance",
+        "zero_residual"
+      ],
+      "title": "StationaritySpec",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "aic": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "bandwidth": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "best_fit": {
+      "items": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "type": "array"
+    },
+    "bic": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "chi2": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "components": {
+      "additionalProperties": {
+        "items": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": "array"
+      },
+      "type": "object"
+    },
+    "condition_number": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "cost_history": {
+      "default": [],
+      "items": {
+        "type": "number"
+      },
+      "type": "array"
+    },
+    "covariance": {
+      "anyOf": [
+        {
+          "items": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "covariance_param_order": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "dataset_slices": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/DatasetSliceSpec"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "derived": {
+      "additionalProperties": {
+        "$ref": "#/$defs/DerivedQuantitySpec"
+      },
+      "default": {},
+      "type": "object"
+    },
+    "derived_fold_margin_se": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "diagnostics_unavailable": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "dof": {
+      "type": "integer"
+    },
+    "global_algorithm": {
+      "anyOf": [
+        {
+          "enum": [
+            "de/rand/1/bin",
+            "de/rand/1/bin;generational"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "gradient_norm_history": {
+      "default": [],
+      "items": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "type": "array"
+    },
+    "init_fit": {
+      "items": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "type": "array"
+    },
+    "iterations": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/IterationRecord"
+      },
+      "type": "array"
+    },
+    "jacobian": {
+      "anyOf": [
+        {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "kappa_lower_bound": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "leverage": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "mask": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "boolean"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "message": {
+      "type": "string"
+    },
+    "minima": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SearchMinimumSpec"
+      },
+      "type": "array"
+    },
+    "n_de_generations": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "n_func_evals": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "n_iter": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "n_jac_evals": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "n_points": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "n_points_used": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "noise_model": {
+      "anyOf": [
+        {
+          "enum": [
+            "known_sigma",
+            "scale_from_residuals",
+            "partial_sigma",
+            "partial_sigma_scaled",
+            "scale_per_dataset",
+            "poisson",
+            "banded"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "numerical_rank": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "ode_solves": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/OdeSolveSpec"
+      },
+      "type": "array"
+    },
+    "operators": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/OperatorRunSpec"
+      },
+      "type": "array"
+    },
+    "parameters": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ParameterResultSpec"
+      },
+      "type": "object"
+    },
+    "params_history": {
+      "default": [],
+      "items": {
+        "items": {
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "type": "array"
+    },
+    "r_squared": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reduced_chi2": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "regularisation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RegularisationSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "relations": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/RelationResultSpec"
+      },
+      "type": "array"
+    },
+    "residual_variance": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "residuals": {
+      "items": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "type": "array"
+    },
+    "rng": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RngRecordSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "rss": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "schema_version": {
+      "type": "string"
+    },
+    "shared_parameters": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "default": {},
+      "type": "object"
+    },
+    "stationarity": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/StationaritySpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "success": {
+      "type": "boolean"
+    },
+    "termination": {
+      "anyOf": [
+        {
+          "enum": [
+            "converged_gtol",
+            "converged_ftol",
+            "converged_xtol",
+            "residuals_zero",
+            "converged_at_floor",
+            "budget_exhausted",
+            "not_converged",
+            "numerical_error",
+            "no_improvement",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "warnings": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ResultWarningSpec"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "aic",
+    "best_fit",
+    "bic",
+    "chi2",
+    "components",
+    "dof",
+    "init_fit",
+    "message",
+    "n_iter",
+    "parameters",
+    "r_squared",
+    "reduced_chi2",
+    "residuals",
+    "schema_version",
+    "success"
+  ],
+  "title": "FitResultSpec",
+  "type": "object"
+}

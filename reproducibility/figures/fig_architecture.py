@@ -52,8 +52,7 @@ detachment, leaving the 11 arrows on the canvas. The line at the foot of the
 workspace states all three numbers, computed from the manifests each run.
 
 Variable projection is labelled as adopted, not implemented here: its crate
-wraps the third-party `varpro` crate, which links LAPACK (Apple Accelerate on
-macOS, Netlib elsewhere). Without that word the four family boxes read as four
+wraps the third-party `varpro` crate. Without that word the four family boxes read as four
 things this project wrote, and one of them is not. The other third-party edges
 — `faer` under every trust-region family, `nalgebra`, `pyo3` — are not drawn,
 because every crate in the workspace has one and a mark carried by every box

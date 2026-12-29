@@ -222,17 +222,22 @@ def test_optimistix_rejects_unequal_step_and_residual_tests() -> None:
 # ---------------------------------------------------------------- default mode: the base call, exactly
 #
 # In the default mode each adapter makes exactly the library call of the base code
-# (34cf94d6): the same function, the same positional arguments and the same keyword
+# before the change: the same function, the same positional arguments and the same keyword
 # arguments, no tolerance keyword. These pins hold on every host; they are the
 # CPU-independent half of "default mode is bit-identical to the base".
 
 
-@pytest.mark.parametrize(("solver_hint", "max_iterations"), [("lm", 2000), ("global", 500)])
+@pytest.mark.parametrize(
+    ("solver_hint", "max_iterations", "seed"),
+    [("lm", 2000, None), ("global", 500, 42)],
+)
 def test_spectrafit_default_mode_calls_fit_fast_with_the_base_options(
     monkeypatch: pytest.MonkeyPatch,
     solver_hint: str,
     max_iterations: int,
+    seed: int | None,
 ) -> None:
+    """The base call, plus ``seed=42`` for global: the seed the base used implicitly."""
     import spectrafit_core
     from oracles.backends._spectrafit import SpectraFitBackend
 
@@ -249,8 +254,13 @@ def test_spectrafit_default_mode_calls_fit_fast_with_the_base_options(
     assert args[0] is graph
     assert args[1] is data
     assert args[2] is options
-    assert options.model_fields_set == {"solver", "max_iterations"}
-    assert (options.solver, options.max_iterations) == (solver_hint, max_iterations)
+    expected_fields = {"solver", "max_iterations"} | ({"seed"} if seed is not None else set())
+    assert options.model_fields_set == expected_fields
+    assert (options.solver, options.max_iterations, options.seed) == (
+        solver_hint,
+        max_iterations,
+        seed,
+    )
 
 
 def test_lmfit_default_mode_calls_leastsq_exactly_as_the_base(

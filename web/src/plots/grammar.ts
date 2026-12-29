@@ -8,7 +8,7 @@
  * axes are gridded uniformly. The per-plot marks stay bespoke; only the axis
  * grammar is centralized here.
  *
- * Academic axis law (Track 2, Dye voice — one law, all charts):
+ * Academic axis law (one law, all charts):
  *   • log scale, ≥2 decades → decade-aligned bounds (floor/ceil on log10).
  *   • log scale, <2 decades → 1-2-5-10 ladder (≤2× dead space guaranteed).
  *   • linear scale           → nice-step rounding hugging the data.
@@ -21,7 +21,7 @@ import type { ScaleOptions } from "@observablehq/plot";
 import type { AxisSpec, PlotSpec } from "./spec";
 
 // ---------------------------------------------------------------------------
-// Academic axis law helpers (Track 2)
+// Academic axis law helpers
 // ---------------------------------------------------------------------------
 
 /** Smallest positive value we'll allow as a log-axis lower bound. */

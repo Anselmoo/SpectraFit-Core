@@ -1,4 +1,4 @@
-"""Unit tests for :func:`oracles.metrics.pulls_from_mc` and ``_iter_valid_pulls``.
+"""Unit tests for :func:`oracles.metrics.pulls_from_mc` and ``iter_valid_pulls``.
 
 The function maps a list of MC fit estimates + stderrs + truth into an
 :class:`Uncertainty` object: pulls list, coverage (fraction within 1σ), and the
@@ -12,7 +12,7 @@ import math
 
 import pytest
 from oracles.bench_contract import Uncertainty
-from oracles.metrics import _iter_valid_pulls, pulls_from_mc
+from oracles.metrics import iter_valid_pulls, pulls_from_mc
 
 
 def test_happy_path_pulls_and_coverage() -> None:
@@ -95,7 +95,7 @@ def test_skips_missing_estimate_keys() -> None:
 def test_empty_inputs_returns_none_coverage() -> None:
     """Empty estimates/stderrs → pulls=[0.0], coverage=None (σ-absent), sigma=[0.0].
 
-    Previously this returned coverage=0.0 (EF-PY-06 bug). An empty MC run has no
+    Previously this returned coverage=0.0. An empty MC run has no
     valid σ, so coverage is typed-missing (None) to distinguish it from a genuine
     "0% within 1σ" failure.
     """
@@ -132,7 +132,7 @@ def test_iter_valid_pulls_yields_only_valid_tuples() -> None:
         {"a": -1.0, "b": 0.5},  # a skipped (non-positive), b valid
     ]
 
-    out = list(_iter_valid_pulls(estimates, stderrs, true_params))
+    out = list(iter_valid_pulls(estimates, stderrs, true_params))
 
     # Sample 1: only ("a", 0.5, 1.0). Sample 2: only ("b", 0.5, 1.0).
     assert len(out) == 2

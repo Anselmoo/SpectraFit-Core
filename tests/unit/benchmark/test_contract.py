@@ -106,7 +106,7 @@ def test_report_carries_default_panels_after_engine_attachment() -> None:
 
     The ``inspect.getsource`` assertion below is a SOURCE-TEXT sentinel, not a
     behavioural check (a real ``build_report`` call costs a fit); the
-    behavioural proof lives in the engine injection test / Plan D D12 round-trip.
+    behavioural proof lives in the engine injection test and the round-trip test.
     """
     from oracles.engine import build_report as engine_build_report
     from oracles.panels import DEFAULT_PANELS
@@ -134,7 +134,7 @@ def test_panelspec_rejects_unknown_chart_kind() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Task 4.3: NestedAdequacy contract round-trip tests
+# NestedAdequacy contract round-trip tests
 # ---------------------------------------------------------------------------
 
 
@@ -255,7 +255,7 @@ def test_featured_nested_adequacy_populates_when_present() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Task 5.3: CalibrationResult + SpeedInferenceResult contract round-trip tests
+# CalibrationResult + SpeedInferenceResult contract round-trip tests
 # ---------------------------------------------------------------------------
 
 

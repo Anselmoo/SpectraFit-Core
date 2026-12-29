@@ -11,6 +11,8 @@
 use faer::{Mat, MatMut};
 use spectrafit_types::CoreError;
 
+use crate::normal::{ArrowMatrix, NormalEquations};
+
 /// A weighted nonlinear least-squares problem driven by the trust-region core.
 ///
 /// Conventions:
@@ -41,13 +43,81 @@ pub trait TrustRegionProblem {
     /// [`params`](Self::params) may differ from `p`.
     fn set_params(&mut self, p: &[f64]);
 
+    /// The installed point, in numbers from which [`restore`](Self::restore) installs it again bit
+    /// for bit. The default is [`params`](Self::params); a problem overrides both when it holds
+    /// more than that, such as physical values beside scaled ones.
+    fn checkpoint(&self) -> Vec<f64> {
+        self.params()
+    }
+
+    /// Install a [`checkpoint`](Self::checkpoint) of this problem.
+    ///
+    /// # Errors
+    /// [`CoreError::Solver`] for one of another length.
+    fn restore(&mut self, point: &[f64]) -> Result<(), CoreError> {
+        if point.len() != self.n_params() {
+            return Err(CoreError::Solver(
+                "the saved point has another length".into(),
+            ));
+        }
+        self.set_params(point);
+        Ok(())
+    }
+
     /// Write the weighted residual vector `r` (shape `m × 1`) for the current
     /// parameters into `r`.
     fn residuals_into(&mut self, r: MatMut<'_, f64>) -> Result<(), CoreError>;
 
+    /// [`residuals_into`](Self::residuals_into) for an auxiliary point that
+    /// is not a trial step (the geodesic curvature probe of the LM driver):
+    /// the driver neither accepts nor rejects it, and an error only skips
+    /// what the probe was for. The default is `residuals_into`; an implementor
+    /// that keeps a record of its trial points overrides this to leave that
+    /// record untouched.
+    ///
+    /// # Errors
+    /// As [`residuals_into`](Self::residuals_into).
+    fn probe_residuals_into(&mut self, r: MatMut<'_, f64>) -> Result<(), CoreError> {
+        self.residuals_into(r)
+    }
+
     /// Write the weighted Jacobian `J` (shape `m × p`) for the current
     /// parameters into `jac`.
     fn jacobian_into(&mut self, jac: MatMut<'_, f64>) -> Result<(), CoreError>;
+
+    /// `JᵀJ`, `Jᵀr` and the column norms at the installed point, for a driver that takes its step from them
+    /// and never asks for `J`. `residuals` is the `m × 1` residual there.
+    ///
+    /// The default forms `J`. A problem with too many rows for that overrides it and sums over parts of the
+    /// rows.
+    ///
+    /// # Errors
+    /// As [`jacobian_into`](Self::jacobian_into).
+    fn normal_equations(&mut self, residuals: &Mat<f64>) -> Result<NormalEquations, CoreError> {
+        let mut jac = Mat::zeros(self.n_residuals(), self.n_params());
+        self.jacobian_into(jac.as_mut())?;
+        Ok(NormalEquations {
+            matrix: ArrowMatrix::without_groups(jac.transpose() * &jac),
+            gradient: jac.transpose() * residuals,
+            column_norms: jac.col_iter().map(|c| c.norm_l2()).collect(),
+        })
+    }
+
+    /// A matrix `T` of `p + 1` columns with `TᵀT = [J r]ᵀ[J r]` at the installed point: what an orthogonal
+    /// factorisation leaves of the rows. It answers every question about the rank of `J` and the part of `r`
+    /// in its range, which `JᵀJ` cannot: its condition number is the square of that of `J`.
+    ///
+    /// The default is `[J r]` itself.
+    ///
+    /// # Errors
+    /// As [`jacobian_into`](Self::jacobian_into).
+    fn compressed_rows(&mut self, residuals: &Mat<f64>) -> Result<Mat<f64>, CoreError> {
+        let (m, p) = (self.n_residuals(), self.n_params());
+        let mut rows = Mat::zeros(m, p + 1);
+        self.jacobian_into(rows.as_mut().subcols_mut(0, p))?;
+        rows.col_mut(p).copy_from(residuals.col(0));
+        Ok(rows)
+    }
 
     /// Apply the weighted Jacobian as a linear operator: write `out = J·v`
     /// (length `m`) for the current parameters, where `v` has length `p`.

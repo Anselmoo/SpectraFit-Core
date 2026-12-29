@@ -1,6 +1,6 @@
 ---
 icon: lucide/rocket
-description: Checklist for cutting a release -- the one-time environment and trusted-publisher setup, a workflow_dispatch build dry run, a release-candidate rehearsal through TestPyPI, and the final tag through PyPI and the GitHub Release -> Zenodo DOI mint.
+description: Checklist for cutting a release -- the one-time setup of environments and trusted publishers, the version bump, the check of the packed files, the tag on GitLab and then on GitHub, the approval for PyPI, and the Zenodo DOI of a final version.
 tags:
   - Governance
   - CI
@@ -8,54 +8,140 @@ tags:
 
 # Cutting a release
 
-This page is the checklist for cutting a release of `Anselmoo/SpectraFit-Core`
--- from the one-time environment and trusted-publisher setup, through a
-release-candidate rehearsal that only reaches TestPyPI, to the final tag that
-reaches PyPI and mints a Zenodo DOI. It covers the mechanics of getting from a
-tagged commit to a published, archived release -- not the version-bump policy
-itself, which is covered in [`pyproject.toml`, explained](project-configuration.md#versioning-rrt).
+This page is the checklist for a release of `spectrafit-core`, in the order in
+which a maintainer does it. An alpha, a beta, a release candidate and a final
+version all go the same way: from the tag to TestPyPI, and after an approval to
+PyPI. Only a final version gets a Zenodo DOI. Which kind of version to choose is
+covered in [`pyproject.toml`, explained](project-configuration.md#versioning-rrt).
+
+In short:
+
+1. Bump the version on `develop` and merge `develop` into `main`.
+2. Look at the checks of the packed files.
+3. Wait until the sync has brought the merge commit to GitHub, then tag it on GitLab.
+4. Tag the matching commit on GitHub. This starts the release.
+5. Approve the upload to PyPI.
+6. Name the next pre-release in `pyproject.toml`.
 
 ## Prerequisites (once)
 
-Set these up once, before the first release candidate is tagged. None of them
-are per-release steps.
+**All of this has to exist before the first tag.** GitHub creates a missing
+environment by itself when a workflow names it, and that environment has no
+reviewer. The job `pypi-guard` asks GitHub for the setting and stops the run when
+`pypi` has no required reviewer. It cannot see whether the reviewer is the right one.
 
-1. **Two GitHub deployment environments** on `Anselmoo/SpectraFit-Core`
+1. **Three GitHub deployment environments** on `Anselmoo/SpectraFit-Core`
    (*Settings > Environments*):
-   - **`testpypi`** -- no required reviewers, so a release-candidate tag can
-     publish to TestPyPI without a manual approval.
-   - **`pypi`** -- one required reviewer (`Anselmoo`), plus a deployment
-     protection rule restricting it to tags matching `v*`. A tag push
-     reaches PyPI only after that reviewer approves the `pypi` environment's
-     deployment.
-2. **Pending trusted publishers on TestPyPI and PyPI**, one each, configured
-   with:
-   - PyPI/TestPyPI project name: `spectrafit-core`
-   - Owner: `Anselmoo`
-   - Repository: `SpectraFit-Core`
-   - Workflow: `release.yml`
-   - Environment: `testpypi` (for the TestPyPI publisher) / `pypi` (for the
-     PyPI publisher)
+    - **`testpypi-dev`** -- no reviewer, limited to the branch `main`.
+    - **`testpypi`** -- no reviewer, limited to tags matching `v*`.
+    - **`pypi`** -- one required reviewer (`Anselmoo`), limited to tags matching
+      `v*`.
+2. **Trusted publishers** for the project `spectrafit-core`, owner `Anselmoo`,
+   repository `SpectraFit-Core`:
 
-   OIDC trusted publishing needs no stored token on either side -- each
-   publisher checks the workflow's `id-token: write` permission against the
-   repo, workflow and environment above, not a secret.
-3. **Enable Zenodo's GitHub integration** before the first *final* tag: sign
+    | Index | Workflow | Environment |
+    | --- | --- | --- |
+    | TestPyPI | `testpypi-dev.yml` | `testpypi-dev` |
+    | TestPyPI | `release.yml` | `testpypi` |
+    | PyPI | `release.yml` | `pypi` |
+
+    No token is stored anywhere. Each publisher accepts only its own workflow
+    file in its own environment.
+3. **A rule for the release tags** (*Settings > Rules > Rulesets*, a tag ruleset for
+   `v*`): *Restrict updates* and *Restrict deletions*, with an empty bypass list. A
+   tag that was pushed cannot be moved or removed then. The run checks it once more:
+   each upload and the GitHub Release stop if the tag no longer names the commit that
+   was built. But without the rule a tag can still be moved after the release.
+4. **The deploy key of the mirror** on the machine of the maintainer who sets the
+   tags. It is the only access to GitHub that the steps below need.
+5. **Enable Zenodo's GitHub integration** before the first *final* tag: sign
    in at [zenodo.org](https://zenodo.org) with the GitHub account that owns
    the mirror, open the GitHub integration page, and flip the toggle for
    `Anselmoo/SpectraFit-Core` to on. Zenodo then watches the repository for
    new, non-prerelease GitHub Releases; nothing further needs to be done
-   there. This does not need to be done before the release-candidate
-   rehearsal below -- a release candidate is published as a GitHub
-   prerelease, which Zenodo's integration does not archive -- but it must be
-   on before the first tag meant to actually mint a DOI.
+   there. A pre-release does not need it, because Zenodo
+   does not archive a GitHub prerelease.
 
-## Step 1 -- build dry run
+## Development versions
 
-Before touching any version number, confirm the build side of `release.yml`
-works on its own: trigger it via `workflow_dispatch` (the Actions tab, or
-`gh workflow run release.yml`) for a build-and-SBOM-only run -- no tag, no
-upload. This exercises the `build` and `sbom/attest` jobs (see [job
+A push to `main` on GitHub that comes from the sync starts the upload of a
+development version to TestPyPI, for example `0.2.0a1.dev20270104120000`
+(`.github/workflows/testpypi-dev.yml`). Work that was merged on GitHub uploads
+nothing, and when several pushes follow each other quickly, GitHub may run only the
+last one. The number in front of `.dev` is
+`next_prerelease` under `[tool.spectrafit]` in `pyproject.toml`. It is always the
+**next** pre-release, because `0.2.0a1.dev...` sorts before `0.2.0a1`. The
+workflow refuses to upload when that version is tagged already, or when it leaves
+out a number (`0.2.0a3` directly after `0.2.0a1`).
+
+A development version never goes to PyPI. `release.yml` reads the version from
+the metadata of every file and refuses anything but a final version, an alpha, a
+beta or a release candidate.
+
+## Step 1 -- bump the version
+
+1. Run `rrt bump` with the version in semver spelling. One bump updates the
+   metadata of all packages and the changelog:
+
+    | In the source files | In the packages and on the index | Tag |
+    | --- | --- | --- |
+    | `0.2.0-alpha.1` | `0.2.0a1` | `v0.2.0a1` |
+    | `0.2.0-beta.1` | `0.2.0b1` | `v0.2.0b1` |
+    | `0.2.0-rc.1` | `0.2.0rc1` | `v0.2.0rc1` |
+    | `0.2.0` | `0.2.0` | `v0.2.0` |
+
+    The command also runs `uv lock -U`, which upgrades every locked dependency. To
+    leave them as they are, add `--no-update` and run `cargo update --workspace`
+    and `uv lock` afterwards.
+
+    It creates the branch `release/v<version>` from the present commit, for example
+    `release/v0.2.0-alpha.1`, and commits the bump there. So start from an
+    up-to-date `develop`. Everything below goes onto that branch.
+2. **For a final version**, set `date-released` in `CITATION.cff` and
+   `datePublished` in `codemeta.json` to the day of the tag, and use the same day
+   in the changelog. If the tag slips to a later day, move all three dates first.
+3. Change the sentences on the status in `README.md`, `LIMITATIONS.md`,
+   `docs/index.md` and `docs/getting-started/installation.md` by hand. For a
+   pre-release they name the stable version too. `tests/meta/test_status_texts.py`
+   fails until they fit. Then run
+   `tests/integration/benchmark/test_tolerance_default_golden.py` on the machine
+   that its reference names. If only the version differs, name the new one under
+   `versions` in `fixtures/tolerance_default_golden.json`.
+4. Regenerate what names the version:
+
+    ```bash
+    uv run poe fair bundle
+    uv run --no-sync python scripts/fair.py checksums
+    ```
+
+    Then commit what changed, together with the lock files and dates from above.
+
+5. Run `rrt release check`. It confirms that every file has the same version.
+6. Open a merge request of that branch into `develop`. After it is merged, open one from
+   `develop` into `main`. Its job `guard:backport` is red while work from GitHub
+   is still missing on `develop`; bring that back first with the job
+   `backport:github`.
+
+    Before that second merge request, the maintainer approves every new or changed
+    file that will be published. The approvals stand in `PUBLISH_FILES.txt`, and
+    that file has to be committed and merged into `develop` as well. The sync takes
+    the list from `main` and refuses a file that is not approved there.
+
+## Step 2 -- build dry run
+
+Start `release.yml` by hand on `main` of GitHub (the Actions tab, or
+`gh workflow run release.yml`). A start by hand never uploads, also not when it is
+started on a tag; it builds and compares the packages for all systems.
+
+**This run has to be green before the tag:**
+
+- of the first release that goes this way, and
+- of the first release after any change of a runner, of the build workflow or one of
+  its actions, or of maturin.
+
+Without it a first fault shows only when the tag is set, and the number is used up.
+
+This exercises the `build`, `compare` and `sbom` jobs (see [job
 graph](#job-graph) below) without moving any version target or publishing
 anywhere, and is safe to re-run as often as needed while iterating on the
 workflow itself.
@@ -65,145 +151,139 @@ Most of this is already covered before you get here: the build lives in
 `wheel-smoke.yml` runs the same build on every PR and `main` push that
 touches the wheel (`crates/`, `python/spectrafit_core/`, `Cargo.*`,
 `pyproject.toml`). It installs each wheel where the repository cannot help
-it -- the manylinux wheels in bare `python:3.13-slim`/`python:3.14-slim`
-containers, the macOS and Windows wheels in a fresh virtual environment
-outside the checkout (plus a `lipo -archs` check that the universal2 wheel
-carries both architectures) -- and runs the README quick start. A green
+it -- the manylinux wheels (x86_64 and aarch64) in bare
+`python:3.13-slim`/`python:3.14-slim` containers, the macOS arm64 and Windows
+wheels in a fresh virtual environment outside the checkout -- and runs the
+README quick start. The Intel macOS wheel is not installed there; only the
+architecture of its binary is checked. Each platform has one abi3 wheel, which serves CPython
+3.13 and later. A green
 `wheel-smoke` on the commit you tag means the wheels themselves were
 installed and exercised, not just a `maturin develop` build.
 
-## Step 2 -- release-candidate rehearsal
+## Step 3 -- look at the packed files
 
-Rehearse the full tag-to-publish path on a release candidate before cutting
-the real thing:
+GitHub builds the packages, but the settings of the check for private content are
+only on GitLab. So look at both of these before you tag:
 
-1. **Bump the version first** with `rrt bump` to the release-candidate
-   version, spelled semver-style (`X.Y.Z-rc.N`, e.g. `0.1.0-rc.1`) per the
-   semver rule in [Versioning (`rrt`)](project-configuration.md#the-canonical-version-must-be-semver-parseable)
-   -- one bump updates every tracked version target. The build backend
-   normalises that spelling to PEP 440 in the wheel and sdist metadata
-   (`0.1.0-rc.1` becomes `0.1.0rc1`), which is the version the tag must
-   name.
-2. Open an MR on GitLab, get it reviewed, and merge it to `main`.
-3. **Wait for the GitLab -> GitHub sync** (`publish:github` in
-   `.gitlab/70-publish.yml`) to land the merge commit on GitHub `main` -- see
-   [GitHub mirror workflow](github-mirror-workflow.md#mechanism-1-the-anonymous-fast-forward-sync-gitlab-github).
-4. **Find the commit to tag**: the commit on GitHub `main` whose message
-   carries a `GitLab-Commit: <sha>` trailer equal to the GitLab merge
-   commit's SHA (`git log --grep='^GitLab-Commit:' -1 github/main` to find
-   it, `git log -1 --format=%B <candidate-sha>` to confirm a specific one).
-5. **Only then tag it `vX.Y.ZrcN`** (e.g. `v0.1.0rc1`, the canonical PEP 440
-   spelling) on GitHub at that commit, and tag the *same name* on GitLab at
-   the `<sha>` from its trailer -- both remotes end up with an identical tag
-   name pointing at the two mirrors' respective copies of the same content.
-   Nothing mirrors tags in either direction, so both are set by hand:
+- **`check:sdist`** runs in the merge request into `main`, on `main` and on the
+  tag. It packs the source distribution and checks every file in it.
+- **`testpypi:mirror`** is started by hand in a pipeline of `develop`. That pipeline needs
+  two variables:
+    - `MIRROR_VERSION`, the development version that belongs to this state;
+    - `MIRROR_SHA256`, the `<sha256>  <file name>` lines of its files. They stand in the job
+      summary of the run of `testpypi-dev.yml` that uploaded it, under *SHA256SUMS*. For
+      a released version, `release.yml` writes them into its summary as well.
 
-   ```bash
-   TAG=v0.1.0; MSG="spectrafit-core 0.1.0"
-   git fetch gitlab main
-   git fetch https://github.com/Anselmoo/SpectraFit-Core.git +main:refs/remotes/github/main
-   GH=$(git rev-parse github/main)   # the sync commit that landed the release MR
-   GL=$(git log -1 --format='%(trailers:key=GitLab-Commit,valueonly,separator=)' "$GH")
-   git rev-parse "$GL" && git merge-base --is-ancestor "$GL" gitlab/main   # the trailer names a GitLab main commit
+  Without `MIRROR_SHA256` the job stops. It
+  fetches the wheels and the source distribution from TestPyPI, compares their
+  SHA-256 values, and runs the same check on them. It copies them to the package
+  registry of GitLab only if there is no finding.
 
-   # GitHub: annotated tag with the anonymous bot as tagger, pushed with the deploy key
-   git -c user.name="spectrafit-core-sync[bot]" \
-       -c user.email="334580965+spectrafit-core-sync[bot]@users.noreply.github.com" \
-       tag -a "$TAG-github" -m "$MSG" "$GH"
-   GIT_SSH_COMMAND="ssh -i ~/.ssh/spectrafit_gitlab_sync -o IdentitiesOnly=yes" \
-       git push git@github.com:Anselmoo/SpectraFit-Core.git "refs/tags/$TAG-github:refs/tags/$TAG"
-   git tag -d "$TAG-github"
+GitHub needs no private setting for its own check. The job `compare` of both upload
+workflows refuses a package with a file that the released commit does not explain,
+see the [job graph](#job-graph). The same comparison runs on GitLab for the wheel of
+every push to `develop`, and for the source distribution in `check:sdist`.
 
-   # GitLab: the same tag name and message on the trailer SHA
-   git tag -a "$TAG" -m "$MSG" "$GL"
-   git push gitlab "refs/tags/$TAG"
-   ```
+A finding is fixed in the source, on `develop`. It is not possible to repair it
+after the upload: PyPI never accepts a second file of the same name.
 
-   The GitHub tag carries the bot as tagger because every commit on the
-   mirror is anonymous; a tag with a personal tagger would be the one place
-   a name and e-mail appear. The local `-github` helper name only keeps the
-   two annotated tags apart in one clone.
+## Step 4 -- tag on GitLab, then on GitHub
 
-The order matters, and `release.yml` enforces it: its `version-guard` job
-reads the version out of every built wheel's `METADATA` and the sdist's
-`PKG-INFO` (never the file names) and fails the run unless all of them equal
-the tag without its leading `v`. A tag pushed before the bump -- or spelled
-`v0.1.0-rc.1` instead of `v0.1.0rc1` -- therefore stops the run before any
-upload job starts; nothing reaches TestPyPI, PyPI or a GitHub Release.
+Nothing carries tags from one side to the other. The commits on the two sides
+have different hashes, and the tag on GitLab says which state is meant, so it is
+set first. But set no tag before both of these hold:
 
-Pushing the GitHub tag runs `release.yml`. For a release-candidate tag,
-expect:
+1. **The sync has brought this commit to `main` on GitHub.** It runs only if
+   `PUBLISH_HOLD.md` is gone, `PUBLISH_GITHUB` is `true`, and every published file is
+   approved with its present content (step 1). If it refuses, the repair is another
+   commit, and a tag that was set too early stays on the wrong one.
+2. **The start by hand on that commit is green**, when step 2 asks for it.
 
-- `build` and `sbom` run, same as the dry run; `version-guard` confirms
-  every artifact carries the tagged version and reports it as a
-  pre-release; `attest` follows it.
-- `publish-testpypi` uploads to TestPyPI through the `testpypi`
-  environment's trusted publisher -- no reviewer gate.
-- `verify-testpypi` installs the just-published package from TestPyPI on
-  Linux, macOS and Windows and smoke-tests it on all three.
-- `publish-pypi` does **not** run -- a release-candidate tag never reaches
-  the `pypi` environment.
-- `github-release` runs right after `verify-testpypi` passes, and creates
-  the GitHub Release as a **prerelease**. A prerelease is not what Zenodo's
-  integration archives, which is deliberate: a release candidate never mints
-  a DOI.
+```bash
+# 0. Is the commit on GitHub? The last command prints one line if it is.
+git fetch gitlab main
+git fetch https://github.com/Anselmoo/SpectraFit-Core.git +main:refs/remotes/github/main
+git log --first-parent --format=%B github/main | grep -x "GitLab-Commit: $(git rev-parse gitlab/main)"
+```
 
-If any of that doesn't hold -- a PyPI upload from an rc tag, a non-prerelease
-GitHub Release, a `verify-testpypi` that didn't actually exercise the
-TestPyPI upload on all three OSes -- stop and fix `release.yml` before
-attempting a final release.
+Go on only if it printed that line:
 
-## Step 3 -- final release
+```bash
+TAG=v0.2.0a1; MSG="spectrafit-core 0.2.0a1"
 
-Once the rehearsal above is clean, cut the real release:
+# 1. GitLab: the merge commit on main
+git checkout --detach gitlab/main
+python3 scripts/release_check.py tag "$TAG" --main gitlab/main
+git tag -a "$TAG" -m "$MSG"
+git push gitlab "refs/tags/$TAG"
+```
 
-1. **Bump the version** with `rrt bump` to the final version `X.Y.Z` (no
-   pre-release suffix).
-2. **Set `date-released` in `CITATION.cff`** (and `datePublished` in
-   `codemeta.json`) to the day the tag will be cut, and promote the changelog
-   to `[X.Y.Z] - <that day>`. If the tag slips to a later day, move all three
-   dates before tagging: a harvested citation must not claim a release date
-   the tag doesn't have.
-3. **Regenerate the FAIR bundle and checksums**, since `datePublished` in the
-   bundle reads `CITATION.cff`'s `date-released`:
+Wait until the pipeline of the tag is green.
 
-   ```bash
-   uv run poe fair bundle
-   uv run --no-sync python scripts/fair.py checksums
-   ```
+```bash
+# 2. GitHub: the commit of the sync that names the tagged commit
+git fetch https://github.com/Anselmoo/SpectraFit-Core.git +main:refs/remotes/github/main
+GH=$(python3 scripts/release_check.py mirror "$TAG" --github github/main) && echo "$GH"
+```
 
-4. **Run the `rrt` release flow** (`rrt_release_check` / `rrt_doctor` via the
-   `rrt` MCP tools, or the equivalent CLI) to confirm every version target --
-   `pyproject.toml`, `Cargo.toml`, `CITATION.cff`, `codemeta.json`,
-   `web/package.json`, the five status strings -- agrees, and that
-   `date-released` and the regenerated FAIR bundle are consistent, before
-   the tag is cut.
-5. Open the MR, merge, wait for the sync, find the sync commit and tag it --
-   the same mechanism as [step 2](#step-2-release-candidate-rehearsal) above,
-   this time tagging `vX.Y.Z` (no `rc` suffix) on both GitHub and GitLab at
-   their matching commits.
+The last command only reads. It prints nothing and fails if the sync has not
+landed, if more than one commit matches, or while `PUBLISH_HOLD.md` exists. Go on
+only if it printed a hash:
 
-Pushing the final tag runs `release.yml` again:
+```bash
+# 3. The same name on that commit, with the bot of the mirror as tagger
+git -c user.name="spectrafit-core-sync[bot]" \
+    -c user.email="334580965+spectrafit-core-sync[bot]@users.noreply.github.com" \
+    tag -a "$TAG-github" -m "$MSG" "$GH"
+GIT_SSH_COMMAND="ssh -i <path of the deploy key> -o IdentitiesOnly=yes" \
+    git push git@github.com:Anselmoo/SpectraFit-Core.git "refs/tags/$TAG-github:refs/tags/$TAG"
+git tag -d "$TAG-github"
+```
 
-- `build` and `sbom/attest` run.
-- `publish-testpypi` and `verify-testpypi` run exactly as in the rehearsal.
-- `publish-pypi` then waits on the `pypi` environment's deployment approval
-  -- the required reviewer (`Anselmoo`) approves it from the workflow run's
-  *Review deployments* prompt, and the environment's `v*` tag protection
-  rule from the prerequisites is re-checked at the same time.
-- `github-release` runs after `publish-pypi`, creating a normal
-  (non-prerelease) GitHub Release.
-- **Zenodo's GitHub integration observes the new Release and mints a DOI**
-  automatically -- no manual upload, and only because the integration was
-  enabled ahead of time in the prerequisites above.
+The commits of the sync name no person, and the tag of a release should not either.
+Pull requests that are merged on GitHub do keep the name of their author. The name with `-github` only
+keeps the two tags apart in one clone.
 
-What the v0.1.0 run showed, so a slow step isn't mistaken for a broken one:
+## Step 5 -- follow the run and approve
 
-- **`verify-testpypi` can lose the race against TestPyPI's index.** Four of
-  the six jobs gave up after their eight retries (under three minutes) with
-  `from versions: 0.1.0rc1` although the upload had succeeded. Nothing was
-  published past TestPyPI (`publish-pypi` needs every verify job). Check
-  that the log shows only that message, then re-run the failed jobs
+The tag on GitHub starts `release.yml`. The run stops at once if the tag is not
+on `main` or if the source has another version. The switch `PUBLISH_GITHUB` on GitLab
+controls the sync only. Once a sync has landed, the switch does not stop a release from
+that commit: the tag alone starts it. `PUBLISH_HOLD.md` stops only the command of step 4
+that looks up the commit. To stop a release then, do not push the tag; if it is pushed,
+cancel the run or refuse the approval.
+
+Otherwise it builds the files,
+uploads them to TestPyPI, and installs them from there on Linux, macOS and
+Windows. Then it waits.
+
+**Before you approve**, see that the run belongs to the tag you mean and that all
+jobs of `verify-testpypi` are green. Then
+approve the environment `pypi` under *Review deployments*. The run uploads the
+same files to PyPI, installs them from there, and creates the GitHub Release.
+Directly before the upload it looks at the tag and at PyPI once more, because the
+approval can come much later than the checks before it.
+A pre-release is marked as prerelease. For a final version Zenodo sees the new
+release and mints a DOI by itself.
+
+**If a job fails**, use *Re-run failed jobs* and not *Re-run all jobs*. The files
+stay the same then. A new build does not have to give the same bytes, and a file
+that differs from the one on the index is refused. If a wrong file is on an
+index, the number is used up: fix the source and release the next one.
+
+## Step 6 -- name the next pre-release
+
+Right after the tag, set `next_prerelease` in `pyproject.toml` to the next one,
+for example from `0.2.0a1` to `0.2.0a2`, in a merge request into `develop`. Until
+that is on `main`, the upload of development versions is red. After a final
+version, `next_version` moves on as well.
+
+## A slow step is not a broken one
+
+What earlier runs showed:
+
+- **An index shows a new version late.** The verify jobs wait for it. If one
+  gives up although the upload went through, run the failed jobs again
   (`gh run rerun <run-id> --failed`); the upload is not repeated.
 - **The `pypi` approval has to be confirmed in the dialog.** Until
   *Approve and deploy* is clicked the run stays `waiting`;
@@ -258,39 +338,42 @@ add version DOIs under it, so the three places above keep the concept DOI;
 The GitHub repository `Anselmoo/SpectraFit-Core` is never deleted and
 re-created again: the Zenodo webhook, the PyPI and TestPyPI trusted
 publishers and the DOI record are all bound to it. A restart of the mirror's
-history only ever goes through `publish:github:reset` (see
-[GitHub mirror workflow](github-mirror-workflow.md)).
+history only ever goes through `publish:github:reset`.
 
 ## Job graph
 
-`release.yml`'s jobs run in this order:
-
 ```text
-build -> version-guard -> sbom/attest -> publish-testpypi -> verify-testpypi -> publish-pypi -> github-release
+provenance -> build -> version-guard -> testpypi-state -> publish-testpypi
+  -> verify-testpypi -> pypi-guard -> publish-pypi -> verify-pypi -> github-release
 ```
 
-- **`build`** -- builds the release wheels and sdist.
-- **`version-guard`** -- tag runs only. Reads the version from every
-  artifact's metadata and fails unless all equal the tag without its `v`;
-  exports `version` and `is_prerelease` (from
-  `packaging.version.Version(...).is_prerelease`). Every upload job --
-  `attest`, `publish-testpypi`, `publish-pypi`, `github-release` -- depends
-  on it, and the pre-release decision below comes from its output, not from
-  the tag's spelling.
-- **`sbom/attest`** -- generates the SBOM and build attestations for the
-  artifacts `build` produced.
-- **`publish-testpypi`** -- uploads to TestPyPI via the `testpypi`
-  environment's trusted publisher.
-- **`verify-testpypi`** -- installs the just-published package from
-  TestPyPI on Linux, macOS and Windows and smoke-tests it on each.
-- **`publish-pypi`** -- uploads to PyPI via the `pypi` environment's trusted
-  publisher, gated on that environment's required reviewer and its `v*` tag
-  protection rule. Runs only when `version-guard` reports
-  `is_prerelease == 'false'`.
-- **`github-release`** -- creates the GitHub Release from the tag, with
-  `prerelease` set from `version-guard`'s `is_prerelease`. On a
-  **release-candidate** it runs right after `verify-testpypi` (skipping
-  `publish-pypi`, which does not run for a pre-release) and marks the release
-  **prerelease**; on a **final** tag it runs after `publish-pypi` and
-  creates a normal release, which is what Zenodo's integration archives into
-  a DOI.
+`sbom` and `attest` run next to `testpypi-state`; the first upload waits for all three.
+`compare` runs right after `build`, and both uploads wait for it.
+
+- **`provenance`** -- refuses a tag that is not on `main` or that has another
+  version than the source, and reads the GitLab commit from the trailer.
+- **`build`** -- builds the wheels and the source distribution, once. It hands on
+  the number of the artifact and the SHA-256 value of every file. All later jobs
+  take the files by that number.
+- **`compare`** -- runs `scripts/dist_compare.py`. Every file of a package has the
+  same bytes as a file of the commit, or is one of a few generated files that are
+  worked out again: the metadata, the list of files, and the list of components. The
+  compiled part is searched for paths of a home folder, servers, IP addresses and
+  names of private networks. A message names the file and the kind, never the text.
+  If a new version of `maturin` writes something else, the job is red until
+  `scripts/dist_compare.py` knows it; so its version is fixed in `build-wheels.yml`.
+- **`version-guard`** -- reads the version from the metadata of every file and
+  fails unless all equal the tag without its `v`. It also says whether this is a
+  pre-release.
+- **`sbom`** and **`attest`** -- write the list of components and the attestation
+  of the build.
+- **`testpypi-state`** and **`pypi-guard`** -- compare the index with the build
+  before the upload. If the version is there with equal files, the upload is left
+  out and the run stays green. If a file differs, the run is red. `pypi-guard`
+  also refuses every development version.
+- **`publish-testpypi`** and **`publish-pypi`** -- compare the files with the
+  SHA-256 values once more and upload them. They run no code of the repository.
+- **`verify-testpypi`** and **`verify-pypi`** -- compare every file on the index
+  with the build, then install the package on Linux, macOS and Windows and run
+  the quick start of the README. The package comes from that one index alone.
+- **`github-release`** -- creates the GitHub Release from the tag.

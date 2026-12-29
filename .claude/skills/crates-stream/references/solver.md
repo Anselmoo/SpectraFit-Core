@@ -44,7 +44,7 @@ the universal post-fit stats live in `crates/spectrafit-solver/src/{dispatch,pos
 
 1. **Locate first** for any code touch — `Grep "fn fit"` across
    `dispatch.rs` and its neighbors before editing.
-2. **Composition** with `superpowers:test-driven-development` — write the
+2. **Failing test first** — write the
    failing parity test before changing the solver.
 3. **Three-pillar reporting** on close — speed (geomean_speedup), rigor
    (max |Δr²| from the parity harness), presentation (N/A for solver

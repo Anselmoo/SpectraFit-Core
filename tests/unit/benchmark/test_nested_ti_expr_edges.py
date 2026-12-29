@@ -1,4 +1,4 @@
-"""Unit tests: nested-adequacy reducer scopes expr_edges to the reduced order (G11).
+"""Unit tests: nested-adequacy reducer scopes expr_edges to the reduced order.
 
 Bug: _order_bench_case carries the base spec's expr_edges unchanged.  For a
 tied-param case (two peaks, expr_edge target_node="p1"), reducing to order 1
@@ -8,8 +8,6 @@ the nested fit falls back to null RSS instead of fitting.
 
 Fix: _order_bench_case must drop any expr_edge whose target_node or expression
 source nodes are not present in the reduced component set.
-
-TDD cycle: RED (this file) → implement fix in engine.py → GREEN.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # [GIT PRE-COMMIT · WARN-ONLY FOR NOW — see NOT YET BLOCKING below]
 #
-# GOV-07: enforce-match-dispatch.sh (the Claude Code PreToolUse hook) is the
+# enforce-match-dispatch.sh (the Claude Code PreToolUse hook) is the
 # most-cited "mechanically enforced" convention in CLAUDE.md — but it is
 # registered ONLY as an Edit/Write PreToolUse matcher in .claude/settings.json,
 # with no git-hook or CI equivalent. CLAUDE.md's own documented workaround for
@@ -15,7 +15,7 @@
 # of truth .claude/hooks/lib/match_dispatch_check.py — do not re-implement the
 # regex/scope here; import the module, the way this script does.
 #
-# NOT YET BLOCKING. A 2026-08-21 sweep of the live tree found 5 pre-existing
+# NOT YET BLOCKING. A sweep of the tree found 5 pre-existing
 # violations (python/oracles/inference.py, python/oracles/audit/claims.py,
 # python/oracles/audit/provenance.py, tests/audit/test_claim_evidence_integrity.py,
 # tests/unit/oracles/test_wave_a_tied_grid.py). Flipping this hook to blocking

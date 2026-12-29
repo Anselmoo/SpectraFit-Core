@@ -49,7 +49,7 @@ describe("proxyRegister — V5: no silent proxy", () => {
     ).toHaveLength(0);
   });
 
-  it("the convergence panel is no longer a proxy (Phase 4 swapped it to the real metric)", () => {
+  it("the convergence panel is no longer a proxy (it shows the real metric)", () => {
     const conv = PANELS.find((p) => p.id === "convergence-truth");
     expect(conv, "convergence-truth panel must exist").toBeTruthy();
     // It now renders the real θ-distance series (FitResult.params_history →

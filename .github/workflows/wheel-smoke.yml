@@ -5,7 +5,7 @@ name: Wheel smoke
 # help it: a stock python:*-slim container on Linux (no compiler, no LAPACK,
 # no checkout), a fresh virtual environment outside the checkout on macOS and
 # Windows. Catches what `maturin develop` in test-matrix cannot: libraries
-# auditwheel failed to bundle, a universal2 wheel missing an architecture, a
+# auditwheel failed to bundle, a macOS wheel of the wrong architecture, a
 # Windows wheel that does not import. Before this, the first install of a
 # built wheel happened after a tag, on TestPyPI.
 #
@@ -47,14 +47,15 @@ jobs:
     uses: ./.github/workflows/build-wheels.yml
 
   smoke-linux:
-    name: Linux wheel in python:${{ matrix.python }}-slim
+    name: Linux wheel in python:${{ matrix.python }}-slim on ${{ matrix.runner }}
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     container: python:${{ matrix.python }}-slim
     strategy:
       fail-fast: false
       matrix:
         python: ["3.13", "3.14"]
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - name: Download distributions
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
@@ -64,9 +65,8 @@ jobs:
 
       - name: Install the manylinux wheel into the bare container
         run: |
-          tag="cp$(echo "${{ matrix.python }}" | tr -d .)"
-          set -- /tmp/dist/spectrafit_core-*-"$tag"-"$tag"-manylinux*_x86_64.whl
-          [ -f "$1" ] || { echo "::error::no $tag manylinux wheel in the artifact"; ls /tmp/dist; exit 1; }
+          set -- /tmp/dist/spectrafit_core-*-cp313-abi3-manylinux*_"$(uname -m)".whl
+          [ -f "$1" ] || { echo "::error::no abi3 manylinux wheel for $(uname -m) in the artifact"; ls /tmp/dist; exit 1; }
           python -m pip install --no-cache-dir "$1"
 
       - name: Quick start (README)
@@ -116,12 +116,9 @@ jobs:
           DIST: ${{ runner.temp }}/dist
           VENV: ${{ runner.temp }}/venv
         run: |
-          tag="cp$(echo "${{ matrix.python }}" | tr -d .)"
-          # maturin >= 1.16 sorts the compressed platform tags, so `universal2`
-          # is no longer last: macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.
           case "$RUNNER_OS" in
-            macOS) pattern="*-$tag-$tag-macosx*universal2*.whl" ;;
-            Windows) pattern="*-$tag-$tag-win_amd64.whl" ;;
+            macOS) pattern="*-cp313-abi3-macosx*arm64.whl" ;;
+            Windows) pattern="*-cp313-abi3-win_amd64.whl" ;;
           esac
           wheel=$(find "$DIST" -name "$pattern" | head -1)
           [ -n "$wheel" ] || { echo "::error::no $pattern in the artifact"; ls "$DIST"; exit 1; }
@@ -130,17 +127,23 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then PY="$VENV/Scripts/python"; else PY="$VENV/bin/python"; fi
           "$PY" -m pip install --no-cache-dir "$wheel"
           echo "PY=$PY" >> "$GITHUB_ENV"
-          echo "WHEEL=$wheel" >> "$GITHUB_ENV"
 
-      - name: universal2 wheel carries both architectures
+      # The Intel wheel is cross-compiled and does not install on the arm64 runner,
+      # so only the architecture of its binary is read here.
+      - name: Each macOS wheel holds the architecture of its name
         if: runner.os == 'macOS'
+        env:
+          DIST: ${{ runner.temp }}/dist
         run: |
-          mkdir -p "$RUNNER_TEMP/unz" && cd "$RUNNER_TEMP/unz"
-          unzip -q "$WHEEL"
-          so=$(find . -name '_core*.so' | head -1)
-          archs=$(lipo -archs "$so")
-          echo "$so: $archs"
-          case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::universal2 wheel is missing an architecture: $archs"; exit 1 ;; esac
+          for arch in arm64 x86_64; do
+            wheel=$(find "$DIST" -name "*-cp313-abi3-macosx*_$arch.whl" | head -1)
+            [ -n "$wheel" ] || { echo "::error::no $arch macOS wheel in the artifact"; ls "$DIST"; exit 1; }
+            python -m zipfile -e "$wheel" "$RUNNER_TEMP/unz-$arch"
+            so=$(find "$RUNNER_TEMP/unz-$arch" -name '_core*.so' | head -1)
+            archs=$(lipo -archs "$so")
+            echo "$wheel: $archs"
+            [ "$archs" = "$arch" ] || { echo "::error::$wheel holds $archs"; exit 1; }
+          done
 
       - name: Quick start (README)
         working-directory: ${{ runner.temp }}

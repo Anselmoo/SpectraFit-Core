@@ -1,4 +1,4 @@
-"""Phase 8 — test_result.py
+"""Tests of ``FitResult``.
 
 Tests for FitResult schema, serialisation, and properties.
 """
@@ -6,10 +6,13 @@ Tests for FitResult schema, serialisation, and properties.
 from __future__ import annotations
 
 import math
+import re
+from pathlib import Path
 
 import numpy as np
 import pytest
 from spectrafit_core import (
+    ExprEdge,
     FitGraph,
     FitResult,
     MeasurementData,
@@ -163,9 +166,9 @@ def test_dof_equals_n_points_minus_free_params() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_schema_version_is_0_1() -> None:
+def test_schema_version_is_0_2() -> None:
     result = _basic_fit()
-    assert result.schema_version == "0.1"
+    assert result.schema_version == "0.2"
 
 
 # ---------------------------------------------------------------------------
@@ -186,7 +189,7 @@ def test_best_fit_and_residuals_length() -> None:
 
 
 # ---------------------------------------------------------------------------
-# condition_number (U3): schema parity + back-compat
+# condition_number: schema parity + back-compat
 # ---------------------------------------------------------------------------
 
 
@@ -204,7 +207,8 @@ def test_condition_number_back_compat_legacy_json() -> None:
         '"aic":0.0,"bic":0.0,"n_iter":0,"success":true,"message":"converged",'
         '"best_fit":[],"residuals":[],"init_fit":[],"components":{}}'
     )
-    result = FitResult.model_validate_json(legacy)
+    with pytest.warns(UserWarning, match="stored in the older format"):
+        result = FitResult.model_validate_json(legacy)
     assert result.condition_number is None
 
 
@@ -221,9 +225,86 @@ def test_fit_reports_condition_number() -> None:
     The Rust LM path computes ``condition_number`` from the SVD of ``JᵀJ`` at
     the solution and the value crosses the PyO3 boundary, so a well-conditioned
     Gaussian fit must surface a finite, >= 1 value. (Per-parameter ``scale``
-    wiring is still TDD-red; see the Rust ``parameter_scale_changes_*`` test.)
+    wiring is not checked here; see the Rust ``parameter_scale_changes_*`` test.)
     """
     result = _basic_fit()
     assert result.condition_number is not None
     assert math.isfinite(result.condition_number)
     assert result.condition_number >= 1.0
+
+
+def _two_peaks(ties: bool) -> FitResult:
+    """Two peaks with one width: as a shared parameter, or as a tie to the first peak."""
+    x = np.linspace(-4.0, 4.0, 60)
+    y = 2.0 * np.exp(-0.5 * ((x + 1.5) / 0.6) ** 2) + np.exp(-0.5 * ((x - 1.5) / 0.6) ** 2)
+    y += np.random.default_rng(1).normal(0.0, 0.01, x.size)
+    width = Parameter(value=0.8, min=0.1)
+    own = {"sigma": width} if ties else {}
+    nodes = [
+        ModelNodeSpec(
+            id=node,
+            model_type=ModelType.GAUSSIAN,
+            parameters={"amplitude": Parameter(value=1.0), "center": Parameter(value=c), **own},
+            shared={} if ties else {"sigma": "width"},
+        )
+        for node, c in (("a", -1.3), ("b", 1.3))
+    ]
+    edge = ExprEdge(target_node="b", target_param="sigma", expression="a.sigma")
+    graph = FitGraph(
+        nodes=nodes,
+        expr_edges=[edge] if ties else [],
+        parameters={} if ties else {"width": width},
+    )
+    return fit(graph, MeasurementData(x=x.tolist(), y=y.tolist()))
+
+
+def test_parameters_keyed_by_param_id_and_by_name_warns_once() -> None:
+    """A shared parameter has one entry; ``by_name`` gives the view of every node back."""
+    shared, tied = _two_peaks(ties=False), _two_peaks(ties=True)
+    assert set(shared.parameters) == {
+        "a.amplitude",
+        "a.center",
+        "b.amplitude",
+        "b.center",
+        "width",
+    }
+    with pytest.warns(DeprecationWarning, match=r"by_name\(\) is deprecated") as caught:
+        view = shared.by_name()
+    assert len(caught) == 1
+    assert caught[0].filename == __file__
+    with pytest.warns(DeprecationWarning) as caught:
+        shared.by_name()
+    assert len(caught) == 1
+    assert list(view) == list(tied.parameters)
+    for key, want in tied.parameters.items():
+        assert (view[key].value, view[key].stderr) == (want.value, want.stderr), key
+        assert view[key].name == key
+    with pytest.warns(DeprecationWarning):
+        assert tied.by_name() == tied.parameters
+
+
+def test_by_name_and_the_changelog_name_the_same_release_for_its_removal() -> None:
+    changelog = (Path(__file__).resolve().parents[3] / "CHANGELOG.md").read_text(encoding="utf-8")
+    entries = re.split(r"\n(?=- |#)", changelog)
+    announced = [
+        release
+        for entry in entries
+        if "by_name()" in entry
+        for release in re.findall(r"it goes with release (\d+\.\d+\.\d+)", " ".join(entry.split()))
+    ]
+    with pytest.warns(DeprecationWarning, match=r"by_name\(\) is deprecated") as caught:
+        _two_peaks(ties=False).by_name()
+    warned = re.findall(r"goes with release (\d+\.\d+\.\d+)", str(caught[0].message))
+    assert len(warned) == 1
+    assert announced == warned
+
+
+def test_the_narrative_finds_a_peak_with_a_shared_amplitude() -> None:
+    """The largest peak is named by its node also when its amplitude is shared."""
+    result = _two_peaks(ties=False)
+    renamed = result.parameters | {"height": result.parameters["a.amplitude"]}
+    del renamed["a.amplitude"]
+    result = result.model_copy(
+        update={"parameters": renamed, "shared_parameters": {"height": ["a.amplitude"]}},
+    )
+    assert "Dominant peak a.amplitude has amplitude 2" in result.explain()

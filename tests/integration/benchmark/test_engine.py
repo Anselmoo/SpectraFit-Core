@@ -55,7 +55,7 @@ def test_engine_builds_contract_valid_report() -> None:
 
 
 def test_only_spectrafit_subject_claims_real_history() -> None:
-    """EF-PLOTS-09: oracle backends must NEVER tag their history as 'real'.
+    """Oracle backends must NEVER tag their history as 'real'.
 
     The convergence panel splits 'real' (the subject's measured cost history)
     from 'reconstructed' (oracle proxy). Existing tests assert spectrafit IS
@@ -75,7 +75,7 @@ def test_only_spectrafit_subject_claims_real_history() -> None:
 
 
 def test_conv_eff_provenance_gated_on_real_history() -> None:
-    """EF-PY-11: ``conv_eff`` is a measured series only for ``history_source=='real'``.
+    """``conv_eff`` is a measured series only for ``history_source=='real'``.
 
     ``conv_eff`` is derived from the convergence cost history ``conv``. For
     oracle backends that history is *reconstructed* (a proxy), so a conv_eff

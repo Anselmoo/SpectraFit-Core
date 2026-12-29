@@ -1,4 +1,4 @@
-/** IA contract (spec §3b): each Evidence panel is "overall" (all cases) or
+/** IA contract: each Evidence panel is "overall" (all cases) or
  *  "single" (the selected case). Overview renders OVERALL only; Case renders
  *  SINGLE only. A panel in the wrong list/view is a drift bug. */
 export const OVERALL_PANELS = [

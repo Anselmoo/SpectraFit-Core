@@ -11,7 +11,7 @@ param-name lists — canonical order comes from ``get_model(key).param_names``):
 
 * numpy ↔ jax  — every ``jax_supported`` shape, run in-workflow.
 * numpy ↔ Rust — every registered shape, skipped unless the compiled
-  ``spectrafit_core`` extension is importable (it is rebuilt in Phase 3).
+  ``spectrafit_core`` extension is importable.
 """
 
 from __future__ import annotations
@@ -35,6 +35,10 @@ _PARAM_VALUES: dict[str, float] = {
     "slope": 0.6,
     "intercept": -0.4,
     "offset": 5.0,  # power_law_offset: offset + x > 0 for x in [-4, 8]; quadratic: any value ok
+    "c0": 1.5,  # polynomial2 coefficients and its reference point
+    "c1": -0.4,
+    "c2": 0.3,
+    "x0": 2.0,
     "shape": 0.93,  # power_law_offset shape (exponent parameter b3 ≈ 0.93 in Bennett5)
     "A1": 1.4,
     "lam1": 0.25,
@@ -79,6 +83,13 @@ _PARAM_VALUES: dict[str, float] = {
     # inside the grid. Here D runs 2.0 to 8.0.
     "lin_const": 4.0,
     "lin_slope": 0.5,
+    "asymmetry": 0.7,
+    # hill: the grid holds x <= 0 too, where the curve is its limit at 0.
+    "x_half": 1.5,
+    "n": 2.0,
+    "x_off": 5.0,  # logarithmic: x + x_off > 0 on the grid
+    "omega": 1.3,
+    "phase": 0.4,
 }
 
 
@@ -117,7 +128,7 @@ def test_jax_kernel_matches_numpy(key: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Part 2 — numpy ↔ Rust (Phase 3: requires the compiled extension)
+# Part 2 — numpy ↔ Rust (requires the compiled extension)
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("key", _ALL_KEYS)
 def test_rust_kernel_matches_numpy(key: str) -> None:

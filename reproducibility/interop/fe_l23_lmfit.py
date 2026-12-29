@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""Fe L2,3 EELS constrained model: one graph JSON file fitted by SpectraFit-Core and by lmfit (#93).
+r"""Fe L2,3 EELS constrained model: one graph JSON file fitted by SpectraFit-Core and by lmfit.
 
 The model is ``fe_l23_constrained.graph.json``: a constant background, one arctangent step
 per spin-orbit edge and nine Gaussian white lines on the Fe L2,3 edge of Fe2O3 between 700

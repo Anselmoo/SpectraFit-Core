@@ -152,7 +152,7 @@ export function saturationBody(report: BenchReport, ctx: PanelCtx): ReactNode {
 const OUT_OF_GATE_CATEGORIES = new Set(["optfn", "global"]);
 
 /**
- * Accuracy parity by category (T5.1, cross-case editorial). Reads the
+ * Accuracy parity by category (cross-case editorial). Reads the
  * FDR-controlled per-category equivalence test (inference.equivalence) and joins
  * it to the category labels — one row per category, showing where the subject
  * matches the baseline's accuracy within the margin and where it does not.

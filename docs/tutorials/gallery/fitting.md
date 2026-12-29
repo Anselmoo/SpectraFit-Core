@@ -63,14 +63,13 @@ converged, how good it is, and the recovered parameters with uncertainty.
 3. **Fit execution** — `fit(graph, data)` invokes the Levenberg-Marquardt solver (default), which iteratively adjusts parameters to minimize the residuals until convergence.
 
 4. **Result inspection** — we read:
-    - **`success`** — True if the solver stopped on a convergence test and the end point was verified as a stationary point; a `max_iterations` stop is never a success.
+    - **`success`** — True if the solver stopped by itself and the end point passed the engine's check for a stationary point; a `max_iterations` stop is never a success. The check cannot see a parameter the model no longer reacts to, so with the warning `parameter_unidentified` in `result.warnings` a success may not be a minimum, and any value or standard error of that fit can be wrong (see [Limitations](../../limitations.md)).
     - **`r_squared`** — the coefficient of determination (aim for > 0.99 on good data).
-    - **`chi2`** — the sum of squared residuals.
+    - **`chi2`** — the sum of squared residuals, each divided by its `sigma` if you gave one. [Reading a result](../../how-to/reading-a-result.md) explains the other statistics.
     - **`parameters`** — dict of fitted parameters with `value` (point estimate) and `stderr` (estimated standard error, $1\sigma$ — the square root of the covariance diagonal, not a confidence-interval half-width).
     - **`residuals`** — the observed minus fitted values; their RMS and range tell you about noise level and systematic errors.
 
 ## See also
 
 - **Related examples**: [`shared_params.md`](shared_params.md) (tied parameters), [`multi_dataset.md`](multi_dataset.md) (joint multi-dataset fits).
-- **Tests**: `tests/unit/spectrafit_core/test_fit.py::test_single_gaussian_recovery` (noiseless Gaussian), `tests/unit/spectrafit_core/test_fit.py::test_components_sum_equals_best_fit` (peak + background decomposition).
 - **API docs**: [`FitGraph`][spectrafit_core.FitGraph], [`ModelNodeSpec`][spectrafit_core.ModelNodeSpec], [`ModelType`][spectrafit_core.ModelType], [`Parameter`][spectrafit_core.Parameter], [`MeasurementData`][spectrafit_core.MeasurementData], [`FitResult`][spectrafit_core.FitResult].

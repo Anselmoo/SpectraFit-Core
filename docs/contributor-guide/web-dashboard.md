@@ -12,8 +12,8 @@ Vite + React dashboard for the spectrafit benchmark. It fetches `/api/report`
 from the FastAPI service in `python/oracles/` and renders it as two
 destinations — Standing (verdict) and Evidence (data and verification; `#audit`
 redirects here) — each a declarative `PanelRecord` in
-`src/panels/registry.tsx`. A built
-deployment of this dashboard is published at [web/](../web/).
+`src/panels/registry.tsx`. The site publishes it with the data of the latest run built in, as
+[report.html](../report.html).
 
 ## Run locally
 

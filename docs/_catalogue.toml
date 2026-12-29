@@ -1,0 +1,1129 @@
+# Text and example values of the function catalogue (docs/reference/models/index.md).
+#
+# Written by hand: what a function looks like, when to use it, what to watch for, and two
+# examples. Not written here: formulas, parameter names and curves. docs/_render_catalogue.py
+# takes those from the code, and stops when an example names a parameter that does not exist.
+#
+# An example has a name, an axis label, the axis window `x`, and the parameter values `p`. `args` are
+# constants of the function, such as knots, and `table` states the reference curve of `reference`.
+# All examples are invented; positions and widths are close to typical values.
+
+[[family]]
+id = "peaks"
+title = "Symmetric peaks"
+lead = "One maximum with the same fall on both sides. They differ mainly in how heavy the wings are."
+
+[[family]]
+id = "asymmetric"
+title = "Asymmetric peaks and resonances"
+lead = "One side falls more slowly than the other, or the line interferes with its background."
+
+[[family]]
+id = "maps"
+title = "Peaks in two or more dimensions"
+lead = "One peak over a map or a volume. The rings join points of equal height."
+
+[[family]]
+id = "background"
+title = "Backgrounds"
+lead = "Slow curves that lie under the peaks. Add one to the peaks and fit both together."
+
+[[family]]
+id = "steps"
+title = "Steps and edges"
+lead = "A level that changes once. They differ in how slowly the curve reaches its two plateaus."
+
+[[family]]
+id = "decay"
+title = "Decays"
+lead = "A signal that starts high and dies away."
+
+[[family]]
+id = "growth"
+title = "Saturation, growth and rational curves"
+lead = "Calibration and response curves. Several of them are test problems of the NIST reference datasets."
+
+[[family]]
+id = "optics"
+title = "Optics"
+lead = "Band gaps and refractive indices."
+
+[[family]]
+id = "other"
+title = "Oscillations and measured curves"
+lead = "A sine wave, and a curve that you measured yourself."
+
+# ---------------------------------------------------------------- symmetric peaks
+
+[[function]]
+model = "gaussian"
+family = "peaks"
+title = "Gaussian"
+what = "The bell curve. Its wings vanish faster than those of any other peak here."
+use = "The line width comes from the instrument, from Doppler broadening, or from many small random shifts."
+note = "`sigma` is the standard deviation. The full width at half height is $2.355\\,\\sigma$."
+width = true
+[[function.example]]
+name = "UV/Vis band"
+axis = "Wavelength (nm)"
+x = [400, 620]
+p = { amplitude = 1.0, center = 510, sigma = 25 }
+[[function.example]]
+name = "Mercury green line"
+axis = "Wavelength (nm)"
+x = [543, 549]
+p = { amplitude = 1.0, center = 546.1, sigma = 0.4 }
+
+[[function]]
+model = "lorentzian"
+family = "peaks"
+title = "Lorentzian"
+what = "A narrow top with long wings that never quite end."
+use = "Lifetime or collisions set the line width, as in Raman and NMR lines."
+note = "`sigma` is the half width at half height here, not a standard deviation."
+width = true
+[[function.example]]
+name = "Raman line of silicon"
+axis = "Raman shift (cm⁻¹)"
+x = [500, 541]
+p = { amplitude = 1.0, center = 520.7, sigma = 2.0 }
+[[function.example]]
+name = "NMR line"
+axis = "Chemical shift (ppm)"
+x = [7.2, 7.32]
+p = { amplitude = 1.0, center = 7.26, sigma = 0.004 }
+
+[[function]]
+model = "pseudo_voigt"
+family = "peaks"
+title = "Pseudo-Voigt"
+what = "A weighted sum of a Lorentzian and a Gaussian. The weight is called `fraction`."
+use = "Both kinds of broadening are present and you want one cheap, stable shape. The usual choice for XPS and powder diffraction."
+note = "`fraction = 1` is a pure Lorentzian, `fraction = 0` a pure Gaussian. Both parts share one `sigma`, so the total width changes with `fraction`."
+width = true
+range = { fraction = [0, 1] }
+[[function.example]]
+name = "XPS, C 1s"
+axis = "Binding energy (eV)"
+x = [281, 289]
+p = { amplitude = 1.0, center = 284.8, sigma = 0.55, fraction = 0.3 }
+[[function.example]]
+name = "Powder diffraction, Si 111"
+axis = "2θ (°)"
+x = [28, 28.9]
+p = { amplitude = 1.0, center = 28.44, sigma = 0.06, fraction = 0.6 }
+
+[[function]]
+model = "voigt"
+family = "peaks"
+title = "Voigt (mixed form)"
+what = "The same formula as pseudo-Voigt under a second name."
+use = "You read an existing model that already says `voigt`. For the physical convolution choose [`true_voigt`](#true_voigt)."
+note = "This is not the Voigt profile of the literature, which is a convolution."
+width = true
+range = { fraction = [0, 1] }
+[[function.example]]
+name = "XPS, Au 4f"
+axis = "Binding energy (eV)"
+x = [81, 87]
+p = { amplitude = 1.0, center = 84.0, sigma = 0.45, fraction = 0.5 }
+[[function.example]]
+name = "Raman line of a glass"
+axis = "Raman shift (cm⁻¹)"
+x = [960, 1240]
+p = { amplitude = 1.0, center = 1100, sigma = 28, fraction = 0.2 }
+
+[[function]]
+model = "true_voigt"
+family = "peaks"
+title = "True Voigt"
+what = "A Gaussian convolved with a Lorentzian, computed through the Faddeeva function."
+use = "`sigma` and `gamma` must each mean something physical, for example Doppler and pressure broadening of a gas line."
+note = "`sigma` is the standard deviation of the Gaussian part, `gamma` the half width of the Lorentzian part."
+width = true
+[[function.example]]
+name = "Gas line, low pressure"
+axis = "Detuning (GHz)"
+x = [-6, 6]
+p = { amplitude = 1.0, center = 0, sigma = 0.7, gamma = 0.05 }
+[[function.example]]
+name = "Gas line, high pressure"
+axis = "Detuning (GHz)"
+x = [-6, 6]
+p = { amplitude = 1.0, center = 0, sigma = 0.7, gamma = 1.2 }
+
+[[function]]
+model = "pearson7"
+family = "peaks"
+title = "Pearson VII"
+what = "One exponent `m` moves the shape from Lorentzian to Gaussian while the width stays put."
+use = "Diffraction peaks where you want to read width and wing weight separately."
+note = "`sigma` is the half width at half height for every `m`. `m = 1` is a Lorentzian."
+width = true
+range = { m = [0.7, 20] }
+[[function.example]]
+name = "Heavy wings"
+axis = "2θ (°)"
+x = [35, 36]
+p = { amplitude = 1.0, center = 35.5, sigma = 0.07, m = 1.2 }
+[[function.example]]
+name = "Light wings"
+axis = "2θ (°)"
+x = [35, 36]
+p = { amplitude = 1.0, center = 35.5, sigma = 0.07, m = 6 }
+
+[[function]]
+model = "moffat"
+family = "peaks"
+title = "Moffat"
+what = "A Lorentzian raised to the power `beta`."
+use = "Star images blurred by the atmosphere, and other spots with a bright core and a faint halo."
+note = "The peak gets narrower as `beta` grows, so `sigma` alone is not the width."
+width = true
+range = { beta = [0.7, 6] }
+[[function.example]]
+name = "Star profile"
+axis = "Offset (arcsec)"
+x = [-5, 5]
+p = { amplitude = 1.0, center = 0, sigma = 1.1, beta = 2.5 }
+[[function.example]]
+name = "Laser spot with a halo"
+axis = "Position (µm)"
+x = [-40, 40]
+p = { amplitude = 1.0, center = 0, sigma = 6, beta = 1.3 }
+
+[[function]]
+model = "students_t"
+family = "peaks"
+title = "Student's t"
+what = "The t distribution as a peak. `nu` sets how heavy the wings are."
+use = "Your field already describes the line by its degrees of freedom."
+note = "`nu = 1` is a Lorentzian. A large `nu` approaches a Gaussian."
+width = true
+range = { nu = [0.7, 30] }
+[[function.example]]
+name = "Heavy wings"
+axis = "Deviation"
+x = [-10, 10]
+p = { amplitude = 1.0, center = 0, sigma = 1.0, nu = 1.5 }
+[[function.example]]
+name = "Close to a Gaussian"
+axis = "Deviation"
+x = [-10, 10]
+p = { amplitude = 1.0, center = 0, sigma = 1.0, nu = 8 }
+
+[[function]]
+model = "log_normal"
+family = "asymmetric"
+title = "Log-normal"
+what = "A Gaussian on a logarithmic axis: steep on the left, a long tail on the right."
+use = "Particle sizes and other positive quantities that vary by a factor, not by a sum."
+note = "`sigma` has no unit. It is the width in $\\ln x$. The maximum lies at `center` and has the height `amplitude`: the curve is not the normalised log-normal distribution."
+width = true
+range = { sigma = [0.05, 1] }
+[[function.example]]
+name = "Particle size"
+axis = "Diameter (nm)"
+x = [0, 100]
+p = { amplitude = 1.0, center = 20, sigma = 0.45 }
+[[function.example]]
+name = "Narrow batch"
+axis = "Diameter (nm)"
+x = [0, 100]
+p = { amplitude = 1.0, center = 45, sigma = 0.12 }
+
+# ---------------------------------------------------------------- asymmetric
+
+[[function]]
+model = "fano"
+family = "asymmetric"
+title = "Fano"
+what = "A sharp line that interferes with a continuum: a rise on one side, a dip to zero on the other."
+use = "Autoionising states, and phonons that couple to free carriers."
+note = "The dip lies at `center` $-\\,q\\gamma$ and the maximum, $A(1+q^2)$, at `center` $+\\,\\gamma/q$. Far away the curve returns to `amplitude`, not to zero."
+[[function.example]]
+name = "Autoionising state"
+axis = "Photon energy (eV)"
+x = [59.9, 60.4]
+p = { amplitude = 1.0, center = 60.15, gamma = 0.02, q = -2.7 }
+[[function.example]]
+name = "Raman line of doped silicon"
+axis = "Raman shift (cm⁻¹)"
+x = [480, 560]
+p = { amplitude = 0.04, center = 518, gamma = 4.5, q = 5 }
+
+[[function]]
+model = "breit_wigner"
+family = "asymmetric"
+title = "Breit–Wigner–Fano"
+what = "The same family as Fano, written with the full width `sigma`."
+use = "Your literature gives the full width of the resonance, or the line is a pure dip."
+note = "`sigma` is twice the `gamma` of [`fano`](#fano). With `q = 0` the curve is a dip to zero."
+range = { q = [-6, 6] }
+[[function.example]]
+name = "Dip in a transmission line"
+axis = "Frequency offset (MHz)"
+x = [-20, 20]
+p = { amplitude = 1.0, center = 0, sigma = 5, q = 0.2 }
+[[function.example]]
+name = "Metallic carbon nanotube"
+axis = "Raman shift (cm⁻¹)"
+x = [1400, 1700]
+p = { amplitude = 0.05, center = 1550, sigma = 50, q = -4 }
+
+[[function]]
+model = "skewed_gaussian"
+family = "asymmetric"
+title = "Skewed Gaussian"
+what = "A Gaussian that leans to one side. `gamma` sets how far."
+use = "A band with one steep and one gentle side, without a physical model behind it."
+note = "`gamma = 0` is a Gaussian, a positive `gamma` puts the tail to the right. The maximum does not lie at `center`."
+width = true
+range = { gamma = [-6, 6] }
+[[function.example]]
+name = "Fluorescence band"
+axis = "Wavelength (nm)"
+x = [440, 660]
+p = { amplitude = 0.6, center = 495, sigma = 45, gamma = 3 }
+[[function.example]]
+name = "Tail to the left"
+axis = "Energy (eV)"
+x = [1.6, 2.8]
+p = { amplitude = 0.6, center = 2.4, sigma = 0.2, gamma = -3 }
+
+[[function]]
+model = "exp_gaussian"
+family = "asymmetric"
+title = "Exponentially modified Gaussian"
+what = "A Gaussian with an exponential tail to the right."
+use = "Chromatography peaks, and fast signals seen through a detector that recovers slowly."
+note = "`amplitude` is the **area** here, not the height. `gamma` is a rate, so a small value means a long tail."
+width = true
+[[function.example]]
+name = "Chromatography peak"
+axis = "Retention time (min)"
+x = [4, 8]
+p = { amplitude = 1.0, center = 5, sigma = 0.12, gamma = 2.5 }
+[[function.example]]
+name = "Detector pulse"
+axis = "Time (ns)"
+x = [-1, 8]
+p = { amplitude = 1.0, center = 0, sigma = 0.15, gamma = 0.8 }
+
+[[function]]
+model = "doniach_sunjic"
+family = "asymmetric"
+title = "Doniach–Šunjić"
+what = "A Lorentzian with a one-sided tail from the conduction electrons of a metal."
+use = "Core levels of metals in XPS."
+note = "The tail lies at **low** x. Use a kinetic-energy axis as it is, and negate a binding-energy axis first. `gamma` is the asymmetry, and 0 gives a Lorentzian. The tail never ends, so the area has no finite value."
+range = { gamma = [0, 0.4] }
+[[function.example]]
+name = "Platinum, strong tail"
+axis = "Kinetic energy (eV)"
+x = [1408, 1420]
+p = { amplitude = 1.0, center = 1415.5, sigma = 0.4, gamma = 0.18 }
+[[function.example]]
+name = "Gold, weak tail"
+axis = "Kinetic energy (eV)"
+x = [1397, 1407]
+p = { amplitude = 1.0, center = 1402.6, sigma = 0.35, gamma = 0.05 }
+
+[[function]]
+model = "split_gaussian"
+family = "asymmetric"
+title = "Split Gaussian"
+what = "Two halves of a Gaussian, each with its own width."
+use = "You want to report a left and a right width."
+note = "`amplitude` is the height and `center` the position of the maximum, whatever the two widths are."
+width = true
+[[function.example]]
+name = "Absorption band"
+axis = "Wavelength (nm)"
+x = [400, 680]
+p = { amplitude = 1.0, center = 500, sigma_l = 22, sigma_r = 45 }
+[[function.example]]
+name = "Voltammetry peak"
+axis = "Potential (V)"
+x = [0, 0.8]
+p = { amplitude = 1.0, center = 0.4, sigma_l = 0.05, sigma_r = 0.09 }
+
+[[function]]
+model = "split_pearson7"
+family = "asymmetric"
+title = "Split Pearson VII"
+what = "Two halves of a Pearson VII: each side has its own width and its own wings."
+use = "Diffraction peaks that the instrument makes asymmetric."
+note = "Six parameters for one peak need many points on both sides. Hold `m_l` and `m_r` fixed when the wings are lost in noise."
+width = true
+range = { m_l = [0.7, 10], m_r = [0.7, 10] }
+[[function.example]]
+name = "Low diffraction angle"
+axis = "2θ (°)"
+x = [17.5, 18.4]
+p = { amplitude = 1.0, center = 18.0, sigma_l = 0.07, sigma_r = 0.035, m_l = 1.5, m_r = 2.5 }
+[[function.example]]
+name = "High diffraction angle"
+axis = "2θ (°)"
+x = [99, 101.5]
+p = { amplitude = 1.0, center = 100.1, sigma_l = 0.1, sigma_r = 0.2, m_l = 2, m_r = 1.4 }
+
+[[function]]
+model = "asym_ir"
+family = "asymmetric"
+title = "Asymmetric infrared band"
+what = "A Gaussian multiplied by a smooth switch that cuts one side."
+use = "Broad infrared bands of hydrogen bonds that end more sharply on one side."
+note = "At `center` the curve is `amplitude / 2`. A positive `k` keeps the right side, a negative `k` the left side."
+width = true
+[[function.example]]
+name = "O–H stretch in water"
+axis = "Wavenumber (cm⁻¹)"
+x = [2700, 3900]
+p = { amplitude = 1.4, center = 3480, sigma = 200, k = -0.012 }
+[[function.example]]
+name = "Sharp left side"
+axis = "Wavenumber (cm⁻¹)"
+x = [1550, 1850]
+p = { amplitude = 1.2, center = 1640, sigma = 45, k = 0.12 }
+
+[[function]]
+model = "harmonic_ir"
+family = "asymmetric"
+title = "Damped oscillator"
+what = "The absorption of a driven oscillator with damping."
+use = "Infrared bands that you want to describe by a resonance and a damping."
+note = "The height is $A/(\\sigma c)^2$, so `amplitude` is a very large number. For a height of 1 start with $(\\sigma c)^2$."
+width = true
+[[function.example]]
+name = "Si–O stretch"
+axis = "Wavenumber (cm⁻¹)"
+x = [800, 1400]
+p = { amplitude = 4.2e9, center = 1080, sigma = 60 }
+[[function.example]]
+name = "Narrow band"
+axis = "Wavenumber (cm⁻¹)"
+x = [1600, 1800]
+p = { amplitude = 1.16e9, center = 1700, sigma = 20 }
+
+[[function]]
+model = "exp_gaussian_left"
+family = "asymmetric"
+title = "Exponentially modified Gaussian, tail to the left"
+what = "The mirror image of `exp_gaussian`: a steep side at high x and a tail to low x."
+use = "Gamma and X-ray lines of a semiconductor detector that loses a part of the charge, or fronting peaks in chromatography."
+note = "`amplitude` is the area, not the height. The tail is about 1/`gamma` long. The maximum lies left of `center`."
+width = true
+[[function.example]]
+name = "Gamma line of a germanium detector"
+axis = "Energy (keV)"
+x = [1318, 1340]
+p = { amplitude = 4.0, center = 1332.5, sigma = 0.9, gamma = 0.6 }
+[[function.example]]
+name = "Fronting peak"
+axis = "Retention time (min)"
+x = [4, 8]
+p = { amplitude = 1.0, center = 6.4, sigma = 0.12, gamma = 3.0 }
+
+[[function]]
+model = "exp_conv_exp"
+family = "asymmetric"
+title = "Two convolved decays"
+what = "Zero up to an onset, then a fast rise and a slower fall."
+use = "A substance that is formed at one rate and lost at another, or a pulse behind two time constants of the electronics."
+note = "`amplitude` is the area. The two rates can be exchanged without a change of the curve, so bound them apart."
+range = { lam1 = [0.8, 3], lam2 = [0.1, 0.6] }
+[[function.example]]
+name = "Drug in blood plasma"
+axis = "Time (h)"
+x = [0, 24]
+p = { amplitude = 12.0, center = 0.5, lam1 = 1.4, lam2 = 0.2 }
+[[function.example]]
+name = "Scintillation pulse"
+axis = "Time (µs)"
+x = [0, 10]
+p = { amplitude = 2.0, center = 1.0, lam1 = 2.5, lam2 = 0.5 }
+
+[[function]]
+model = "pci_approx"
+family = "asymmetric"
+title = "Post-collision interaction line"
+what = "A Lorentzian that a slow electron, leaving at the same time, shifts and skews."
+use = "Auger lines excited above a threshold, where the slow electron still shifts the line. Close to the threshold the formula no longer holds."
+note = "`amplitude` is the area. At `asymmetry` 0 the line is a Lorentzian, above 0 it moves to high x. The maximum lies at `center + asymmetry · sigma`."
+width = true
+range = { asymmetry = [-1.5, 1.5] }
+[[function.example]]
+name = "Strongly shifted Auger line"
+axis = "Kinetic energy (eV)"
+x = [202, 209]
+p = { amplitude = 1.0, center = 205.0, sigma = 0.3, asymmetry = 0.9 }
+[[function.example]]
+name = "Weakly shifted Auger line"
+axis = "Kinetic energy (eV)"
+x = [202, 208]
+p = { amplitude = 1.0, center = 205.0, sigma = 0.3, asymmetry = 0.1 }
+
+# ---------------------------------------------------------------- maps
+
+[[function]]
+model = "gaussian2d"
+family = "maps"
+title = "Two-dimensional Gaussian"
+formula = "A \\exp\\!\\left(-\\dfrac{(x-c_x)^2}{2\\sigma_x^2}-\\dfrac{(y-c_y)^2}{2\\sigma_y^2}\\right)"
+what = "One peak over a map, with its own width along each axis."
+use = "A spot on a detector, or one band of an excitation-emission map."
+note = "The two widths lie along the axes. A tilted ellipse cannot be described; turn the data first."
+[[function.example]]
+name = "Excitation-emission map"
+axis = "Emission wavelength (nm)"
+axis_y = "Excitation wavelength (nm)"
+x = [400, 600]
+y = [300, 420]
+p = { amplitude = 1.0, center_x = 490, center_y = 355, sigma_x = 28, sigma_y = 14 }
+[[function.example]]
+name = "Spot on a detector"
+axis = "Column (pixel)"
+axis_y = "Row (pixel)"
+x = [0, 64]
+y = [0, 48]
+p = { amplitude = 1.0, center_x = 30, center_y = 22, sigma_x = 5, sigma_y = 6 }
+
+[[function]]
+model = "gaussian_nd"
+family = "maps"
+title = "Gaussian in any number of dimensions"
+formula = "A \\exp\\!\\left(-\\displaystyle\\sum_i \\dfrac{(x_i-c_i)^2}{2\\sigma_i^2}\\right)"
+what = "The same peak in three or more dimensions. The number of `center_0`, `center_1`, … sets the dimension."
+use = "A spot in a measured volume, or a map that also changes with time or temperature."
+note = "Build it as a `ModelNodeSpec`; there is no short function for it. The widths lie along the axes, as in two dimensions."
+[[function.example]]
+name = "Spot in a volume"
+axis = "x (µm)"
+axis_y = "y (µm)"
+axis_z = "z (µm)"
+x = [0, 10]
+y = [0, 10]
+z = [0, 10]
+p = { amplitude = 1.0, center_0 = 4.5, center_1 = 5.5, center_2 = 5, sigma_0 = 1.6, sigma_1 = 1.2, sigma_2 = 2 }
+[[function.example]]
+name = "Diffraction spot over a rocking scan"
+axis = "Column (pixel)"
+axis_y = "Row (pixel)"
+axis_z = "Rocking angle (°)"
+x = [0, 32]
+y = [0, 32]
+z = [-1, 1]
+p = { amplitude = 1.0, center_0 = 15, center_1 = 17, center_2 = 0.1, sigma_0 = 3, sigma_1 = 4.5, sigma_2 = 0.35 }
+
+[[function]]
+model = "gaussian2d_corr"
+family = "maps"
+title = "Tilted two-dimensional Gaussian"
+what = "A bell over a map whose long axis is turned against the axes of the plot."
+use = "Diagonal peaks in a two-dimensional spectrum, or a beam spot that is not aligned with the camera."
+note = "`rho` lies between −1 and 1. It is the tilt: 0 gives `gaussian2d`, and values close to ±1 a thin diagonal line."
+formula = "\\begin{gathered} A\\,\\exp\\!\\left(-\\dfrac{a^2 - 2\\rho\\,ab + b^2}{2\\,(1-\\rho^2)}\\right) \\\\[1ex] a=\\dfrac{x-c_x}{\\sigma_x},\\quad b=\\dfrac{y-c_y}{\\sigma_y} \\end{gathered}"
+range = { rho = [-0.9, 0.9] }
+[[function.example]]
+name = "Diagonal peak in a 2D-IR spectrum"
+axis = "Pump frequency (cm⁻¹)"
+axis_y = "Probe frequency (cm⁻¹)"
+x = [1980, 2060]
+y = [1980, 2060]
+p = { amplitude = 1.0, center_x = 2020, center_y = 2020, sigma_x = 11, sigma_y = 11, rho = 0.7 }
+[[function.example]]
+name = "Laser spot on a camera"
+axis = "x (px)"
+axis_y = "y (px)"
+x = [0, 120]
+y = [0, 80]
+p = { amplitude = 1.0, center_x = 58, center_y = 41, sigma_x = 17, sigma_y = 9, rho = -0.5 }
+
+# ---------------------------------------------------------------- backgrounds
+
+[[function]]
+model = "constant"
+family = "background"
+title = "Constant"
+what = "One level."
+use = "Dark counts, or an offset that is the same everywhere."
+note = "Leave it out when the baseline was already subtracted. A free level that the data do not need makes every other error larger."
+[[function.example]]
+name = "Dark counts"
+axis = "Channel"
+x = [0, 1024]
+p = { c = 0.12 }
+[[function.example]]
+name = "Negative offset"
+axis = "Time (s)"
+x = [0, 60]
+p = { c = -0.05 }
+
+[[function]]
+model = "linear"
+family = "background"
+title = "Straight line"
+what = "A level that rises or falls evenly."
+use = "A sloping baseline over a short range, or a calibration line."
+note = "`intercept` is the value at x = 0, which can lie far outside your data. Shift the axis when its error looks too large."
+[[function.example]]
+name = "Sloping baseline"
+axis = "Wavelength (nm)"
+x = [400, 700]
+p = { slope = -0.0004, intercept = 0.35 }
+[[function.example]]
+name = "Calibration line"
+axis = "Concentration (mmol/L)"
+x = [0, 5]
+p = { slope = 0.21, intercept = 0.01 }
+
+[[function]]
+model = "quadratic"
+family = "background"
+title = "Parabola"
+what = "A bowl or a hill with its lowest or highest point at `center`."
+use = "You want the position of the vertex, for example the minimum of an energy curve."
+note = "For a curved background take [`polynomial2`](#polynomial2). When the curvature is 0, `center` has no effect and gets no error."
+[[function.example]]
+name = "Energy against bond length"
+axis = "Bond length (Å)"
+x = [1.0, 1.5]
+p = { amplitude = 9.0, center = 1.21, offset = 0.1 }
+[[function.example]]
+name = "Hill"
+axis = "Position (mm)"
+x = [-10, 10]
+p = { amplitude = -0.006, center = 1.5, offset = 1.0 }
+
+[[function]]
+model = "polynomial2"
+family = "background"
+title = "Second-order polynomial"
+what = "A gently curved baseline around a fixed point `x0`."
+use = "A curved background under peaks."
+note = "You choose `x0`, best the middle of the axis. The fit keeps it fixed. `c0` is then the level in the middle of your data."
+fixed = ["x0"]
+[[function.example]]
+name = "Fluorescence under a Raman spectrum"
+axis = "Raman shift (cm⁻¹)"
+x = [400, 1800]
+p = { c0 = 0.6, c1 = -0.0003, c2 = 2.5e-7, x0 = 1100 }
+[[function.example]]
+name = "Bent baseline"
+axis = "Wavelength (nm)"
+x = [300, 700]
+p = { c0 = 0.2, c1 = -0.0002, c2 = 1.5e-6, x0 = 500 }
+
+[[function]]
+model = "chebyshev"
+family = "background"
+title = "Chebyshev series"
+what = "One smooth curve over the whole axis, with as many terms as you ask for."
+use = "A background with more structure than a parabola."
+note = "Give the ends of your axis as `x_min` and `x_max`. A high order can take over broad peaks. Do not add a `constant` beside it: `c0` is one already."
+formula = "\\sum_{k=0}^{n} c_k\\,T_k(u),\\quad u=\\dfrac{2x-x_{\\min}-x_{\\max}}{x_{\\max}-x_{\\min}}"
+[[function.example]]
+name = "Fluorescence under a Raman spectrum"
+axis = "Raman shift (cm⁻¹)"
+x = [200, 1800]
+args = { order = 4, x_min = 200, x_max = 1800 }
+p = { c0 = 10.0, c1 = -3.0, c2 = -1.5, c3 = 0.8, c4 = 0.3 }
+[[function.example]]
+name = "Baseline of a powder pattern"
+axis = "2θ (°)"
+x = [10, 90]
+args = { order = 3, x_min = 10, x_max = 90 }
+p = { c0 = 120.0, c1 = -50.0, c2 = 22.0, c3 = -8.0 }
+
+[[function]]
+model = "bspline"
+family = "background"
+title = "Cubic spline"
+what = "A smooth curve that can bend in one place without moving in another."
+use = "A background whose shape changes along the axis and that no single formula describes."
+note = "Every interval between two knots needs data and should be wider than your peaks, or the spline takes them over. `m` knots give `m + 2` coefficients."
+formula = "\\sum_i c_i\\,B_i(x)"
+[[function.example]]
+name = "Amorphous hump in a powder pattern"
+axis = "2θ (°)"
+x = [10, 60]
+args = { knots = [10, 20, 30, 40, 60] }
+p = { c0 = 30.0, c1 = 34.0, c2 = 62.0, c3 = 70.0, c4 = 28.0, c5 = 20.0, c6 = 18.0 }
+[[function.example]]
+name = "Drifting baseline"
+axis = "Time (min)"
+x = [0, 30]
+args = { knots = [0, 10, 20, 30] }
+p = { c0 = 1.0, c1 = 1.4, c2 = 0.7, c3 = 1.2, c4 = 1.9, c5 = 1.6 }
+
+[[function]]
+model = "poly2d"
+family = "background"
+title = "Cubic surface"
+what = "A smooth surface under a map, with all terms up to the third order."
+use = "The background of a two-dimensional map."
+note = "Give the ends of your axes as `x_min`, `x_max`, `y_min` and `y_max`. For a plane or a quadratic surface, hold the higher coefficients at 0."
+formula = "\\sum_{i+j\\le 3} c_{ij}\\,T_i(u)\\,T_j(v)"
+fixed = ["x_min", "x_max", "y_min", "y_max"]
+[[function.example]]
+name = "Background of an emission map"
+axis = "Emission wavelength (nm)"
+axis_y = "Excitation wavelength (nm)"
+x = [400, 600]
+y = [300, 400]
+args = { x_min = 400, x_max = 600, y_min = 300, y_max = 400 }
+p = { c_0_0 = 5.0, c_1_0 = -1.5, c_0_1 = 1.2, c_2_0 = -0.8, c_1_1 = 0.4, c_0_2 = 0.2, c_3_0 = 0.3, c_2_1 = 0.1, c_1_2 = 0.1, c_0_3 = 0.05 }
+[[function.example]]
+name = "Uneven lighting of an image"
+axis = "x (px)"
+axis_y = "y (px)"
+x = [0, 640]
+y = [0, 480]
+args = { x_min = 0, x_max = 640, y_min = 0, y_max = 480 }
+p = { c_0_0 = 100.0, c_1_0 = 6.0, c_0_1 = 12.0, c_2_0 = -15.0, c_1_1 = 2.0, c_0_2 = -4.0, c_3_0 = 1.0, c_2_1 = 1.0, c_1_2 = 1.0, c_0_3 = 1.0 }
+
+# ---------------------------------------------------------------- steps
+
+[[function]]
+model = "arctan_step"
+family = "steps"
+title = "Arctan step"
+what = "A rising edge that approaches its plateaus slowly."
+use = "The absorption edge under an X-ray absorption spectrum, broadened by the core-hole lifetime."
+note = "Ten `sigma` past the edge the curve is still 3 % below its plateau. Measure far enough on both sides."
+[[function.example]]
+name = "Iron K edge"
+axis = "Energy (eV)"
+x = [7080, 7180]
+p = { amplitude = 1.0, center = 7122, sigma = 1.8 }
+[[function.example]]
+name = "Copper K edge"
+axis = "Energy (eV)"
+x = [8950, 9030]
+p = { amplitude = 1.0, center = 8985, sigma = 1.6 }
+
+[[function]]
+model = "tanh_step"
+family = "steps"
+title = "Tanh step"
+what = "A rising edge that settles quickly."
+use = "Smooth interfaces, such as a magnetic domain wall."
+note = "The same curve as a logistic function with the rate 2/`sigma`."
+[[function.example]]
+name = "Domain wall"
+axis = "Position (nm)"
+x = [-60, 60]
+p = { amplitude = 1.0, center = 0, sigma = 9 }
+[[function.example]]
+name = "Melting of a protein"
+axis = "Temperature (°C)"
+x = [30, 80]
+p = { amplitude = 1.0, center = 56, sigma = 5 }
+
+[[function]]
+model = "erfc_step"
+family = "steps"
+title = "Erfc step"
+what = "A **falling** edge: the running sum of a Gaussian."
+use = "Knife-edge beam scans and depth profiles, where a Gaussian blurs a sharp edge."
+note = "`sigma` is the standard deviation of the blur. For a rising edge use a negative `amplitude` and a [`constant`](#constant)."
+[[function.example]]
+name = "Knife-edge scan"
+axis = "Blade position (mm)"
+x = [-2, 2]
+p = { amplitude = 1.0, center = 0, sigma = 0.35 }
+[[function.example]]
+name = "Depth profile"
+axis = "Depth (nm)"
+x = [0, 100]
+p = { amplitude = 1.0, center = 40, sigma = 7 }
+
+[[function]]
+model = "exp_gaussian_step"
+family = "steps"
+title = "Step with a slow approach"
+what = "A quick start like that of `erfc_step`, then an exponential approach to the upper level."
+use = "A signal that builds up behind an instrument response, or the running integral of an `exp_gaussian` peak."
+note = "`amplitude` is the height of the step. `gamma` is a rate: the approach takes about 1/`gamma`."
+[[function.example]]
+name = "Growing product signal"
+axis = "Time (ps)"
+x = [-2, 12]
+p = { amplitude = 1.0, center = 0.0, sigma = 0.3, gamma = 0.5 }
+[[function.example]]
+name = "Detector switching on"
+axis = "Time (ms)"
+x = [0, 50]
+p = { amplitude = 3.3, center = 10, sigma = 1.5, gamma = 0.15 }
+
+[[function]]
+model = "exp_conv_exp_step"
+family = "steps"
+title = "Step after two decays"
+what = "Zero up to an onset, then a soft start and an exponential approach to the upper level."
+use = "The end product of two steps in a row, A to B to C."
+note = "`amplitude` is the height of the step. The two rates can be exchanged without a change of the curve, so bound them apart."
+range = { lam1 = [0.8, 3], lam2 = [0.1, 0.6] }
+[[function.example]]
+name = "End product of a reaction"
+axis = "Time (min)"
+x = [0, 20]
+p = { amplitude = 1.0, center = 1.0, lam1 = 1.2, lam2 = 0.3 }
+[[function.example]]
+name = "Release from a capsule"
+axis = "Time (h)"
+x = [0, 24]
+p = { amplitude = 100.0, center = 2.0, lam1 = 2.0, lam2 = 0.25 }
+
+# ---------------------------------------------------------------- decays
+
+[[function]]
+model = "double_exponential"
+family = "decay"
+title = "Double exponential"
+what = "A fast and a slow decay added together."
+use = "Two populations or two steps, each with its own lifetime."
+note = "`lam1` and `lam2` are **rates**. The lifetimes are $1/\\lambda$. When the two rates are closer than a factor of about three, the data rarely tell them apart."
+[[function.example]]
+name = "Fluorescence lifetime"
+axis = "Time (ns)"
+x = [0, 25]
+p = { A1 = 0.7, lam1 = 0.9, A2 = 0.3, lam2 = 0.12 }
+[[function.example]]
+name = "Transient absorption"
+axis = "Delay (ps)"
+x = [0, 500]
+p = { A1 = 0.6, lam1 = 0.05, A2 = 0.4, lam2 = 0.004 }
+
+[[function]]
+model = "kww"
+family = "decay"
+title = "Stretched exponential"
+what = "A decay that starts fast and gets slower and slower."
+use = "Glasses, polymers and other samples with a spread of lifetimes."
+note = "`beta = 1` is a plain exponential. The curve passes $A/e$ at `tau` for every `beta`. For x below 0 it is 0."
+range = { beta = [0.3, 2] }
+[[function.example]]
+name = "Relaxation of a glass"
+axis = "Time (s)"
+x = [0, 1000]
+p = { amplitude = 1.0, tau = 150, beta = 0.6 }
+[[function.example]]
+name = "Compressed decay of a gel"
+axis = "Time (s)"
+x = [0, 100]
+p = { amplitude = 1.0, tau = 40, beta = 1.5 }
+
+[[function]]
+model = "irf_exp"
+family = "decay"
+title = "Decay behind an instrument response"
+what = "A decay whose sharp start is blurred by the instrument."
+use = "Fluorescence lifetimes and pump-probe traces that are not much longer than the pulse."
+note = "`tau` is a lifetime, not a rate. `amplitude` is the height without the blur. Start `sigma` above 0 and give it a minimum above 0."
+[[function.example]]
+name = "Fluorescence lifetime"
+axis = "Time (ns)"
+x = [-1, 15]
+p = { amplitude = 1.0, center = 0.5, sigma = 0.15, tau = 3.2 }
+[[function.example]]
+name = "Pump-probe trace"
+axis = "Delay (fs)"
+x = [-300, 1500]
+p = { amplitude = 0.02, center = 20, sigma = 60, tau = 350 }
+
+[[function]]
+model = "kinetic_species"
+family = "decay"
+title = "Species that turn into each other"
+what = "The signal of a whole reaction scheme, here A to B and B back to the ground state."
+use = "Transient absorption with an intermediate state. The names of the rates state the scheme: `k_0_1` leads from species 0 to species 1, `k_1` leads out of the scheme."
+note = "Two rates that are equal are refused. In this scheme the two rates can be exchanged when the amplitudes follow, so the start decides which comes first."
+formula = "\\sum_i A_i\\,(n_i\\otimes N_\\sigma)(x-c),\\quad \\dfrac{\\mathrm{d}n}{\\mathrm{d}t}=K\\,n"
+range = { amplitude_1 = [0.1, 1.2], k_0_1 = [1.0, 4.0], k_1 = [0.05, 0.6] }
+[[function.example]]
+name = "Intermediate that absorbs less"
+axis = "Time (ps)"
+x = [-1, 15]
+p = { amplitude_0 = 1.0, amplitude_1 = 0.4, k_0_1 = 2.0, k_1 = 0.1, center = 0.0, sigma = 0.1 }
+[[function.example]]
+name = "Intermediate that absorbs more"
+axis = "Time (ns)"
+x = [-1, 20]
+p = { amplitude_0 = 0.3, amplitude_1 = 1.0, k_0_1 = 1.2, k_1 = 0.2, center = 0.5, sigma = 0.2 }
+
+[[function]]
+model = "kinetic_ode"
+family = "decay"
+title = "Species that react with each other"
+what = "Reactions of second and third order, solved numerically. Here two of a kind meet and vanish, beside a simple decay."
+use = "A decay that is faster at high concentration, such as the annihilation of triplets or excitons."
+note = "No ready-made package contains this function. Build SpectraFit-Core from source with the feature `ode`. Hold `center`: a free one moves a jump over the data."
+formula = "\\begin{gathered} \\sum_i A_i\\,n_i(x-c) \\\\[1ex] \\dfrac{\\mathrm{d}n}{\\mathrm{d}t}=\\sum_r(\\nu^\\mathrm{out}_r-\\nu^\\mathrm{in}_r)\\,k_r\\prod_{i\\in r}n_i \\end{gathered}"
+fixed = ["center"]
+[[function.example]]
+name = "Triplet annihilation"
+axis = "Time (µs)"
+x = [0, 40]
+p = { amplitude_0 = 1.0, k_0 = 0.05, k_0_0_to = 0.2, center = 0.0 }
+[[function.example]]
+name = "Excitons in a film"
+axis = "Time (ps)"
+x = [0, 500]
+p = { amplitude_0 = 0.03, k_0 = 0.004, k_0_0_to = 0.01, center = 0.0 }
+
+# ---------------------------------------------------------------- saturation
+
+[[function]]
+model = "saturating_exponential"
+family = "growth"
+title = "Saturating exponential"
+what = "A rise that slows down until it reaches a plateau."
+use = "Charging, uptake, and other first-order growth."
+note = "`amplitude` is the plateau, not a peak height. After a time of 3/`rate` the curve has reached 95 % of it."
+[[function.example]]
+name = "Oxygen demand"
+axis = "Time (days)"
+x = [0, 12]
+p = { amplitude = 214, rate = 0.55 }
+[[function.example]]
+name = "Charging a capacitor"
+axis = "Time (ms)"
+x = [0, 50]
+p = { amplitude = 5.0, rate = 0.1 }
+
+[[function]]
+model = "power_saturation"
+family = "growth"
+title = "Power-law saturation"
+what = "Like the saturating exponential, but the last part of the rise takes longer."
+use = "Adsorption data that a plain exponential leaves too early."
+note = "`amplitude` is the plateau. When your data end long before it, `amplitude` and `rate` are strongly correlated."
+[[function.example]]
+name = "Adsorbed volume"
+axis = "Pressure"
+x = [0, 800]
+p = { amplitude = 338, rate = 0.00039 }
+[[function.example]]
+name = "Up to the plateau"
+axis = "Pressure"
+x = [0, 20]
+p = { amplitude = 1.0, rate = 0.8 }
+
+[[function]]
+model = "power_law_offset"
+family = "growth"
+title = "Power law with offset"
+what = "A slow fall without a time scale of its own."
+use = "Ageing, creep and magnetisation that relax over many decades."
+note = "`offset + x` must stay above 0 for every point. The exponent is $-1/s$ with $s$ = `shape`."
+[[function.example]]
+name = "Magnetic relaxation"
+axis = "Time (h)"
+x = [0, 50]
+p = { amplitude = 10, offset = 5, shape = 2 }
+[[function.example]]
+name = "Afterglow"
+axis = "Time (s)"
+x = [0, 30]
+p = { amplitude = 1.0, offset = 1, shape = 0.8 }
+
+[[function]]
+model = "mgh09_rational"
+family = "growth"
+title = "Kowalik–Osborne rational"
+what = "A quotient of two parabolas that starts at 0 and levels off."
+use = "Enzyme kinetics, and the NIST test problem MGH09."
+note = "`amplitude` is the level for large x. The other three parameters shift together, so expect large errors on few points."
+[[function.example]]
+name = "Enzyme reaction"
+axis = "Concentration"
+x = [0, 4]
+p = { amplitude = 0.193, num_lin = 0.191, den_lin = 0.123, den_const = 0.136 }
+[[function.example]]
+name = "Overshoot"
+axis = "Concentration"
+x = [0, 8]
+p = { amplitude = 1.0, num_lin = 2.5, den_lin = 0.4, den_const = 0.8 }
+
+[[function]]
+model = "rational_cubic"
+family = "growth"
+title = "Cubic rational"
+what = "A quotient of two cubic polynomials. It bends almost any way you want."
+use = "Smooth calibration curves without a physical model, such as the NIST problems Thurber and Kirby2."
+note = "Do not use it outside the measured range: the denominator can pass through 0. Hold `a3` and `b3` at 0 for a quotient of parabolas."
+[[function.example]]
+name = "Electron mobility"
+axis = "log₁₀ of the carrier density"
+x = [-3, 2.4]
+p = { a0 = 1288, a1 = 1491, a2 = 583, a3 = 75.4, b1 = 0.966, b2 = 0.398, b3 = 0.0497 }
+[[function.example]]
+name = "Microscope line widths"
+axis = "Line position"
+x = [10, 380]
+p = { a0 = 1.67, a1 = -0.139, a2 = 0.0026, a3 = 0, b1 = -0.00172, b2 = 2.17e-5, b3 = 0 }
+fixed = ["a3", "b3"]
+
+[[function]]
+model = "generalised_logistic"
+family = "growth"
+title = "Generalised logistic"
+what = "An S-shaped growth curve whose turning point can lie early or late."
+use = "Growth of plants, cells or films, and dose-response curves."
+note = "`shape = 1` is the plain logistic curve. The steepest point then lies at `shift / rate`."
+[[function.example]]
+name = "Growth of a plant"
+axis = "Time (weeks)"
+x = [0, 16]
+p = { amplitude = 700, shift = 5.28, rate = 0.76, shape = 1.28 }
+[[function.example]]
+name = "Cell culture"
+axis = "Time (h)"
+x = [0, 48]
+p = { amplitude = 1.0, shift = 5, rate = 0.25, shape = 1.0 }
+
+[[function]]
+model = "exp_over_linear"
+family = "growth"
+title = "Exponential over a line"
+what = "A decay divided by a straight line: steep at first, then flat."
+use = "The ultrasonic response against distance in the NIST problems Chwirut1 and Chwirut2."
+note = "The start value is 1/`lin_const`. Keep `lin_const + lin_slope · x` above 0."
+[[function.example]]
+name = "Ultrasonic response"
+axis = "Metal distance"
+x = [0.5, 6]
+p = { rate = 0.167, lin_const = 0.00517, lin_slope = 0.01215 }
+[[function.example]]
+name = "Slower decay"
+axis = "Distance (mm)"
+x = [0, 10]
+p = { rate = 0.05, lin_const = 1.0, lin_slope = 0.4 }
+
+[[function]]
+model = "hill"
+family = "growth"
+title = "Hill curve"
+what = "An S-shaped rise from 0 to a plateau that covers a few decades of x."
+use = "Dose and response, or the binding of a ligand."
+note = "`x_half` is the x at half the plateau. The steepness `n` is only well determined when the data reach both levels."
+[[function.example]]
+name = "Dose and response"
+axis = "Concentration (µM)"
+x = [0, 50]
+p = { amplitude = 100.0, x_half = 8.0, n = 1.6 }
+[[function.example]]
+name = "Oxygen bound to haemoglobin"
+axis = "Oxygen pressure (kPa)"
+x = [0, 14]
+p = { amplitude = 1.0, x_half = 3.6, n = 2.7 }
+
+[[function]]
+model = "logarithmic"
+family = "growth"
+title = "Logarithm"
+what = "A rise that never ends but becomes slower and slower."
+use = "Slow relaxation, or an electrode potential against concentration."
+note = "`x + x_off` must stay above 0, or the curve is not defined. Add a `constant` for the offset in y."
+[[function.example]]
+name = "Slow creep"
+axis = "Time (h)"
+x = [0, 100]
+p = { amplitude = 0.8, x_off = 1.5 }
+[[function.example]]
+name = "Electrode potential"
+axis = "Concentration (mM)"
+x = [0, 20]
+p = { amplitude = 25.7, x_off = 2.0 }
+
+# ---------------------------------------------------------------- optics
+
+[[function]]
+model = "tauc"
+family = "optics"
+title = "Tauc edge"
+what = "Zero below the band gap, then a power law."
+use = "The absorption edge of a semiconductor or an amorphous film."
+note = "`exponent` is 0.5 for a direct gap and 2 for an indirect or amorphous one. Hold it fixed: free, it is strongly correlated with `e_gap`."
+fixed = ["exponent"]
+range = { exponent = [0.5, 3] }
+[[function.example]]
+name = "Direct gap"
+axis = "Photon energy (eV)"
+x = [1.2, 2.2]
+p = { amplitude = 1.0, e_gap = 1.42, exponent = 0.5 }
+[[function.example]]
+name = "Amorphous film"
+axis = "Photon energy (eV)"
+x = [1.4, 3.0]
+p = { amplitude = 0.8, e_gap = 1.75, exponent = 2 }
+
+[[function]]
+model = "cauchy_dispersion"
+family = "optics"
+title = "Cauchy dispersion"
+what = "A refractive index that falls slowly with the wavelength."
+use = "Transparent glasses, liquids and films in the visible range."
+note = "Give x as a wavelength in µm, so that `b` and `c` stay readable numbers. The formula fails close to an absorption band."
+[[function.example]]
+name = "Crown glass"
+axis = "Wavelength (µm)"
+x = [0.38, 1.0]
+p = { a = 1.504, b = 0.0042, c = 0.00002 }
+[[function.example]]
+name = "Dense flint glass"
+axis = "Wavelength (µm)"
+x = [0.4, 1.0]
+p = { a = 1.728, b = 0.0126, c = 0.0003 }
+
+# ---------------------------------------------------------------- oscillations, measured curves
+
+[[function]]
+model = "sinusoid"
+family = "other"
+title = "Sine wave"
+what = "A steady oscillation around 0."
+use = "Interference fringes, or a periodic disturbance under your signal."
+note = "Start `omega` close to its value: within $2\\pi$ divided by the length of the axis. Bound `amplitude` and `omega` by 0, because a change of sign gives the same curve again."
+range = { phase = [-3, 3] }
+[[function.example]]
+name = "Fringes of a thin film"
+axis = "Wavenumber (cm⁻¹)"
+x = [1000, 1600]
+p = { amplitude = 0.05, omega = 0.05, phase = 0.4 }
+[[function.example]]
+name = "Mains hum"
+axis = "Time (ms)"
+x = [0, 80]
+p = { amplitude = 2.0, omega = 0.314, phase = 1.0 }
+
+[[function]]
+model = "reference"
+family = "other"
+title = "Measured reference curve"
+what = "A curve you measured yourself, scaled and moved along the axis."
+use = "A mixture of known spectra, or two scans that are shifted against each other."
+note = "The reference must reach further than your data on both sides, or the shift cannot move. The noise of the reference does not enter the standard errors."
+formula = "A\\,R(x-\\delta),\\quad \\delta=\\text{shift}"
+[[function.example]]
+name = "Absorption edge of a foil"
+axis = "Energy (eV)"
+x = [7100, 7160]
+range = { shift = [-4, 4] }
+p = { amplitude = 0.8, shift = 1.5 }
+table = { x = [7090, 7170], points = 81, nodes = [
+  { model = "arctan_step", p = { amplitude = 1.0, center = 7120, sigma = 1.5 } },
+  { model = "gaussian", p = { amplitude = 0.4, center = 7127, sigma = 3.0 } },
+] }
+[[function.example]]
+name = "Component of a mixture"
+axis = "Wavelength (nm)"
+x = [420, 680]
+range = { shift = [-12, 12] }
+p = { amplitude = 0.35, shift = -3.0 }
+table = { x = [400, 700], points = 61, nodes = [
+  { model = "gaussian", p = { amplitude = 1.0, center = 510, sigma = 22 } },
+  { model = "gaussian", p = { amplitude = 0.6, center = 590, sigma = 18 } },
+] }

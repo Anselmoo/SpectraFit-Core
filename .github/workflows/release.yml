@@ -1,5 +1,28 @@
 name: Release
 
+# A tag on main becomes a release: final versions, alphas, betas and release candidates alike.
+#
+#   provenance -> build -> version-guard -> testpypi-state -> publish-testpypi
+#     -> verify-testpypi -> pypi-guard -> publish-pypi -> verify-pypi -> github-release
+#
+# `sbom` and `attest` run next to testpypi-state; the first upload waits for all three. Both uploads
+# wait for `compare` too: it refuses a file that the commit does not explain
+# (scripts/dist_compare.py).
+#
+# Only the push of a tag uploads. A start by hand runs provenance, build, compare and sbom on all
+# systems and ends there, also when it is started on a tag.
+#
+# The files are built ONCE. The build job hands on the number of the artifact and the SHA-256 of
+# each file; every later job takes the files by that number, and what TestPyPI and PyPI hold is
+# compared with those values (scripts/release_check.py). `publish-pypi` runs in the environment
+# `pypi`, which has to ask a maintainer for approval. That is a setting of the repository and not in
+# this file: GitHub creates a missing environment by itself, without that protection. `pypi-guard`
+# reads the setting and stops the run without a required reviewer.
+#
+# A second run for the same version is green without an upload if the index has equal files, and
+# red if not. After a failure run the failed jobs again and not all of them, because a new build
+# does not have to give the same bytes. The number of a version is never changed here.
+
 on:
   push:
     tags:
@@ -9,13 +32,93 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  provenance:
+    # The GitLab commit this mirror commit was synced from, compiled into the
+    # release wheels and written as their Source-Commit. A tag without the
+    # trailer stops here; the tag-free dry run then builds unstamped.
+    name: Read provenance
+    runs-on: ubuntu-latest
+    outputs:
+      core_sha: ${{ steps.read.outputs.core_sha }}
+      source_commit: ${{ steps.read.outputs.source_commit }}
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0  # main is needed to see whether the tag is on it
+
+      - name: Refuse a tag that is not on main or has another version than the source
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 scripts/release_check.py tag "$TAG" --main origin/main
+
+      - name: Note the commit that is built
+        id: commit
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Read the GitLab-Commit trailer
+        id: read
+        env:
+          GIT_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          optional=(--optional)
+          case "$GIT_REF" in refs/tags/v*) optional=() ;; esac
+          python3 scripts/stamp_dev_version.py provenance "${optional[@]}" >> "$GITHUB_OUTPUT"
+
   build:
-    # Wheels for CPython 3.13/3.14 on Linux (manylinux_2_28), macOS
-    # (universal2) and Windows, plus the sdist, merged into the artifact
-    # `python-package-distributions`. Shared with wheel-smoke.yml, so what a
-    # tag publishes is exactly what PRs and main already installed and tested.
+    # One abi3 wheel (CPython 3.13 and later) each for Linux x86_64 and aarch64
+    # (manylinux_2_28), macOS arm64 and x86_64 and Windows, plus the sdist, merged into the artifact
+    # `python-package-distributions`. Shared with wheel-smoke.yml, so the
+    # same steps have run for pull requests and main before. The files of a tag are
+    # built anew here, and verify-testpypi installs and runs them before PyPI.
+    needs: provenance
     uses: ./.github/workflows/build-wheels.yml
+    with:
+      core_sha: ${{ needs.provenance.outputs.core_sha }}
+      source_commit: ${{ needs.provenance.outputs.source_commit }}
+
+  compare:
+    # Every file of every package is explained by the commit, before anything is uploaded.
+    name: Compare the files with the commit
+    needs: [provenance, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Download distribution artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: dist/
+
+      - name: Compare the files with the SHA-256 of the build
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SUMS" > SHA256SUMS
+          (cd dist && sha256sum --strict --check ../SHA256SUMS)
+          [ "$(find dist -type f | wc -l)" -eq "$(wc -l < SHA256SUMS)" ]
+
+      - name: Compare the files with the commit
+        env:
+          SOURCE_COMMIT: ${{ needs.provenance.outputs.source_commit }}
+        run: python3 scripts/dist_compare.py dist --commit HEAD --source-commit "$SOURCE_COMMIT"
+
+      - name: Write SHA256SUMS to the job summary
+        run: |
+          set -euo pipefail
+          { echo "## SHA256SUMS"; echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   version-guard:
     name: Version guard (metadata == tag)
@@ -25,7 +128,7 @@ jobs:
     # never from file names -- and refuses to go on unless every artifact
     # carries exactly the tagged version. Tag first and bump later, and this
     # job stops the run before anything reaches an index.
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.guard.outputs.version }}
@@ -34,7 +137,7 @@ jobs:
       - name: Download distribution artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
         with:
-          name: python-package-distributions
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: dist/
 
       - name: Set up Python
@@ -115,6 +218,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
 
@@ -126,6 +231,7 @@ jobs:
           path: .
 
       - name: Upload SBOM artifact
+        id: upload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
         with:
           name: sbom
@@ -133,12 +239,11 @@ jobs:
 
   attest:
     name: Attest build provenance
-    needs: [build, version-guard]
+    needs: [build, compare, version-guard]
     # actions/attest-build-provenance publishes a real attestation tied to
     # this repo, which is more than "just the CI run" -- skip it on the
-    # tag-free workflow_dispatch build dry run (github.ref never starts with
-    # refs/tags/v for workflow_dispatch, so this is also naturally guarded).
-    if: startsWith(github.ref, 'refs/tags/v')
+    # build dry run by hand, also on one that is started on a tag.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -148,7 +253,7 @@ jobs:
       - name: Download distribution artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
         with:
-          name: python-package-distributions
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: dist/
 
       - name: Generate provenance attestation
@@ -156,10 +261,29 @@ jobs:
         with:
           subject-path: dist/*
 
+  testpypi-state:
+    name: Compare with TestPyPI
+    needs: [build, compare, version-guard]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    outputs:
+      upload: ${{ steps.index.outputs.upload }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Find out whether this version is there already
+        id: index
+        env:
+          VERSION: ${{ needs.version-guard.outputs.version }}
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_check.py index "$VERSION" --index testpypi >> "$GITHUB_OUTPUT"
+
   publish-testpypi:
     name: Publish to TestPyPI
-    needs: [build, sbom, attest, version-guard]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [provenance, build, compare, sbom, attest, version-guard, testpypi-state]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment:
       name: testpypi
@@ -170,10 +294,36 @@ jobs:
       - name: Download distribution artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
         with:
-          name: python-package-distributions
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: dist/
 
+      - name: Compare the files with the SHA-256 of the build
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SUMS" > SHA256SUMS
+          (cd dist && sha256sum --strict --check ../SHA256SUMS)
+          [ "$(find dist -type f | wc -l)" -eq "$(wc -l < SHA256SUMS)" ]
+
+      - name: Refuse if the tag has moved since the build
+        env:
+          COMMIT: ${{ needs.provenance.outputs.commit }}
+          TAG: refs/tags/${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # An annotated tag has a second line, ending in ^{}, with its commit.
+          export GIT_TERMINAL_PROMPT=0
+          now=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$TAG" "$TAG^{}" | tail -n 1 | cut -f 1)
+          if [ -z "$COMMIT" ] || [ "$now" != "$COMMIT" ]; then
+            echo "::error::$TAG names ${now:-nothing}, the files were built from $COMMIT"
+            exit 1
+          fi
+
+      # skip-existing is for an upload that broke off. It cannot hide another file: the jobs before
+      # and after this one compare what the index has. The same holds for PyPI below.
       - name: Publish to TestPyPI
+        if: needs.testpypi-state.outputs.upload == 'true'
         # Trusted publishing (OIDC): no token/password is passed.
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33  # release/v1
         with:
@@ -182,8 +332,8 @@ jobs:
 
   verify-testpypi:
     name: Verify TestPyPI package (${{ matrix.os }}, py${{ matrix.python-version }})
-    needs: publish-testpypi
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, version-guard, publish-testpypi]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -193,74 +343,100 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      VERSION: ${{ needs.version-guard.outputs.version }}
+      SUMS: ${{ needs.build.outputs.sums }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Create a fresh virtual environment
-        run: python -m venv .venv-verify
+      - name: Compare every file on TestPyPI with the build
+        run: python scripts/release_check.py index "$VERSION" --index testpypi --complete
 
-      - name: Install from TestPyPI with retries
+      # The package from TestPyPI alone; its dependencies come with the checked file, from PyPI.
+      - name: Download the wheel from TestPyPI, compare and install it
+        env:
+          WORK: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            source .venv-verify/Scripts/activate
-          else
-            source .venv-verify/bin/activate
-          fi
-          python -m pip install --upgrade pip
-          TAG="${GITHUB_REF_NAME}"
-          VERSION="${TAG#v}"
+          python -m venv "$WORK/venv"
+          if [ "$RUNNER_OS" = "Windows" ]; then py="$WORK/venv/Scripts/python"; else py="$WORK/venv/bin/python"; fi
           for attempt in {1..8}; do
-            if python -m pip install \
-              --index-url https://test.pypi.org/simple/ \
-              --extra-index-url https://pypi.org/simple/ \
-              "spectrafit-core==${VERSION}"; then
+            if "$py" -m pip download --no-deps --only-binary :all: --no-cache-dir \
+              --index-url https://test.pypi.org/simple/ -d "$WORK/wheel" "spectrafit-core==$VERSION"; then
               break
             fi
-            if [ "$attempt" -eq 8 ]; then
-              echo "Package was not installable from TestPyPI after retries."
-              exit 1
-            fi
-            echo "Retrying TestPyPI install in 20s (attempt ${attempt}/8)..."
+            [ "$attempt" -lt 8 ] || { echo "::error::$VERSION is not downloadable from TestPyPI"; exit 1; }
             sleep 20
           done
+          printf '%s\n' "$SUMS" > "$WORK/SHA256SUMS"
+          python scripts/stamp_dev_version.py verify-sums "$WORK/wheel" "$WORK/SHA256SUMS"
+          wheel=$(find "$WORK/wheel" -name '*.whl' | head -1)
+          "$py" -m pip install "$wheel"
+          echo "PY=$py" >> "$GITHUB_ENV"
 
-      - name: Smoke test (README quick-start)
+      - name: Quick start (README)
+        working-directory: ${{ runner.temp }}
         run: |
-          set -euo pipefail
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            source .venv-verify/Scripts/activate
-          else
-            source .venv-verify/bin/activate
-          fi
-          python -c "import spectrafit_core"
-          python -c "
+          "$PY" - <<'PYTHON'
           import numpy as np
+          import spectrafit_core
           from spectrafit_core import MeasurementData, compose, fit, gaussian
 
+          assert "site-packages" in spectrafit_core.__file__
           x = np.linspace(-5, 5, 200)
-          y = 3.0 * np.exp(-0.5 * ((x - 0.5) / 1.2) ** 2) + np.random.default_rng(0).normal(
-              0, 0.05, x.size
-          )
-          graph = compose([gaussian('peak1', amplitude=1.0, center=0.0, sigma=1.0)]).build()
+          y = 3.0 * np.exp(-0.5 * ((x - 0.5) / 1.2) ** 2) + np.random.default_rng(0).normal(0, 0.05, x.size)
+          graph = compose([gaussian("peak1", amplitude=1.0, center=0.0, sigma=1.0)]).build()
           result = fit(graph, MeasurementData(x=x.tolist(), y=y.tolist()))
-          assert result.r_squared > 0.99, f'r_squared too low: {result.r_squared}'
-          print('r_squared', result.r_squared)
-          "
+          assert result.r_squared > 0.99, result.r_squared
+          print("r_squared", result.r_squared)
+          PYTHON
+
+  pypi-guard:
+    name: No development version, and compare with PyPI
+    needs: [build, version-guard, verify-testpypi]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read  # to read the settings of an environment
+    outputs:
+      upload: ${{ steps.index.outputs.upload }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Download distribution artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: dist/
+
+      - name: Refuse to go on if nobody would be asked before the upload
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_check.py approval pypi
+
+      - name: Refuse everything but a final version, an alpha, a beta or a release candidate
+        run: python3 scripts/release_check.py releasable dist
+
+      - name: Find out whether this version is there already
+        id: index
+        env:
+          VERSION: ${{ needs.version-guard.outputs.version }}
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_check.py index "$VERSION" --index pypi >> "$GITHUB_OUTPUT"
 
   publish-pypi:
     name: Publish to PyPI
-    needs: [verify-testpypi, version-guard]
-    # Final releases only -- a PEP 440 pre-release (as decided by
-    # packaging.version.Version.is_prerelease in version-guard, from the
-    # artifacts' own metadata) stops at TestPyPI verification and goes out
-    # only as a GitHub prerelease.
-    if: |
-      startsWith(github.ref, 'refs/tags/v') &&
-      needs.version-guard.outputs.is_prerelease == 'false'
+    needs: [provenance, build, compare, version-guard, pypi-guard]
+    # Pre-releases too. The environment asks a maintainer for approval each time.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -271,29 +447,133 @@ jobs:
       - name: Download distribution artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
         with:
-          name: python-package-distributions
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: dist/
 
+      - name: Compare the files with the SHA-256 of the build
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SUMS" > SHA256SUMS
+          (cd dist && sha256sum --strict --check ../SHA256SUMS)
+          [ "$(find dist -type f | wc -l)" -eq "$(wc -l < SHA256SUMS)" ]
+
+      - name: Refuse if the tag has moved since the build
+        env:
+          COMMIT: ${{ needs.provenance.outputs.commit }}
+          TAG: refs/tags/${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # An annotated tag has a second line, ending in ^{}, with its commit.
+          export GIT_TERMINAL_PROMPT=0
+          now=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$TAG" "$TAG^{}" | tail -n 1 | cut -f 1)
+          if [ -z "$COMMIT" ] || [ "$now" != "$COMMIT" ]; then
+            echo "::error::$TAG names ${now:-nothing}, the files were built from $COMMIT"
+            exit 1
+          fi
+
+      # The approval can come days after pypi-guard. skip-existing would keep silent about a file that
+      # somebody else has uploaded since. No code of the repository runs in this job.
+      - name: Refuse if PyPI has got a file from another build since
+        env:
+          VERSION: ${{ needs.version-guard.outputs.version }}
+        run: |
+          set -euo pipefail
+          status=$(curl -sS --retry 5 --max-time 60 -o held.json -w '%{http_code}' \
+            "https://pypi.org/pypi/spectrafit-core/$VERSION/json")
+          case "$status" in
+            404) echo "PyPI does not have $VERSION" ;;
+            200)
+              python3 -c 'import json; [print(u["digests"]["sha256"], u["filename"], sep="  ") for u in json.load(open("held.json"))["urls"]]' > held
+              other=$(grep -Fxv -f SHA256SUMS held || [ "$?" -eq 1 ])
+              if [ -n "$other" ]; then
+                echo "::error::PyPI has files of $VERSION from another build: $other"
+                exit 1
+              fi ;;
+            *) echo "::error::PyPI answers $status for $VERSION"; exit 1 ;;
+          esac
+
       - name: Publish to PyPI
+        if: needs.pypi-guard.outputs.upload == 'true'
         # Trusted publishing (OIDC): the action authenticates via the job's
         # id-token permission above -- no password/secret. A PyPI trusted
         # publisher must be configured for spectrafit-core (project ->
         # publishing) so this repo+workflow is allowed to upload.
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33  # release/v1
+        with:
+          skip-existing: true
+
+  verify-pypi:
+    name: Verify PyPI package (${{ matrix.os }}, py${{ matrix.python-version }})
+    needs: [build, version-guard, publish-pypi]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.13", "3.14"]
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version-guard.outputs.version }}
+      SUMS: ${{ needs.build.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Compare every file on PyPI with the build
+        run: python scripts/release_check.py index "$VERSION" --index pypi --complete
+
+      # The package from PyPI alone; its dependencies come with the checked file, from PyPI.
+      - name: Download the wheel from PyPI, compare and install it
+        env:
+          WORK: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python -m venv "$WORK/venv"
+          if [ "$RUNNER_OS" = "Windows" ]; then py="$WORK/venv/Scripts/python"; else py="$WORK/venv/bin/python"; fi
+          for attempt in {1..8}; do
+            if "$py" -m pip download --no-deps --only-binary :all: --no-cache-dir \
+              --index-url https://pypi.org/simple/ -d "$WORK/wheel" "spectrafit-core==$VERSION"; then
+              break
+            fi
+            [ "$attempt" -lt 8 ] || { echo "::error::$VERSION is not downloadable from PyPI"; exit 1; }
+            sleep 20
+          done
+          printf '%s\n' "$SUMS" > "$WORK/SHA256SUMS"
+          python scripts/stamp_dev_version.py verify-sums "$WORK/wheel" "$WORK/SHA256SUMS"
+          wheel=$(find "$WORK/wheel" -name '*.whl' | head -1)
+          "$py" -m pip install "$wheel"
+          echo "PY=$py" >> "$GITHUB_ENV"
+
+      - name: Quick start (README)
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$PY" - <<'PYTHON'
+          import numpy as np
+          import spectrafit_core
+          from spectrafit_core import MeasurementData, compose, fit, gaussian
+
+          assert "site-packages" in spectrafit_core.__file__
+          x = np.linspace(-5, 5, 200)
+          y = 3.0 * np.exp(-0.5 * ((x - 0.5) / 1.2) ** 2) + np.random.default_rng(0).normal(0, 0.05, x.size)
+          graph = compose([gaussian("peak1", amplitude=1.0, center=0.0, sigma=1.0)]).build()
+          result = fit(graph, MeasurementData(x=x.tolist(), y=y.tolist()))
+          assert result.r_squared > 0.99, result.r_squared
+          print("r_squared", result.r_squared)
+          PYTHON
 
   github-release:
     name: Create GitHub Release
-    needs: [sbom, verify-testpypi, publish-pypi, version-guard]
-    # publish-pypi is skipped (not failed) for pre-releases -- accept either
-    # 'success' or 'skipped' for it, but require version-guard, sbom and
-    # verify-testpypi to have actually succeeded.
-    if: |
-      !cancelled() &&
-      startsWith(github.ref, 'refs/tags/v') &&
-      needs.version-guard.result == 'success' &&
-      needs.sbom.result == 'success' &&
-      needs.verify-testpypi.result == 'success' &&
-      (needs.publish-pypi.result == 'success' || needs.publish-pypi.result == 'skipped')
+    needs: [provenance, build, sbom, version-guard, verify-pypi]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -301,14 +581,28 @@ jobs:
       - name: Download distribution artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
         with:
-          name: python-package-distributions
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: dist/
 
       - name: Download SBOM artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
         with:
-          name: sbom
+          artifact-ids: ${{ needs.sbom.outputs.artifact_id }}
           path: .
+
+      - name: Refuse if the tag has moved since the build
+        env:
+          COMMIT: ${{ needs.provenance.outputs.commit }}
+          TAG: refs/tags/${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # An annotated tag has a second line, ending in ^{}, with its commit.
+          export GIT_TERMINAL_PROMPT=0
+          now=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$TAG" "$TAG^{}" | tail -n 1 | cut -f 1)
+          if [ -z "$COMMIT" ] || [ "$now" != "$COMMIT" ]; then
+            echo "::error::$TAG names ${now:-nothing}, the files were built from $COMMIT"
+            exit 1
+          fi
 
       - name: Create release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3

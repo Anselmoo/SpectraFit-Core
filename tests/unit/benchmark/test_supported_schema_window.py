@@ -8,8 +8,8 @@ to run the Python app), but it is PINNED to the canonical window by this test �
 so a schema bump that updates one side and forgets the other fails CI loudly
 instead of merging as a latent red.
 
-This is the named, non-bypassable guard the architecture-grilling tribunal
-required for the schema single-source-of-truth (closing the SP-3-class defect
+This is the named, non-bypassable guard
+of the schema single-source-of-truth (closing the defect
 where the web gate silently lagged the 1.5→1.6 rename). It runs in the default
 pytest suite — there is no ``--no-verify`` path around a failing test.
 """

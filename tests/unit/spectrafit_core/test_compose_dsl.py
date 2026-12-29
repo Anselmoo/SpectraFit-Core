@@ -43,23 +43,35 @@ from spectrafit_core.compose import (
     doniach_sunjic,
     double_exponential,
     erfc_step,
+    exp_conv_exp,
+    exp_conv_exp_step,
     exp_gaussian,
+    exp_gaussian_left,
+    exp_gaussian_step,
     exp_over_linear,
     fano,
     gaussian2d,
+    gaussian2d_corr,
     generalised_logistic,
     harmonic_ir,
+    hill,
+    irf_exp,
     kww,
     linear,
     log_normal,
+    logarithmic,
     mgh09_rational,
     moffat,
+    pci_approx,
     pearson7,
+    poly2d,
+    polynomial2,
     power_law_offset,
     power_saturation,
     quadratic,
     rational_cubic,
     saturating_exponential,
+    sinusoid,
     skewed_gaussian,
     split_gaussian,
     split_pearson7,
@@ -217,6 +229,10 @@ _FACTORY_FIXTURES: Final[dict[ModelType, tuple[Callable[..., ModelNodeSpec], dic
         mgh09_rational,
         {"amplitude": 0.2, "num_lin": 0.2, "den_lin": 0.1, "den_const": 0.05},
     ),
+    ModelType.POLYNOMIAL2: (
+        polynomial2,
+        {"c0": 1.5, "c1": -0.4, "c2": 0.3, "x0": 2.0},
+    ),
     ModelType.RATIONAL_CUBIC: (
         rational_cubic,
         {"a0": 1.2, "a1": 0.3, "a2": 0.15, "a3": 0.02, "b1": 0.05, "b2": 0.02, "b3": 0.001},
@@ -229,6 +245,72 @@ _FACTORY_FIXTURES: Final[dict[ModelType, tuple[Callable[..., ModelNodeSpec], dic
         exp_over_linear,
         {"rate": 0.5, "lin_const": 4.0, "lin_slope": 0.5},
     ),
+    ModelType.PCI_APPROX: (
+        pci_approx,
+        {"amplitude": 1.0, "center": 0.5, "sigma": 0.4, "asymmetry": 0.8},
+    ),
+    ModelType.EXP_CONV_EXP: (
+        exp_conv_exp,
+        {"amplitude": 1.0, "center": 0.5, "lam1": 1.5, "lam2": 0.4},
+    ),
+    ModelType.IRF_EXP: (
+        irf_exp,
+        {"amplitude": 2.0, "center": 0.5, "sigma": 0.6, "tau": 1.7},
+    ),
+    ModelType.EXP_GAUSSIAN_LEFT: (
+        exp_gaussian_left,
+        {"amplitude": 1.0, "center": 0.0, "sigma": 0.5, "gamma": 0.2},
+    ),
+    ModelType.EXP_CONV_EXP_STEP: (
+        exp_conv_exp_step,
+        {"amplitude": 1.0, "center": 0.5, "lam1": 1.5, "lam2": 0.4},
+    ),
+    ModelType.EXP_GAUSSIAN_STEP: (
+        exp_gaussian_step,
+        {"amplitude": 1.0, "center": 0.0, "sigma": 0.5, "gamma": 0.2},
+    ),
+    ModelType.HILL: (
+        hill,
+        {"amplitude": 1.0, "x_half": 1.5, "n": 2.0},
+    ),
+    ModelType.LOGARITHMIC: (
+        logarithmic,
+        {"amplitude": 1.0, "x_off": 0.5},
+    ),
+    ModelType.SINUSOID: (
+        sinusoid,
+        {"amplitude": 1.0, "omega": 3.1, "phase": 0.4},
+    ),
+    ModelType.POLY2D: (
+        poly2d,
+        {
+            "c_0_0": 0.7,
+            "c_1_0": -1.2,
+            "c_0_1": 0.8,
+            "c_2_0": 1.5,
+            "c_1_1": 0.3,
+            "c_0_2": -0.6,
+            "c_3_0": 0.9,
+            "c_2_1": 0.4,
+            "c_1_2": -1.1,
+            "c_0_3": 0.5,
+            "x_min": -0.9,
+            "x_max": 0.7,
+            "y_min": -1.3,
+            "y_max": 1.6,
+        },
+    ),
+    ModelType.GAUSSIAN2D_CORR: (
+        gaussian2d_corr,
+        {
+            "amplitude": 1.0,
+            "center_x": 0.1,
+            "center_y": -0.2,
+            "sigma_x": 0.5,
+            "sigma_y": 0.7,
+            "rho": 0.3,
+        },
+    ),
 }
 
 
@@ -237,14 +319,44 @@ _FACTORY_FIXTURES: Final[dict[ModelType, tuple[Callable[..., ModelNodeSpec], dic
 # `sigma_0..`), so it has no single canonical param tuple or fixed-arity factory
 # — it is constructed via explicit indexed parameters (see test_fit_nd.py), not
 # the fluent DSL. The exemption is named (not silent) so the invariant still
-# fails loudly for any *other* model that lacks a fixture/param table.
-_DSL_EXEMPT: Final[frozenset[ModelType]] = frozenset({ModelType.GAUSSIAN_ND})
+# fails loudly for any *other* model that lacks a fixture/param table. The factory of
+# ``reference`` takes a table besides its parameters and is tested in
+# test_reference_curve.py. Those of ``chebyshev`` and ``bspline`` take an order and knots and are
+# tested in test_linear_backgrounds.py.
+_DSL_EXEMPT: Final[frozenset[ModelType]] = frozenset(
+    {
+        ModelType.GAUSSIAN_ND,
+        ModelType.REFERENCE,
+        ModelType.CHEBYSHEV,
+        ModelType.BSPLINE,
+        ModelType.KINETIC_SPECIES,
+        ModelType.KINETIC_ODE,
+    },
+)
+
+
+# The parameters a factory holds, because no fit may vary them.
+_CONSTANTS: Final[dict[ModelType, tuple[str, ...]]] = {
+    ModelType.POLYNOMIAL2: ("x0",),
+    ModelType.POLY2D: ("x_min", "x_max", "y_min", "y_max"),
+}
 
 
 def test_every_model_type_has_a_fixture() -> None:
     """Every fixed-shape ``ModelType`` member is exercised by the fixture table."""
     missing = set(ModelType) - set(_FACTORY_FIXTURES) - _DSL_EXEMPT
     assert not missing, f"missing fixtures for {sorted(m.value for m in missing)}"
+
+
+def test_rho_is_bounded_unless_the_caller_says_otherwise() -> None:
+    """Without bounds a fit could leave the region where the peak exists."""
+    params = _FACTORY_FIXTURES[ModelType.GAUSSIAN2D_CORR][1]
+    free = gaussian2d_corr("g", **params).parameters["rho"]
+    assert (free.min, free.max) == (-1.0 + 1e-6, 1.0 - 1e-6)
+    given = gaussian2d_corr("g", **params, rho_min=0.0).parameters["rho"]
+    assert (given.min, given.max) == (0.0, 1.0 - 1e-6)
+    tied = gaussian2d_corr("g", **params, rho_expr="h.rho").parameters["rho"]
+    assert (tied.min, tied.max) == (float("-inf"), float("inf"))
 
 
 def test_every_model_type_has_a_canonical_param_table() -> None:
@@ -270,7 +382,16 @@ def test_factory_matches_handrolled_byte_identical(model_type: ModelType) -> Non
             ModelNodeSpec(
                 id=node_id,
                 model_type=model_type,
-                parameters={name: Parameter(value=value) for name, value in params.items()},
+                # The factory fixes a parameter that is a constant of its model.
+                parameters={
+                    name: Parameter(
+                        value=value,
+                        vary=name not in _CONSTANTS.get(model_type, ()),
+                        # A correlation is bounded to where the peak exists.
+                        **({"min": -1.0 + 1e-6, "max": 1.0 - 1e-6} if name == "rho" else {}),
+                    )
+                    for name, value in params.items()
+                },
             ),
         ],
     )
@@ -555,7 +676,7 @@ def test_compose_param_names_match_bench_registry() -> None:
 
     The bench registry is the parity oracle for Rust kernel shapes.  When the
     optional ``benchmark`` extra is installed, the canonical parameter names
-    must agree (``gaussian2d`` is registry-absent and skipped).
+    must agree (the 2-D kernels and the tabulated curve are registry-absent and skipped).
     """
     pytest.importorskip("lmfit")  # benchmark extra; skip on slim installs
     try:
@@ -564,8 +685,13 @@ def test_compose_param_names_match_bench_registry() -> None:
         pytest.skip("benchmark extra not on PYTHONPATH")
 
     for model_type, expected in CANONICAL_PARAMS.items():
-        if model_type is ModelType.GAUSSIAN2D:
-            continue  # 2-D model is not in the 1-D bench registry
+        if model_type in {
+            ModelType.GAUSSIAN2D,
+            ModelType.GAUSSIAN2D_CORR,
+            ModelType.POLY2D,
+            ModelType.REFERENCE,
+        }:
+            continue  # neither 2-D models nor a table are in the 1-D bench registry
         peak = MODEL_REGISTRY[model_type.value]
         assert peak.param_names == expected, (
             f"{model_type.value}: compose says {expected}, bench registry says {peak.param_names}"

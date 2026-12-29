@@ -1,7 +1,8 @@
-# Release-candidate wheels for the project's own PyPI package registry (#93).
+# Release-candidate wheels for the project's own PyPI package registry.
 # Internal only: official manylinux/macOS/Windows wheels are built on GitHub
-# Actions. Both jobs are manual and exist only in branch pipelines of `develop`
-# and `release/*`; nothing here runs without a click. Logic and its rationale
+# Actions. The two rc-wheel jobs are manual and exist only in branch pipelines
+# of `develop` and `release/*`; neither runs without a click. The dev-wheel job
+# at the end of this file is separate: it runs on every push to develop. Logic and its rationale
 # live in the scripts' headers: scripts/rc_wheel_publish.sh and
 # scripts/rc_wheel_install_smoke.sh.
 #
@@ -19,6 +20,12 @@
     # Weekly CI-image rebuild schedule (CI_IMAGE_REBUILD=true): only
     # build:ci-image runs; everything else stays out of that pipeline.
     - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
       when: never
     - if: '$CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH =~ /^release\//'
 
@@ -62,3 +69,207 @@ rc-wheel:install-smoke:
     expire_in: 90 days
     paths:
       - rc-wheel-smoke/
+
+# Development wheel of every develop commit: Linux x86_64 manylinux_2_28,
+# CPython 3.13, version <base>.dev<UTC commit time>, uploaded to this project's
+# PyPI registry with CI_JOB_TOKEN only. Logic and checks (core_sha of the built
+# binary, Source-Commit in METADATA, skip when the wheel of that version is
+# already in the registry) live in scripts/dev_wheel_build.sh.
+#
+# Two jobs, because uv installs a manylinux_2_28 wheel only where glibc is 2.28
+# or newer and the build image is manylinux2014 (glibc 2.17). `dev-wheel:build`
+# runs `--build-only` in the same digest-pinned PyO3 maturin image the script
+# uses with docker (tests/meta/test_dev_wheel_job.py keeps the two digests equal;
+# the runners cannot start docker themselves) and has no registry access.
+# `dev-wheel:publish` runs `--from-artifact` in a public uv image (Debian trixie,
+# glibc 2.41): it imports the built binary, checks core_sha against HEAD, runs an
+# evaluation, a description and three fits, and only then uploads. That image is pinned by digest and not `ci:latest`, which any
+# branch's build:ci-image overwrites; a digest of our own CI image would lose its
+# only tag at the next rebuild and could then be garbage-collected. The digest is
+# the multi-arch index of the named tag; bump tag and digest together. The job
+# prints the image it verifies in and refuses one without a digest.
+# `dev-wheel:publish` also needs `test:python:pytest` (optional, because
+# plain branch pipelines do not run it): where the suite runs, a failing
+# suite stops the upload. `dev-wheel:build` needs nothing from the tests.
+#
+# Uploads happen only in push pipelines of develop. In merge request and other
+# branch pipelines both jobs are manual and build and verify without uploading,
+# to check a change to the build before it reaches develop. The two jobs carry
+# the same rules (tests/meta/test_dev_wheel_job.py checks that).
+dev-wheel:build:
+  stage: publish
+  image:
+    name: ghcr.io/pyo3/maturin:v1.17.0@sha256:6e723130120ea0835868c53a3f216dd9bc89c95a5c9a90a3cb9377a08b6613cc
+    entrypoint: [""]
+  needs: []
+  # ci-job-timeout-declaration: cold `maturin build --release` of the workspace
+  # (no target/ cache); same 2h headroom as rc-wheel:publish.
+  timeout: 2h
+  # The defaults' before_script checks tools of the CI image, and their RUSTFLAGS
+  # name mold; this image has neither. Cargo state goes under the ignored target/,
+  # as in the script's docker mode; rustc is the version the script installs.
+  before_script: []
+  variables:
+    RUSTFLAGS: ""
+    CARGO_HOME: "$CI_PROJECT_DIR/target/.cargo-home"
+    RUSTUP_HOME: /root/.rustup
+    DEV_WHEEL_DOCKER: none
+    DEV_WHEEL_REPO_URL: "$CI_PROJECT_URL"
+  rules:
+    - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "push"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH'
+      when: manual
+      allow_failure: true
+      variables:
+        DEV_WHEEL_UPLOAD: "false"
+  script:
+    - |
+      export PATH="/opt/python/cp313-cp313/bin:$PATH"
+      scripts/dev_wheel_build.sh --build-only
+      # The check that GitHub makes before an upload: each file is explained by the commit.
+      version=$(python3 scripts/stamp_dev_version.py version)
+      sha=$(git rev-parse HEAD)
+      python3 scripts/dist_compare.py target/dev-wheel --commit HEAD --version "$version" \
+        --source-commit "$CI_PROJECT_URL/-/commit/$sha" --checkout "$CI_PROJECT_DIR"
+  artifacts:
+    expire_in: 1 day
+    paths:
+      - target/dev-wheel/
+
+dev-wheel:publish:
+  stage: publish
+  image: ghcr.io/astral-sh/uv:0.13.13-python3.13-trixie@sha256:e7fe543c7e58364a9d051fb639a972e4eefcda9ac175daac717aec35d8819b1d
+  needs:
+    - job: dev-wheel:build
+      artifacts: true
+    # A failing pytest stops the upload. Optional because feature-branch pipelines
+    # (push, web, api, schedule) have no pytest and this job is a manual dry run
+    # there; tests/meta pins that every automatic upload has pytest beside it.
+    - job: test:python:pytest
+      artifacts: false
+      optional: true
+  # ci-job-timeout-declaration: one venv, one wheel install with its numpy and
+  # pydantic dependencies, one import, five short calls and the upload; no
+  # compile.
+  timeout: 30m
+  # Replaces the defaults' before_script, which checks Rust and Node tools.
+  before_script:
+    - |
+      set -e
+      echo "verification image: $CI_JOB_IMAGE"
+      if ! printf '%s\n' "$CI_JOB_IMAGE" | grep -Eq '@sha256:[0-9a-f]{64}$'; then
+        echo "ERROR before_script: the image is not pinned by digest"
+        exit 1
+      fi
+      for tool in uv python3 git curl; do
+        command -v "$tool" >/dev/null 2>&1 || {
+          echo "ERROR before_script: '$tool' missing from $CI_JOB_IMAGE"
+          exit 1
+        }
+      done
+      uv --version
+      python3 --version
+  variables:
+    DEV_WHEEL_UPLOAD: "true"
+    DEV_WHEEL_REPO_URL: "$CI_PROJECT_URL"
+    DEV_WHEEL_PUBLISH_URL: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/pypi"
+  rules:
+    - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "push"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH'
+      when: manual
+      allow_failure: true
+      variables:
+        DEV_WHEEL_UPLOAD: "false"
+  script:
+    - |
+      if [ "$DEV_WHEEL_UPLOAD" = "true" ]; then
+        UV_PUBLISH_USERNAME=gitlab-ci-token UV_PUBLISH_PASSWORD="$CI_JOB_TOKEN" \
+          scripts/dev_wheel_build.sh --from-artifact --upload
+      else
+        scripts/dev_wheel_build.sh --from-artifact
+      fi
+
+# Mirror one TestPyPI version into this project's package registry, by hand only:
+# run a pipeline for develop or release/* with MIRROR_VERSION and MIRROR_SHA256
+# (the SHA256SUMS lines of the upload's job summary), then play the job.
+# scripts/stamp_dev_version.py `fetch` downloads every file of that version and
+# fails unless the set of files and each sha256 match. scripts/check_export.py then looks
+# at the content of every wheel and of the sdist for anything private. This is the one
+# place where the files that GitHub builds meet the settings of that check, which are not
+# published. Nothing starts it for a release; before a tag it is started for the last
+# development version. `smoke` runs the Linux x86_64
+# wheel; only then are the files uploaded, with CI_JOB_TOKEN. Same pinned uv image as
+# dev-wheel:publish.
+testpypi:mirror:
+  extends: .rc_wheel
+  image: ghcr.io/astral-sh/uv:0.13.13-python3.13-trixie@sha256:e7fe543c7e58364a9d051fb639a972e4eefcda9ac175daac717aec35d8819b1d
+  needs: []
+  # ci-job-timeout-declaration: download of six files, a short run of the Linux
+  # x86_64 wheel, and the upload; no compile.
+  timeout: 30m
+  before_script: []
+  variables:
+    MIRROR_VERSION: ""
+    MIRROR_SHA256: ""
+  script:
+    - |
+      set -euo pipefail
+      : "${MIRROR_VERSION:?set MIRROR_VERSION to the TestPyPI version}"
+      out="$(mktemp -d)"
+      python3 scripts/stamp_dev_version.py fetch "$MIRROR_VERSION" "$out"
+      python3 scripts/check_export.py files "$out"/*
+      for python in 3.13 3.14; do
+        python3 scripts/stamp_dev_version.py smoke "$out" --python "$python"
+      done
+      UV_PUBLISH_USERNAME=gitlab-ci-token UV_PUBLISH_PASSWORD="$CI_JOB_TOKEN" \
+        uv publish --publish-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/pypi" "$out"/*
+
+# The sdist that a release would have, looked at for private content before the merge into
+# the default branch, on that branch and on a tag. Packing compiles nothing. The wheels of
+# dev-wheel:build are left out on purpose: they are internal, and their metadata names the
+# commit on this server. The wheels of a release are built on GitHub. scripts/dist_compare.py
+# compares them there with the released commit, before every upload; testpypi:mirror above looks
+# only at a version that somebody asks it for.
+check:sdist:
+  stage: publish
+  needs:
+    - job: setup
+      artifacts: true
+  rules:
+    - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+      when: manual
+      allow_failure: true
+  script:
+    - |
+      set -eu
+      rm -rf target/check-sdist
+      uv run --no-sync maturin sdist --out target/check-sdist
+      python3 scripts/check_export.py files target/check-sdist/*.tar.gz
+      python3 scripts/dist_compare.py target/check-sdist --commit HEAD

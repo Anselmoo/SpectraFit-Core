@@ -1,4 +1,4 @@
-"""EF-PY-08: Headline geomean/Δr² must read baseline_solver_id, not hardcoded "lmfit".
+"""Headline geomean/Δr² must read baseline_solver_id, not hardcoded "lmfit".
 
 The bug: `_compute_headline_numbers` used `case.m.get("lmfit")` as the Δr²
 baseline regardless of `BenchReport.baseline_solver_id`.  When the baseline is

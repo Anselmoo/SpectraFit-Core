@@ -1,6 +1,6 @@
 """Invariant V — End-to-end Value Provenance (the spine).
 
-Phase 0 of the value-provenance hardening program. The ``VALUE_PROVENANCE``
+The ``VALUE_PROVENANCE``
 registry (``oracles.audit.provenance``) is the single declarative source from
 which the claim ledger, the proxy register, and contract-coverage all derive.
 
@@ -73,7 +73,7 @@ def test_proxy_records_are_machine_declared():
 
 
 def test_convergence_metric_is_now_real():
-    """The convergence-to-truth metric is REAL (Phase 4 closed the proxy).
+    """The convergence-to-truth metric is REAL (it was once a proxy).
 
     Per-iteration θ is recorded at the source, the engine computes dₖ into a
     contract field, and the web renders it. The spine record must be real (V1)
@@ -83,7 +83,7 @@ def test_convergence_metric_is_now_real():
 
     rec = VALUE_PROVENANCE.get("convergence.theta_distance")
     assert rec is not None, "convergence.theta_distance must be in the spine"
-    assert rec.status == "real", "Phase 4: the χ²-floor proxy was replaced by the real metric"
+    assert rec.status == "real", "The χ²-floor proxy was replaced by the real metric"
     assert rec.oracle is not None, "a real value must be oracle-checked (V3)"
     assert rec.contract_field == "analyzed[].profiles.*.thetaDistance"
 

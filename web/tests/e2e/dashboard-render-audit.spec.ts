@@ -223,7 +223,7 @@ test.describe("Evidence render audit", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // R4 — render-defect class guard: overflow / blank / leak across all destinations
+  // Render-defect class guard: overflow / blank / leak across all destinations
   //
   // Sweeps every destination (standing, audit, evidence, and ≥2 live case ids)
   // and asserts three render-defect classes that unit tests cannot see:
@@ -235,7 +235,7 @@ test.describe("Evidence render audit", () => {
   // FAILS today on #audit: the wire-matrix <ul>/<li> rows overflow 118px because
   // the evidence column is `auto` and the 10-dataset W8 string does not wrap.
   // ---------------------------------------------------------------------------
-  test("R4 sweep: all destinations free of overflow / blank panels / text leaks", async ({ page }) => {
+  test("sweep: all destinations free of overflow / blank panels / text leaks", async ({ page }) => {
     // --- Derive case ids from the live suite table (never hardcode) ---
     await page.goto("/#evidence");
     await ensureLoaded(page);

@@ -45,9 +45,8 @@ def test_every_solved_case_reports_kappa():
         "These regimes still converge to non-degenerate solutions, so κ(J) at "
         "convergence stays ≤ ~500. TRUE ill-conditioning (κ ≥ 1e6) requires "
         "harsher geometry: overlap ≤ 0.05σ, or exactly-equal widths, or amplitude "
-        "decades ≥ 4. Hardening the ED-* generators is a Plan A3 follow-up "
-        "(per memory: triage/benchmark-saturation-real-life-too-easy.md and "
-        "triage/edge-category-redchi2-sameness.md). Until then this invariant is "
+        "decades ≥ 4. The ED-* generators do not go that far yet. "
+        "Until then this invariant is "
         "aspirational — xfail keeps it visible so the gap can't get lost."
     ),
     strict=False,

@@ -1,0 +1,727 @@
+# What the sources of the linked crates do not give scripts/third_party_notices.py.
+#
+# [[ported]]    code that is translated or copied into this repository: title, where, text.
+# [standard_library]  the section of Rust's standard library, for one version of Rust.
+# [[supplied]]  the licence text of crates that ship none. The text is that of the
+#               repository of the crate at the commit it was published from (source). The
+#               version is part of the name, so that a new one is looked at again.
+# [[further]]   a file of a crate with a further notice: copied into the notices, or
+#               left out, each with the reason. The reason of a copied file is printed.
+#               "{version}" in it becomes the version of the crate.
+# [[inside]]    a notice in a source file or the README of a crate (file). Every line of
+#               text must be in that file. "{version}" in the reason works here too. Where the crate only names its origin (marker),
+#               the text is from the origin (source). Without a text none is owed, for the
+#               reason given.
+#
+# licence names the licence of a text that is copied; pyproject.toml must name it too.
+
+[[ported]]
+title = "Faddeeva Package, by Steven G. Johnson"
+licence = "MIT"
+where = "Ported to Rust in crates/spectrafit-models/src/faddeeva.rs, from the copy in SciPy."
+text = '''
+Copyright (c) 2012 Massachusetts Institute of Technology
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+'''
+
+[[ported]]
+title = "Zensical"
+licence = "MIT"
+where = """
+The documentation site only, not in the wheels: the rules for diagrams in docs/stylesheets/components/mermaid.css and the
+templates footer.html, tabs-item.html and tags.html in overrides/partials come from it, with changes."""
+text = '''
+Copyright (c) 2025-2026 Zensical and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to
+deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+'''
+
+[standard_library]
+# From the sources of this version (rust-src: library/ and library/vendor/) and its
+# share/doc/rust/COPYRIGHT-library.html. The crates are those of `cargo tree -p std` for the
+# platforms of the wheels, without the Rust project's own panic_abort, windows-link and
+# rustc-std-workspace-*.
+rust = "1.100.1"
+licence = "MIT AND Unicode-3.0 AND Apache-2.0 WITH LLVM-exception"
+where = "Linked into every wheel. Its crates offer MIT, which is the licence taken here."
+text = '''
+alloc, core, panic_unwind, std, std_detect, unwind, cfg-if 1.0.4, compiler_builtins, hashbrown 0.17.1,
+rustc-demangle 0.1.28; for Linux and macOS also addr2line 0.27.1, adler2 2.0.1, gimli 0.34.0, libc 0.2.189,
+memchr 2.8.3, miniz_oxide 0.9.1, object 0.39.1
+
+Copyright (c) The Rust Project Developers (see https://thanks.rust-lang.org)
+Copyright 2015 Andrew Gallant, bluss and Nicolas Koch (core, memchr)
+Copyright (c) 2019 The Crossbeam Project Developers (std, sync::mpmc)
+Copyright (c) 2009-2016 by the contributors listed in CREDITS.TXT of LLVM's compiler-rt (compiler_builtins)
+Copyright (c) 2022 Alexei Sibidanov (compiler_builtins, hypot)
+Copyright (c) 2014 Alex Crichton (cfg-if, rustc-demangle, backtrace in std)
+Copyright (c) 2016 Amanieu d'Antras (hashbrown)
+Copyright (c) 2016-2018 The gimli Developers (addr2line)
+Copyright (C) Jonas Schievink <jonasschievink@gmail.com> (adler2)
+Copyright (c) 2015 The Rust Project Developers (gimli)
+Copyright 2016 The rust-dwarf Developers (gimli)
+Copyright (c) The Rust Project Developers (libc)
+Copyright (c) 2015 Andrew Gallant (memchr)
+Copyright 2013-2014 RAD Game Tools and Valve Software (miniz_oxide)
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC (miniz_oxide)
+Copyright (c) 2017 Frommi (miniz_oxide)
+Copyright (c) 2017-2024 oyvindln (miniz_oxide)
+Copyright (c) 2015 The Gimli Developers (object)
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+compiler_builtins contains the mathematical functions of libm; their other notices are in the sections
+of libm. Its newer parts from compiler-rt are under Apache-2.0 with the LLVM exception, which asks for
+no notice in compiled code.
+
+The tables for Unicode in core are under this licence:
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2024 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+'''
+
+[[supplied]]
+crates = ["equator 0.2.2"]
+source = "https://github.com/sarah-ek/equator/blob/9d4107bdd6a75598aed4a60fe46200c9e9f4e653/LICENSE"
+text = '''
+MIT License
+
+Copyright (c) 2023 sarah
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+'''
+
+[[supplied]]
+crates = ["faer 0.24.4"]
+source = "https://codeberg.org/sarah-quinones/faer/src/commit/0539947ffb757a739d7e703a7d2fa0c792a909c1/LICENSE"
+text = '''
+MIT License
+
+Copyright (c) 2026 sarah quiñones el kazdadi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+'''
+
+[[supplied]]
+crates = ["nano-gemm 0.2.2"]
+source = "https://github.com/sarah-ek/nano-gemm/blob/806b012a6f5ee0615042bf64675180fb97ff2ccc/LICENSE"
+text = '''
+MIT License
+
+Copyright (c) 2024 sarah el kazdadi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+'''
+
+[[supplied]]
+crates = ["nano-gemm-c32 0.2.1", "nano-gemm-c64 0.2.1", "nano-gemm-core 0.2.1", "nano-gemm-f32 0.2.1", "nano-gemm-f64 0.2.1"]
+source = "https://github.com/sarah-ek/nano-gemm/blob/d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7/LICENSE"
+text = '''
+MIT License
+
+Copyright (c) 2024 sarah el kazdadi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+'''
+
+[[supplied]]
+crates = ["pulp-wasm-simd-flag 0.1.1"]
+source = "https://github.com/sarah-quinones/pulp/blob/5eb07fd7b68edf0a5e19f71737d315f72a510295/LICENSE"
+text = '''
+MIT License
+
+Copyright (c) 2021 sarah
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+'''
+
+[[supplied]]
+crates = ["faer-traits 0.24.0"]
+source = "https://codeberg.org/sarah-quinones/faer/src/commit/8dfcceee8eb3d81231366acc9d3f157ac5e7057a/LICENSE"
+text = '''
+MIT License
+
+Copyright (c) 2026 sarah quiñones el kazdadi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+'''
+
+# The repository of npyz has no licence file either. The first two lines are after the statement
+# in its README, the rest is the MIT licence that the README and Cargo.toml name.
+[[supplied]]
+crates = ["npyz 0.8.4"]
+source = "https://github.com/ExpHP/npyz/blob/1cdb39f4d2b167111b65d6f597398177a9a40a47/README.md"
+text = '''
+Copyright 2021 Michael Lamparski
+Based off of npy, Copyright 2018 Pavel Potoček, under the MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+'''
+
+[[further]]
+crate = "faer"
+file = "COPYING.EIGEN.MPL2"
+include = true
+licence = "MPL-2.0"
+reason = "Some algorithms are ported from Eigen. That part is under the Mozilla Public License 2.0; its\nsource form is in the crate, https://crates.io/crates/faer/{version}."
+
+[[further]]
+crate = "faer"
+file = "COPYING.LAPACK.BSD"
+include = true
+licence = "BSD-3-Clause-Open-MPI"
+reason = "Some algorithms are ported from LAPACK."
+
+[[further]]
+crate = "faer"
+file = "COPYING.SUITE_SPARSE.AMD.BSD"
+include = true
+licence = "BSD-3-Clause"
+reason = "Some algorithms are ported from SuiteSparse (AMD)."
+
+[[further]]
+crate = "faer"
+file = "COPYING.SUITE_SPARSE.COLAMD.BSD"
+include = true
+licence = "BSD-3-Clause"
+reason = "Some algorithms are ported from SuiteSparse (COLAMD)."
+
+[[further]]
+crate = "crossbeam-channel"
+file = "LICENSE-THIRD-PARTY"
+include = false
+reason = "For an example (matching) and two tests (golang, mpsc), which are not linked."
+
+[[further]]
+crate = "byteorder"
+file = "COPYING"
+include = false
+reason = "Says only that there is a choice of two licences."
+
+[[further]]
+crate = "memchr"
+file = "COPYING"
+include = false
+reason = "Says only that there is a choice of two licences."
+
+[[further]]
+crate = "typenum"
+file = "LICENSE"
+include = false
+reason = "Says only that there is a choice of two licences."
+
+[[further]]
+crate = "rand"
+file = "COPYRIGHT"
+include = true
+licence = "MIT"
+reason = "Authorship and choice of licences."
+
+[[further]]
+crate = "rand_chacha"
+file = "COPYRIGHT"
+include = true
+licence = "MIT"
+reason = "Authorship and choice of licences."
+
+[[further]]
+crate = "rand_core"
+file = "COPYRIGHT"
+include = true
+licence = "MIT"
+reason = "Authorship and choice of licences."
+
+[[further]]
+crate = "rand_distr"
+file = "COPYRIGHT"
+include = true
+licence = "MIT"
+reason = "Authorship and choice of licences."
+
+[[inside]]
+crate = "levenberg-marquardt"
+file = "README.md"
+marker = "a port of the classic MINPACK implementation"
+# The page names no version; read on 2026-12-25.
+source = "https://www.netlib.org/minpack/disclaimer"
+licence = "Minpack"
+reason = "The crate is a port of MINPACK. This product includes software developed by the\nUniversity of Chicago, as Operator of Argonne National Laboratory."
+text = '''
+Minpack Copyright Notice (1999) University of Chicago.  All rights reserved
+
+Redistribution and use in source and binary forms, with or
+without modification, are permitted provided that the
+following conditions are met:
+
+1. Redistributions of source code must retain the above
+copyright notice, this list of conditions and the following
+disclaimer.
+
+2. Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following
+disclaimer in the documentation and/or other materials
+provided with the distribution.
+
+3. The end-user documentation included with the
+redistribution, if any, must include the following
+acknowledgment:
+
+   "This product includes software developed by the
+   University of Chicago, as Operator of Argonne National
+   Laboratory.
+
+Alternately, this acknowledgment may appear in the software
+itself, if and wherever such third-party acknowledgments
+normally appear.
+
+4. WARRANTY DISCLAIMER. THE SOFTWARE IS SUPPLIED "AS IS"
+WITHOUT WARRANTY OF ANY KIND. THE COPYRIGHT HOLDER, THE
+UNITED STATES, THE UNITED STATES DEPARTMENT OF ENERGY, AND
+THEIR EMPLOYEES: (1) DISCLAIM ANY WARRANTIES, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO ANY IMPLIED WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE
+OR NON-INFRINGEMENT, (2) DO NOT ASSUME ANY LEGAL LIABILITY
+OR RESPONSIBILITY FOR THE ACCURACY, COMPLETENESS, OR
+USEFULNESS OF THE SOFTWARE, (3) DO NOT REPRESENT THAT USE OF
+THE SOFTWARE WOULD NOT INFRINGE PRIVATELY OWNED RIGHTS, (4)
+DO NOT WARRANT THAT THE SOFTWARE WILL FUNCTION
+UNINTERRUPTED, THAT IT IS ERROR-FREE OR THAT ANY ERRORS WILL
+BE CORRECTED.
+
+5. LIMITATION OF LIABILITY. IN NO EVENT WILL THE COPYRIGHT
+HOLDER, THE UNITED STATES, THE UNITED STATES DEPARTMENT OF
+ENERGY, OR THEIR EMPLOYEES: BE LIABLE FOR ANY INDIRECT,
+INCIDENTAL, CONSEQUENTIAL, SPECIAL OR PUNITIVE DAMAGES OF
+ANY KIND OR NATURE, INCLUDING BUT NOT LIMITED TO LOSS OF
+PROFITS OR LOSS OF DATA, FOR ANY REASON WHATSOEVER, WHETHER
+SUCH LIABILITY IS ASSERTED ON THE BASIS OF CONTRACT, TORT
+(INCLUDING NEGLIGENCE OR STRICT LIABILITY), OR OTHERWISE,
+EVEN IF ANY OF SAID PARTIES HAS BEEN WARNED OF THE
+POSSIBILITY OF SUCH LOSS OR DAMAGES.
+'''
+
+[[inside]]
+crate = "zmij"
+file = "src/lib.rs"
+marker = "a line-by-line port of Victor Zverovich's"
+source = "https://github.com/vitaut/zmij/blob/b32688a1849d1b8f092c1740c61a6b05ea4679ae/LICENSE"
+licence = "MIT"
+reason = "The crate is a port of the C++ library of the same name."
+text = '''
+MIT License
+
+Copyright (c) 2025 Victor Zverovich
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+'''
+
+[[inside]]
+crate = "serde_json"
+file = "src/lexical/mod.rs"
+licence = "MIT"
+reason = "Part of the number parser comes from the crate lexical."
+text = '''
+The code in this module is derived from the `lexical` crate by @Alexhuszagh
+which the author condensed into this minimal subset for use in serde_json.
+For the serde_json use case we care more about reliably round tripping all
+possible floating point values than about parsing any arbitrarily long string
+of digits with perfect accuracy, as the latter would take a high cost in
+compile time and performance.
+
+Dual licensed as MIT and Apache 2.0 just like the rest of serde_json, but
+copyright Alexander Huszagh.
+'''
+
+[[inside]]
+crate = "pyo3"
+file = "src/buffer.rs"
+licence = "MIT"
+reason = "For the buffer interface."
+text = '''
+Copyright (c) 2017 Daniel Grunwald
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this
+software and associated documentation files (the "Software"), to deal in the Software
+without restriction, including without limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+'''
+
+[[inside]]
+crate = "libm"
+file = "src/math/exp2.rs"
+licence = "BSD-2-Clause"
+reason = "For exp2 and exp2f."
+text = '''
+Copyright (c) 2005 David Schultz <das@FreeBSD.ORG>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+'''
+
+[[inside]]
+crate = "libm"
+file = "src/math/cbrt.rs"
+licence = "MIT"
+reason = "For cbrt, under the MIT licence."
+text = '''
+origin: core-math/src/binary64/cbrt/cbrt.c
+Copyright (c) 2021-2022 Alexei Sibidanov.
+Ported to Rust in 2025 by Trevor Gross.
+'''
+
+[[inside]]
+crate = "libm"
+file = "src/math/erf.rs"
+licence = "SunPro"
+reason = "For erf and other functions from FreeBSD's msun."
+text = '''
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+'''
+
+[[inside]]
+crate = "libm"
+file = "src/math/exp.rs"
+licence = "SunPro"
+reason = "For exp and other functions from FreeBSD's msun."
+text = '''
+Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+'''
+
+[[inside]]
+crate = "approx"
+file = "src/lib.rs"
+licence = "Apache-2.0"
+reason = "Named in the source."
+text = "Copyright 2015 Brendan Zabarauskas"
+
+[[inside]]
+crate = "matrixmultiply"
+file = "src/constparse.rs"
+licence = "MIT"
+reason = "Named in the source."
+text = '''
+Copyright (c) 2021 DutchGhost
+Copyright (c) 2021 matrixmultiply authors
+'''
+
+[[inside]]
+crate = "ndarray"
+file = "src/array_serde.rs"
+licence = "MIT"
+reason = "Named in the source."
+text = "Copyright 2014-2016 bluss and ndarray developers."
+
+[[inside]]
+crate = "ndarray"
+file = "src/doc/ndarray_for_numpy_users/rk_step.rs"
+marker = "Copyright (c) 2001, 2002 Enthought, Inc."
+reason = "The file holds documentation only."
+
+[[inside]]
+crate = "ndarray"
+file = "src/doc/ndarray_for_numpy_users/rk_step.rs"
+marker = "Copyright (c) 2003-2017 SciPy Developers."
+reason = "The file holds documentation only."
+
+[[inside]]
+crate = "pest"
+file = "src/error.rs"
+licence = "MIT"
+reason = "Named in the source."
+text = "Copyright (c) 2018 Dragoș Tiselice"
+
+[[inside]]
+crate = "rand_chacha"
+file = "src/guts.rs"
+licence = "MIT"
+reason = "Named in the source."
+text = "Copyright 2019 The CryptoCorrosion Contributors"
+
+[[inside]]
+crate = "rand_distr"
+file = "src/beta.rs"
+licence = "MIT"
+reason = "Named in the source."
+text = "Copyright 2013 The Rust Project Developers."
+
+[[inside]]
+crate = "rawpointer"
+file = "src/lib.rs"
+licence = "MIT"
+reason = "Named in the source."
+text = "Copyright 2016-2019 bluss and rawpointer developers."
+
+[[inside]]
+crate = "qd"
+file = "README.md"
+marker = "based on Jack Poulson's [c++ implementation](https://gitlab.com/hodge_star/mantis/)"
+source = "https://gitlab.com/hodge_star/mantis/-/blob/ceaed6ffb766b1e6a3cdcac726455d01525d8cd9/include/mantis/double_mantissa.hpp"
+licence = "MPL-2.0"
+reason = "The crate is based on mantis, https://gitlab.com/hodge_star/mantis. The source form of the crate\nis at https://crates.io/crates/qd/{version}, the text of the MPL 2.0 in the section of faer on Eigen."
+text = '''
+Copyright (c) 2019 Jack Poulson <jack@hodgestar.com>
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at http://mozilla.org/MPL/2.0/.
+'''

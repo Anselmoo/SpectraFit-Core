@@ -243,7 +243,7 @@ def test_openapi_exposes_contract_schemas() -> None:
         "Point2D",
         "MultiDim",
         "Projection",
-        # Plan D (1.3): data-driven panel layout contract.
+        # Data-driven panel layout contract.
         "PanelSpec",
         "PanelLayout",
     }

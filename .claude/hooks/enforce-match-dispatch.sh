@@ -12,7 +12,7 @@ cat > "$_tmpf"
 # module's docstring for why: CLAUDE.md's own documented Bash-heredoc
 # write-gate workaround silently bypasses this PreToolUse hook, so the rule
 # needs a second, non-bypassable enforcement point that shares — not
-# duplicates — the check. GOV-07.
+# duplicates — the check.
 _hooks_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Quoted heredoc (<<'PYEOF') keeps the Python body literal; the temp stdin

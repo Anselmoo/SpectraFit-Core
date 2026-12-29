@@ -9,7 +9,7 @@ export interface RecRow {
   guess: number | undefined;
   fit: number;
   /**
-   * EF-PLOTS-07: per-parameter normalization so parameters of disparate
+   * Per-parameter normalization so parameters of disparate
    * magnitude (a 10³ amplitude vs a 10⁻¹ width) share one fair, dimensionless
    * x-axis instead of collapsing on a single shared linear scale. `scale` is
    * `max(|truth|, |guess|, ε)` — backend-independent (truth/guess do not vary by

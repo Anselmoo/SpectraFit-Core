@@ -12,8 +12,8 @@ use faer::{Mat, MatMut};
 use spectrafit_types::CoreError;
 
 use crate::{
-    minimize_tr, StepResult, Subproblem, SubproblemStep, Termination, TrustRegionConfig,
-    TrustRegionProblem,
+    minimize_tr, scaled_cosine_optimality, StepResult, Subproblem, SubproblemStep, Termination,
+    TrustRegionConfig, TrustRegionProblem,
 };
 
 /// Linear residual `r(x) = A·x − b`, constant Jacobian `J = A`.
@@ -314,7 +314,10 @@ fn gtol_at_start_when_gradient_vanishes() {
 }
 
 /// Consistent system, exact GN step, generous radius ⇒ one accepted step lands
-/// exactly on the optimum and the driver reports zero residuals.
+/// on the optimum up to rounding and the driver reports zero residuals. That
+/// step leaves a cost of ~1e-30, not exactly zero; the cosine `gtol` test does
+/// not fire on a rounding-level residual (r is then not orthogonal to the
+/// columns of J), so a second step takes the residuals to exact zero.
 #[test]
 fn gauss_newton_converges_in_one_step_on_consistent_system() {
     seq();
@@ -331,18 +334,12 @@ fn gauss_newton_converges_in_one_step_on_consistent_system() {
         ..tr_config()
     };
     let report = minimize_tr(&mut prob, &GaussNewtonStep, &cfg);
-    // The exact-zero cost may land as ~1e-30 in floating point, in which case
-    // the driver exits via Gtol on the next iteration instead of ResidualsZero
-    // — both are correct convergence outcomes here.
-    assert!(
-        matches!(
-            report.termination,
-            Termination::ResidualsZero | Termination::Gtol
-        ),
-        "unexpected termination: {:?}",
-        report.termination
-    );
-    assert_eq!(report.n_iter, 1);
+    // The second Jacobian evaluation is at the first accepted step.
+    let first = &prob.jac_points[1];
+    assert_relative_eq!(first[0], x_true[0], epsilon = 1e-9);
+    assert_relative_eq!(first[1], x_true[1], epsilon = 1e-9);
+    assert_eq!(report.termination, Termination::ResidualsZero);
+    assert_eq!(report.n_iter, 2);
     assert!(
         report.cost < 1e-18,
         "cost not driven to zero: {}",
@@ -408,6 +405,9 @@ fn numerical_error_on_failing_residual_evaluation() {
     assert!(!report.termination.was_successful());
     assert!(report.cost.is_infinite());
     assert_eq!(report.n_iter, 0);
+    // The non-finite cost is not a point of the trajectory.
+    assert!(report.cost_history.is_empty());
+    assert!(report.gradient_norm_history.is_empty());
 }
 
 /// NaN residuals ⇒ non-finite cost ⇒ NumericalError before iterating.
@@ -437,6 +437,9 @@ fn numerical_error_on_nan_residuals() {
     let report = minimize_tr(&mut NanProblem, &CauchyStep, &tr_config());
     assert_eq!(report.termination, Termination::NumericalError);
     assert_eq!(report.n_iter, 0);
+    assert!(report.cost.is_nan());
+    assert!(report.cost_history.is_empty());
+    assert!(report.gradient_norm_history.is_empty());
 }
 
 /// Impossible tolerances + inconsistent system ⇒ the only exit is the
@@ -701,4 +704,402 @@ fn eta_at_or_above_quarter_is_rejected_in_debug() {
         ..tr_config()
     };
     let _ = minimize_tr(&mut prob, &CauchyStep, &cfg);
+}
+
+/// Residuals `(x₁, x₁ − 2)` with a NaN first Jacobian column, as a kernel
+/// evaluated at a singular point gives; `x₁ = 1` zeroes the finite gradient
+/// component. `scaled` makes the problem report a trust scaling.
+struct NanColumnProblem {
+    x: [f64; 2],
+    scaled: bool,
+}
+
+impl TrustRegionProblem for NanColumnProblem {
+    fn n_residuals(&self) -> usize {
+        2
+    }
+    fn n_params(&self) -> usize {
+        2
+    }
+    fn params(&self) -> Vec<f64> {
+        self.x.to_vec()
+    }
+    fn set_params(&mut self, p: &[f64]) {
+        self.x = [p[0], p[1]];
+    }
+    fn residuals_into(&mut self, mut r: MatMut<'_, f64>) -> Result<(), CoreError> {
+        r[(0, 0)] = self.x[1];
+        r[(1, 0)] = self.x[1] - 2.0;
+        Ok(())
+    }
+    fn jacobian_into(&mut self, mut jac: MatMut<'_, f64>) -> Result<(), CoreError> {
+        jac[(0, 0)] = f64::NAN;
+        jac[(1, 0)] = f64::NAN;
+        jac[(0, 1)] = 1.0;
+        jac[(1, 1)] = 1.0;
+        Ok(())
+    }
+    fn trust_scaling(&self, grad: &[f64]) -> Option<Vec<f64>> {
+        self.scaled.then(|| vec![1.0; grad.len()])
+    }
+}
+
+/// A NaN gradient component is never read as zero: no `gtol` stop at a point
+/// whose only finite gradient component vanishes.
+#[test]
+fn a_nan_gradient_never_passes_gtol() {
+    seq();
+    for scaled in [true, false] {
+        let mut prob = NanColumnProblem {
+            x: [0.0, 1.0],
+            scaled,
+        };
+        let report = minimize_tr(&mut prob, &CauchyStep, &tr_config());
+        assert_ne!(
+            report.termination,
+            Termination::Gtol,
+            "scaled = {scaled}: {report:?}"
+        );
+        assert!(!report.termination.was_successful(), "scaled = {scaled}");
+    }
+}
+
+/// `max_i |v_i g_i| / (‖J_i‖ ‖r‖)` on a hand-computed case: cosines 3/20 and
+/// 4/50, the larger one wins.
+#[test]
+fn the_cosine_measure_is_the_largest_column_cosine() {
+    let m = scaled_cosine_optimality(&[3.0, -4.0], None, &[2.0, 5.0], 10.0);
+    assert_eq!(m, 0.15);
+}
+
+/// The bound scaling multiplies each gradient component before the cosine.
+#[test]
+fn the_cosine_measure_applies_the_bound_scaling() {
+    let m = scaled_cosine_optimality(&[3.0, -4.0], Some(&[0.1, 1.0]), &[2.0, 5.0], 10.0);
+    assert_eq!(m, 4.0 / 50.0);
+    let m = scaled_cosine_optimality(&[3.0, -4.0], Some(&[1.0, 0.5]), &[2.0, 5.0], 10.0);
+    assert_eq!(m, 0.15);
+}
+
+/// A zero column is skipped (its parameter does not move the residuals); a
+/// vanishing residual vector gives 0.
+#[test]
+fn zero_columns_and_zero_residuals_give_no_cosine() {
+    assert_eq!(
+        scaled_cosine_optimality(&[0.0, -4.0], None, &[0.0, 5.0], 10.0),
+        4.0 / 50.0
+    );
+    assert_eq!(scaled_cosine_optimality(&[0.0], None, &[0.0], 10.0), 0.0);
+    assert_eq!(
+        scaled_cosine_optimality(&[0.0, 0.0], None, &[2.0, 5.0], 0.0),
+        0.0
+    );
+}
+
+/// The subproblem hands the residual norm it was built with to the step.
+#[test]
+fn the_subproblem_carries_the_residual_norm() {
+    let j = Mat::<f64>::identity(2, 2);
+    let g = Mat::<f64>::zeros(2, 1);
+    assert_eq!(
+        Subproblem::new(j.as_ref(), g.as_ref(), 2.5).residual_norm(),
+        2.5
+    );
+}
+
+/// One input of the measure: gradient, bound scaling, column norms, `‖r‖`.
+type MeasureInput<'a> = (&'a [f64], Option<&'a [f64]>, &'a [f64], f64);
+
+/// Every non-finite input makes the measure `+∞`, so `gtol` cannot fire;
+/// `f64::max` alone would drop a NaN and read it as a zero gradient.
+#[test]
+fn a_non_finite_input_never_reads_as_stationary() {
+    let cases: [MeasureInput<'_>; 7] = [
+        (&[f64::NAN, 0.0], None, &[1.0, 1.0], 1.0),
+        (&[0.0, f64::INFINITY], None, &[1.0, 1.0], 1.0),
+        (&[0.0, 0.0], None, &[f64::NAN, 1.0], 1.0),
+        (&[0.0, 0.0], None, &[1.0, f64::INFINITY], 1.0),
+        (&[0.0, 0.0], None, &[1.0, 1.0], f64::NAN),
+        (&[0.0, 0.0], None, &[1.0, 1.0], f64::INFINITY),
+        (&[1.0, 0.0], Some(&[f64::NAN, 1.0]), &[1.0, 1.0], 1.0),
+    ];
+    for (g, v, c, r) in cases {
+        assert_eq!(
+            scaled_cosine_optimality(g, v, c, r),
+            f64::INFINITY,
+            "g={g:?} v={v:?} c={c:?} r={r}"
+        );
+    }
+    // A NaN gradient is caught before the zero-residual shortcut.
+    assert_eq!(
+        scaled_cosine_optimality(&[f64::NAN], None, &[1.0], 0.0),
+        f64::INFINITY
+    );
+}
+
+/// Scaling the data (`r → S r`, `J → S J`, so `g → S² g`) leaves the measure
+/// unchanged, and so does a change of one parameter's units (`J_i → c J_i`,
+/// `g_i → c g_i`). Powers of two make both exact.
+#[test]
+fn the_cosine_measure_is_free_of_data_and_parameter_units() {
+    let g = [0.3, -1.7, 2.9];
+    let c = [1.1, 4.0, 0.7];
+    let r = 3.3;
+    let base = scaled_cosine_optimality(&g, None, &c, r);
+    for s in [2f64.powi(-40), 2f64.powi(-20), 2f64.powi(27)] {
+        let gs: Vec<f64> = g.iter().map(|x| x * s * s).collect();
+        let cs: Vec<f64> = c.iter().map(|x| x * s).collect();
+        assert_eq!(
+            scaled_cosine_optimality(&gs, None, &cs, r * s),
+            base,
+            "S={s:e}"
+        );
+    }
+    let unit = 2f64.powi(13);
+    let gu = [g[0], g[1] * unit, g[2]];
+    let cu = [c[0], c[1] * unit, c[2]];
+    assert_eq!(scaled_cosine_optimality(&gu, None, &cu, r), base);
+}
+
+/// `y ≈ a·exp(−b t) + c` on 30 points with a fixed ripple, residuals and
+/// Jacobian multiplied by the data scale `s`: the same fit in other units.
+struct ScaledDecay {
+    s: f64,
+    x: [f64; 3],
+}
+
+impl ScaledDecay {
+    fn t(i: usize) -> f64 {
+        0.2 * i as f64
+    }
+    fn y(i: usize) -> f64 {
+        let t = Self::t(i);
+        2.0 * (-0.7 * t).exp() + 0.3 + 0.01 * ((7 * i % 11) as f64 / 11.0 - 0.5)
+    }
+}
+
+impl TrustRegionProblem for ScaledDecay {
+    fn n_residuals(&self) -> usize {
+        30
+    }
+    fn n_params(&self) -> usize {
+        3
+    }
+    fn params(&self) -> Vec<f64> {
+        self.x.to_vec()
+    }
+    fn set_params(&mut self, p: &[f64]) {
+        self.x = [p[0], p[1], p[2]];
+    }
+    fn residuals_into(&mut self, mut r: MatMut<'_, f64>) -> Result<(), CoreError> {
+        let [a, b, c] = self.x;
+        for i in 0..30 {
+            r[(i, 0)] = self.s * (a * (-b * Self::t(i)).exp() + c - Self::y(i));
+        }
+        Ok(())
+    }
+    fn jacobian_into(&mut self, mut jac: MatMut<'_, f64>) -> Result<(), CoreError> {
+        let [a, b, _] = self.x;
+        for i in 0..30 {
+            let e = (-b * Self::t(i)).exp();
+            jac[(i, 0)] = self.s * e;
+            jac[(i, 1)] = -self.s * a * Self::t(i) * e;
+            jac[(i, 2)] = self.s;
+        }
+        Ok(())
+    }
+}
+
+/// At the drivers' default tolerance (1e-12 from the options), a fit of the
+/// same problem in data units scaled by `S` ends with the same termination,
+/// the same iterations within one and the same parameters to 1e-9. The
+/// absolute `‖Jᵀr‖∞ ≤ gtol` stopped the `S = 1e-12` fit at its start point.
+/// `max_delta` is lifted: it is an absolute radius in scaled units, which
+/// carry the data scale, so at `S ≥ 1e4` it caps the steps (29 iterations
+/// against 7 at `S = 1`); that limit is not part of the
+/// stopping rules.
+#[test]
+fn the_driver_is_invariant_under_the_data_scale() {
+    seq();
+    let cfg = TrustRegionConfig {
+        ftol: 1e-12,
+        xtol: 1e-12,
+        gtol: 1e-12,
+        max_delta: f64::INFINITY,
+        ..tr_config()
+    };
+    let solve = |s: f64| {
+        let mut prob = ScaledDecay {
+            s,
+            x: [1.0, 1.0, 0.0],
+        };
+        let report = minimize_tr(&mut prob, &GaussNewtonStep, &cfg);
+        (report, prob.x)
+    };
+    let (reference, x_ref) = solve(1.0);
+    assert!(reference.termination.was_successful(), "{reference:?}");
+    for s in [1e-12, 1e-8, 1e-4, 1e4, 1e8] {
+        let (report, x) = solve(s);
+        assert_eq!(report.termination, reference.termination, "S={s:e}");
+        assert!(
+            report.n_iter.abs_diff(reference.n_iter) <= 1,
+            "S={s:e}: {} vs {}",
+            report.n_iter,
+            reference.n_iter
+        );
+        for (got, want) in x.iter().zip(&x_ref) {
+            assert_relative_eq!(*got, *want, max_relative = 1e-9);
+        }
+    }
+}
+
+/// Solver whose predicted reduction is `pred` at every radius.
+struct FixedPrediction {
+    pred: f64,
+}
+
+impl SubproblemStep for FixedPrediction {
+    fn solve(&self, sub: &Subproblem<'_>, _radius: f64) -> StepResult {
+        StepResult {
+            step: Mat::zeros(sub.n_params(), 1),
+            predicted_reduction: self.pred,
+            hit_boundary: true,
+        }
+    }
+}
+
+/// The end of a run from the radius `delta0` whose subproblem solver is `inner`, with every radius
+/// it was asked for. Panics after 5000 rounds, so that an endless loop fails instead of hanging.
+fn rounds_of<S: SubproblemStep>(inner: S, delta0: f64, max_nfev: usize) -> (Termination, Vec<f64>) {
+    struct Counted<S: SubproblemStep>(RecordingStep<S>);
+    impl<S: SubproblemStep> SubproblemStep for Counted<S> {
+        fn solve(&self, sub: &Subproblem<'_>, radius: f64) -> StepResult {
+            let rounds = self.0.radii.borrow().len();
+            assert!(rounds < 5000, "an endless loop at radius {radius:e}");
+            self.0.solve(sub, radius)
+        }
+    }
+    seq();
+    let a = vec![vec![1.0, 0.0], vec![0.0, 1.0], vec![1.0, 1.0]];
+    let mut prob = linear_problem(a, vec![2.0, 1.0, 1.0], vec![-3.0, 5.0]);
+    let step = Counted(RecordingStep {
+        inner,
+        radii: RefCell::new(Vec::new()),
+    });
+    let cfg = TrustRegionConfig {
+        delta0,
+        max_nfev,
+        ..tr_config()
+    };
+    let report = minimize_tr(&mut prob, &step, &cfg);
+    assert_eq!(report.n_iter, 0);
+    (report.termination, step.0.radii.into_inner())
+}
+
+/// An infinite radius stays infinite however often it is shrunk, so a model without a usable
+/// prediction there ends the run in the first round, as a numerical failure.
+#[test]
+fn an_infinite_radius_without_a_usable_prediction_is_a_numerical_error() {
+    for pred in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.0] {
+        let (end, radii) = rounds_of(FixedPrediction { pred }, f64::INFINITY, 10_000);
+        assert_eq!(end, Termination::NumericalError, "{pred}");
+        assert_eq!(radii, [f64::INFINITY], "{pred}");
+    }
+}
+
+/// The largest finite radius reaches the stop threshold before the limit on the rounds, so the limit
+/// changes no run with a finite radius.
+#[test]
+fn every_finite_radius_reaches_the_threshold_before_the_limit() {
+    for (delta0, rounds) in [(f64::MAX, 1022), (1.0, 510), (f64::MIN_POSITIVE * 4.0, 1)] {
+        let (end, radii) = rounds_of(NullStep, delta0, 10_000);
+        assert_eq!(end, Termination::NoImprovement, "{delta0:e}");
+        assert_eq!(radii.len(), rounds, "{delta0:e}");
+        assert!(radii.len() < crate::driver::MAX_ROUNDS, "{delta0:e}");
+    }
+}
+
+/// Trials rejected at an infinite radius use up the evaluation budget, also one above the limit
+/// on rounds without an evaluation, and report it as such.
+#[test]
+fn rejected_trials_at_an_infinite_radius_end_with_the_budget() {
+    for budget in [10, crate::driver::MAX_ROUNDS, 2 * crate::driver::MAX_ROUNDS] {
+        let rejected = FixedPrediction { pred: 1e12 };
+        let (end, radii) = rounds_of(rejected, f64::INFINITY, budget);
+        // One evaluation is the starting point.
+        assert_eq!((end, radii.len()), (Termination::MaxEval, budget - 1));
+    }
+}
+
+/// Two steps and a cancelled run: the report has the point and the counts of the two steps and no
+/// success. The steepest descent of this problem needs many more.
+#[test]
+fn cancel_after_two_steps() {
+    use crate::{init, postprocess, step, terminate, StepOutcome};
+    seq();
+    let start = || {
+        linear_problem(
+            vec![vec![1.0, 0.0], vec![0.0, 3.0], vec![1.0, 1.0]],
+            vec![2.0, -1.0, 5.0],
+            vec![7.0, 4.0],
+        )
+    };
+    let config = tr_config();
+    let mut whole = start();
+    let end = minimize_tr(&mut whole, &CauchyStep, &config);
+    assert!(
+        end.termination.was_successful() && end.n_iter > 2,
+        "{end:?}"
+    );
+
+    let mut problem = start();
+    let mut run = init(&mut problem, &CauchyStep, &config);
+    assert_eq!(step(&mut run), StepOutcome::Accepted);
+    assert_eq!(step(&mut run), StepOutcome::Accepted);
+    assert_eq!(terminate(&run), None);
+    run.cancel();
+    assert_eq!(terminate(&run), Some(Termination::Cancelled));
+    assert_eq!(
+        step(&mut run),
+        StepOutcome::Finished(Termination::Cancelled)
+    );
+    let report = postprocess(run);
+    assert_eq!(report.termination, Termination::Cancelled);
+    assert!(!report.termination.was_successful());
+    assert_eq!(report.n_iter, 2);
+    assert_eq!(report.cost_history[..], end.cost_history[..3]);
+
+    // A run that has ended keeps its reason, and one that is given up is a cancelled one.
+    let mut problem = start();
+    let mut run = init(&mut problem, &CauchyStep, &config);
+    while terminate(&run).is_none() {
+        step(&mut run);
+    }
+    run.cancel();
+    assert_eq!(postprocess(run).termination, end.termination);
+    let mut problem = start();
+    let run = init(&mut problem, &CauchyStep, &config);
+    assert_eq!(postprocess(run).termination, Termination::Cancelled);
+}
+
+/// Without an implementation of their own the normal equations come from the Jacobian, and the compressed
+/// rows are the Jacobian beside the residuals.
+#[test]
+fn the_normal_equations_default_to_the_jacobian() {
+    let mut problem = LinearProblem {
+        a: vec![vec![3.0, 0.0], vec![4.0, 0.0], vec![1.0, 2.0]],
+        b: vec![0.0; 3],
+        x: vec![0.0; 2],
+        jac_points: Vec::new(),
+    };
+    let r = Mat::from_fn(3, 1, |i, _| [1.0, -1.0, 2.0][i]);
+    let normal = problem.normal_equations(&r).expect("a Jacobian");
+    let want = Mat::from_fn(2, 2, |i, c| [[26.0, 2.0], [2.0, 4.0]][i][c]);
+    assert_eq!(normal.matrix.to_dense(), want);
+    assert_eq!(normal.gradient, Mat::from_fn(2, 1, |i, _| [1.0, 4.0][i]));
+    assert_relative_eq!(normal.column_norms[0], 26.0_f64.sqrt());
+    assert_eq!(normal.column_norms[1], 2.0);
+    let rows = problem.compressed_rows(&r).expect("a Jacobian");
+    let want = [[3.0, 0.0, 1.0], [4.0, 0.0, -1.0], [1.0, 2.0, 2.0]];
+    assert_eq!(rows, Mat::from_fn(3, 3, |i, c| want[i][c]));
 }

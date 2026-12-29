@@ -5,7 +5,7 @@
  * Extracted verbatim from EvidencePanel (no behavior change): owns the
  * selected-case id, the overview/case view state, the `#case=<id>` permalink
  * read-on-mount + `hashchange` listener (falls back to overview when the id
- * does not resolve to a real analyzed case — UX-01), the `#evidence` /
+ * does not resolve to a real analyzed case), the `#evidence` /
  * empty-hash → overview mapping, and an Escape-key listener (case → overview
  * only, while in case view).
  */
@@ -33,7 +33,7 @@ export function useEvidenceRouting(report: BenchReport): EvidenceRouting {
   })();
   // Only open case view on mount when the permalink id resolves to a real
   // analyzed case; an unresolved #case=<missing-id> must start on overview, not
-  // a half-rendered dead page (UX-01).
+  // a half-rendered dead page.
   const [view, setView] = useState<EvidenceView>(
     initialHashCase && analyzedById(report, initialHashCase) ? "case" : "overview",
   );

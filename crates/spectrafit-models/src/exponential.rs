@@ -1,5 +1,7 @@
-use crate::math_backend::batch_exp;
-use crate::Model;
+use crate::math_backend::exp_in_pieces;
+use crate::numdiff::{largest_size, size_or};
+use crate::partials::{for_rows, Partials, Tangent};
+use crate::{DerivativeRule, Model};
 
 /// Double-exponential decay: `A1·exp(-λ1·x) + A2·exp(-λ2·x)`
 ///
@@ -12,21 +14,35 @@ impl Model for DoubleExponential {
         p[0] * (-p[1] * xi).exp() + p[2] * (-p[3] * xi).exp()
     }
 
-    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], p: &[f64], out: &mut Partials<'_>) {
         let xi = x[0];
         let e1 = (-p[1] * xi).exp();
         let e2 = (-p[3] * xi).exp();
-        out[0] = e1; // ∂/∂A1
-        out[1] = -p[0] * xi * e1; // ∂/∂lam1
-        out[2] = e2; // ∂/∂A2
-        out[3] = -p[2] * xi * e2; // ∂/∂lam2
+        out.set(0, || e1); // ∂/∂A1
+        out.set(1, || -p[0] * xi * e1); // ∂/∂lam1
+        out.set(2, || e2); // ∂/∂A2
+        out.set(3, || -p[2] * xi * e2); // ∂/∂lam2
     }
 
-    fn jacobian(&self, x: &[f64], p: &[f64]) -> Vec<f64> {
-        let xi = x[0];
-        let e1 = (-p[1] * xi).exp();
-        let e2 = (-p[3] * xi).exp();
-        vec![e1, -p[0] * xi * e1, e2, -p[2] * xi * e2]
+    /// A rate of 0 is measured by the other rate.
+    fn feature_scales(&self, p: &[f64]) -> Vec<f64> {
+        let amplitude = largest_size(&[p[0], p[2]]);
+        let (lam1, lam2) = (p[1], p[3]);
+        vec![
+            amplitude,
+            size_or(lam1, size_or(lam2, 1.0)),
+            amplitude,
+            size_or(lam2, size_or(lam1, 1.0)),
+        ]
+    }
+
+    /// Each amplitude is the value of its decay at `x = 0`.
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, Some(1.0), None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -36,40 +52,35 @@ impl Model for DoubleExponential {
     fn eval_slice_into(&self, xs: &[f64], params: &[f64], out: &mut [f64]) {
         debug_assert_eq!(out.len(), xs.len());
         let (a1, lam1, a2, lam2) = (params[0], params[1], params[2], params[3]);
-        // Compute exp arguments for each component separately then sum.
-        let args1: Vec<f64> = xs.iter().map(|xi| -lam1 * xi).collect();
-        let args2: Vec<f64> = xs.iter().map(|xi| -lam2 * xi).collect();
-        let mut e1 = vec![0.0_f64; xs.len()];
-        let mut e2 = vec![0.0_f64; xs.len()];
-        batch_exp(&mut e1, &args1);
-        batch_exp(&mut e2, &args2);
-        for ((slot, v1), v2) in out.iter_mut().zip(e1.iter()).zip(e2.iter()) {
-            *slot = a1 * v1 + a2 * v2;
-        }
+        let arguments = |x: f64| [-lam1 * x, -lam2 * x];
+        exp_in_pieces(xs, arguments, |at, [e1, e2]| {
+            for ((slot, v1), v2) in out[at].iter_mut().zip(e1).zip(e2) {
+                *slot = a1 * v1 + a2 * v2;
+            }
+        });
     }
 
-    fn jac_slice_into(&self, xs: &[f64], params: &[f64], out: &mut [f64]) {
-        debug_assert_eq!(out.len(), xs.len() * 4);
+    fn jac_slice_into(&self, xs: &[f64], params: &[f64], tangents: &[Tangent], out: &mut [f64]) {
+        debug_assert_eq!(out.len(), xs.len() * tangents.len());
         let (a1, lam1, a2, lam2) = (params[0], params[1], params[2], params[3]);
-        let n = xs.len();
-        let args1: Vec<f64> = xs.iter().map(|xi| -lam1 * xi).collect();
-        let args2: Vec<f64> = xs.iter().map(|xi| -lam2 * xi).collect();
-        let mut e1 = vec![0.0_f64; n];
-        let mut e2 = vec![0.0_f64; n];
-        batch_exp(&mut e1, &args1);
-        batch_exp(&mut e2, &args2);
-        for (i, xi) in xs.iter().enumerate() {
-            out[i * 4] = e1[i]; // ∂/∂A1
-            out[i * 4 + 1] = -a1 * xi * e1[i]; // ∂/∂lam1
-            out[i * 4 + 2] = e2[i]; // ∂/∂A2
-            out[i * 4 + 3] = -a2 * xi * e2[i]; // ∂/∂lam2
-        }
+        let arguments = |x: f64| [-lam1 * x, -lam2 * x];
+        exp_in_pieces(xs, arguments, |at, [e1, e2]| {
+            let rows = &mut out[4 * at.start..4 * at.end];
+            let inputs = xs[at].iter().zip(e1.iter().zip(e2));
+            for_rows::<4, _>(inputs, tangents, rows, |(xi, (&e1, &e2)), out| {
+                out.set(0, || e1); // ∂/∂A1
+                out.set(1, || -a1 * xi * e1); // ∂/∂lam1
+                out.set(2, || e2); // ∂/∂A2
+                out.set(3, || -a2 * xi * e2); // ∂/∂lam2
+            });
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     fn model() -> DoubleExponential {
@@ -89,10 +100,6 @@ mod tests {
         assert_eq!(j.len(), 4);
     }
 
-    // Central-difference (O(h^2)) sweep over three parameter regimes and
-    // several x-points, replacing the old single-point forward differences
-    // (h=1e-6, epsilon=1e-5). Each test keeps its name (traceability) but
-    // now checks only its own parameter index across the full grid.
     const DOUBLE_EXP_REGIMES: [[f64; 4]; 3] = [
         [2.0, 0.5, 1.0, 2.0],     // nominal
         [1e-3, 1e-2, 1e-3, 1e-2], // small amplitudes/rates
@@ -103,14 +110,8 @@ mod tests {
     fn check_double_exp_param_central_diff(idx: usize) {
         for p in DOUBLE_EXP_REGIMES {
             for &x in &DOUBLE_EXP_XS {
-                let j = model().jacobian(&[x], &p);
-                let h = 1e-6 * p[idx].abs().max(1.0);
-                let mut pp = p;
-                pp[idx] += h;
-                let mut pm = p;
-                pm[idx] -= h;
-                let fd = (model().eval(&[x], &pp) - model().eval(&[x], &pm)) / (2.0 * h);
-                assert_relative_eq!(j[idx], fd, epsilon = 1e-7, max_relative = 1e-6);
+                let errors = difference_errors(&model(), &[x], &p);
+                assert!(errors[idx] < 1e-6, "{p:?} at {x:?}: {errors:?}");
             }
         }
     }
@@ -152,7 +153,7 @@ mod tests {
         let p = [2.0, 0.5, 1.0, 2.0];
         let n = xs.len();
         let mut out = vec![0.0_f64; n * 4];
-        model().jac_slice_into(&xs, &p, &mut out);
+        model().jac_slice_into(&xs, &p, &[Tangent::Unit; 4], &mut out);
         for (i, xi) in xs.iter().enumerate() {
             let j = model().jacobian(&[*xi], &p);
             for k in 0..4 {

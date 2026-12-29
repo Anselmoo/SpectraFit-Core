@@ -19,7 +19,7 @@
  *   shared.tsx          — helpers used by 2+ modules
  */
 import type { PanelRecord } from "./types";
-// Standing bodies (audit bodies removed — Unit 5)
+// Standing bodies (audit bodies removed)
 import { factsLandingCard } from "./bodies/standing";
 // nistValidationBody is re-exported for claimEvidenceIntegrity.test.ts which
 // imports it directly from this module. The audit panels are gone but this
@@ -71,7 +71,7 @@ export { nistValidationBody };
 
 export const PANELS: PanelRecord[] = [
   // ----- Standing (static, bespoke) -----
-  // Unit 5: replaced the old gate-verdict + render-truth pair with a single
+  // Replaced the old gate-verdict + render-truth pair with a single
   // facts-landing card (neutral masthead + backend table + Evidence flow link).
   // The old cards (gateVerdictCard, renderTruthCard) are kept exported for
   // tests that exercise them directly.
@@ -83,7 +83,7 @@ export const PANELS: PanelRecord[] = [
     make: (r) => factsLandingCard(r),
   },
 
-  // Audit destination removed (Unit 5). All dest:"audit" panels dropped.
+  // Audit destination removed. All dest:"audit" panels dropped.
   // Verification detail is available via GET /api/v1/trust (the ledger endpoint).
   // The audit body functions (wireMatrixCard, nistValidationBody, etc.) remain
   // importable for any surviving tests that exercise them directly.
@@ -213,7 +213,7 @@ export const PANELS: PanelRecord[] = [
     make: (r, ctx) => constrainedFitBody(r, ctx),
   },
 
-  // ----- Evidence overview: native-kernel showcases (G18: SP-2 + SP-3) -----
+  // ----- Evidence overview: native-kernel showcases -----
   {
     id: "multidim-showcase",
     dest: "evidence",
@@ -302,7 +302,7 @@ export const PANELS: PanelRecord[] = [
     caption: (r) => {
       // Derive which backends appear with historySource="reconstructed" across
       // the analyzed cases — never hardcode backend ids, so this stays accurate
-      // as the roster evolves (EF-PLOTS-08).
+      // as the roster evolves.
       const reconstructed = new Set<string>();
       for (const c of r.analyzed ?? []) {
         for (const [id, p] of Object.entries((c as { profiles?: Record<string, { historySource?: string }> }).profiles ?? {})) {
@@ -389,11 +389,11 @@ export const PANELS: PanelRecord[] = [
     section: "sec-repro",
     title: "Accuracy — reduced-χ² distribution",
     caption:
-      "Per-backend distribution of reduced χ² over repetitions (p5–p75). The dashed line marks χ²_red = 1 — the expected value when the model fits the noise correctly.",
+      "Per-backend distribution of reduced χ² over repetitions (p5–p75). The value is not divided by the noise: compare the backends with each other, not with 1.",
     make: (r, ctx) => accuracyBody(r, ctx),
   },
 
-  // ----- Evidence single-case: code provenance + winner-why (Wave B1) -----
+  // ----- Evidence single-case: code provenance + winner-why -----
   {
     id: "code-provenance",
     dest: "evidence",

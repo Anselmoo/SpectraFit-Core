@@ -21,7 +21,14 @@ kernel (Gaussian, Lorentzian, Voigt, …), and its `parameters` keyed by name.
 An optional `dataset_index` scopes the node to one dataset in a multi-dataset
 ("global analysis") fit — `None` (the default) makes it a global node
 contributing to every dataset's points; `i` restricts it to dataset `i`'s
-residuals and Jacobian columns.
+residuals and Jacobian columns. Datasets are counted from 0, and a fit refuses an index
+beyond the last one. The curve of such a graph is that of one dataset:
+`evaluate(graph, result.parameters, data, dataset=i)`.
+
+Give `fit` all the datasets that the graph names, in that order. A dataset without points is refused. One that no node describes is compared with a curve of 0,
+without a warning: its points then enlarge `chi2`, lower `r_squared` and, without `sigma`, widen the
+standard errors of the other datasets. For the ties between nodes of one dataset, and for what to check
+after a joint fit, see [Multi-Dataset Joint Fitting](../tutorials/gallery/multi_dataset.md#check-every-dataset).
 
 ## Edges
 
@@ -37,6 +44,23 @@ Each edge is an [`ExprEdge`][spectrafit_core.ExprEdge]: a `target_node` /
 `target_param` pair naming the parameter to constrain, plus an `expression`
 string that references other nodes' parameters in `node_id.param` form
 (e.g. `"0.5 * peak1.amplitude"`).
+
+## What a graph must satisfy
+
+[`FitGraph`][spectrafit_core.FitGraph] refuses a wrong graph at construction, with a
+`ValidationError` that names the node and the parameter:
+
+- two nodes with one `id`, or a parameter the model does not have;
+- a tie that does not parse, that sets or refers to a parameter that does not exist, or that
+  sets a parameter another tie already sets;
+- a cycle between parameters, reported with its path (`a.sigma -> b.sigma -> a.sigma`). Two nodes
+  may refer to each other through different parameters;
+- `min` above `max`, a `value` that is not finite, or a `scale` that is not positive and finite.
+
+A `value` outside its bounds is accepted: the fit starts from its projection onto them. The engine
+applies the same rules to a graph it receives as JSON. Only the engine, and only when a fit is asked
+for, refuses a missing parameter or a free or tied model constant (`x0` of `polynomial2`), with a
+[`SpecError`][spectrafit_core.SpecError].
 
 ## Aggregation
 

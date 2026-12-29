@@ -1,6 +1,6 @@
 ---
 icon: lucide/gauge
-description: Reference for python/oracles/ — the benchmark and cross-verification harness that compares spectrafit against a six-backend oracle roster and audits its own output.
+description: Reference for python/oracles/ — the benchmark and cross-verification harness that compares spectrafit with five other backends and audits its own output.
 tags:
   - Benchmarking
   - Python

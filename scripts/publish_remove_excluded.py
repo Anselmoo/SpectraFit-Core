@@ -23,26 +23,45 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from publish_exclusions import is_excluded
+from publish_exclusions import git_paths, is_excluded
+
+
+def excluded_tracked_paths() -> list[str]:
+    """Return every path of the index outside the public publish scope."""
+    return [path for path in git_paths("ls-files", "-z") if is_excluded(path)]
+
+
+def remove_paths(paths: list[str]) -> None:
+    """Remove ``paths`` from the index and the working tree.
+
+    ``--literal-pathspecs``: a private file called ``*.md`` names itself and
+    not every published Markdown file.
+    """
+    subprocess.run(
+        ["git", "--literal-pathspecs", "rm", "-r", "-f", "--ignore-unmatch", "--", *paths],
+        check=True,
+    )
 
 
 def main() -> int:
-    """Remove every tracked path outside the public publish scope."""
-    tracked = subprocess.run(
-        ["git", "ls-files"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
-    to_remove = [path for path in tracked if is_excluded(path)]
-    if to_remove:
-        subprocess.run(
-            ["git", "rm", "-r", "-f", "--ignore-unmatch", "--", *to_remove],
-            check=True,
-        )
-        print(f"Removed {len(to_remove)} non-published path(s) before snapshotting.")
-    else:
+    """Remove every tracked path outside the public publish scope.
+
+    The index is read again afterwards, because ``git rm --ignore-unmatch``
+    says nothing about a name it does not find.
+
+    Returns:
+        int: 0 when no such path is left, 1 when one is.
+    """
+    to_remove = excluded_tracked_paths()
+    if not to_remove:
         print("Every tracked path is published — nothing to remove.")
+        return 0
+    remove_paths(to_remove)
+    left = excluded_tracked_paths()
+    if left:
+        print(f"REFUSED: non-published path(s) still tracked: {left}", file=sys.stderr)
+        return 1
+    print(f"Removed {len(to_remove)} non-published path(s) before snapshotting.")
     return 0
 
 

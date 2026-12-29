@@ -1,9 +1,8 @@
 """Quantify the standard-error timer asymmetry Validation discloses but never sizes.
 
 `validation.md` states that "SciPy's standard-error computation falls outside
-its timer where lmfit's falls inside" and stops there. F-016 asked for the bias
-to be moved out of the ratio or reported; the author's own note was that this
-is real but need not be over-corrected. This script answers "how much", not by
+its timer where lmfit's falls inside" and stops there. The bias is real, but it
+is reported and not corrected. This script answers "how much", not by
 re-running the reported 151-case/6-backend/5-repetition ladder (expensive, and
 the ladder's own headline is not what is in question), but by timing the one
 step that differs — the stderr computation itself — in isolation, on a small

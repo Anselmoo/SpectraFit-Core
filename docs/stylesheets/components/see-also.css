@@ -51,12 +51,12 @@
 .md-typeset h2#see-also + ul > li {
   margin: 0;
   padding: 0.6rem 0.85rem;
-  border-left: 2px solid var(--md-accent-fg-color);
-  border-radius: 0 var(--radius-sm, 0.15rem) var(--radius-sm, 0.15rem) 0;
+  border-left: 2px solid var(--core-accent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   /* `color-mix` degrades to the plain token on browsers without support, so the
      row keeps a readable background either way. */
   background: var(--md-default-fg-color--lightest);
-  background: color-mix(in srgb, var(--md-accent-fg-color) 6%, transparent);
+  background: color-mix(in srgb, var(--core-accent) 6%, transparent);
   line-height: 1.55;
 }
 
@@ -69,7 +69,7 @@
   font-weight: 700;
   letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: var(--md-accent-fg-color);
+  color: var(--core-accent);
 }
 
 @media screen and (max-width: 44.9375em) {

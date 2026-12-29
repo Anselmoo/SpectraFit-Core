@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Arctan step: `A · (½ + (1/π) · arctan((x − x₀) / σ))`
 ///
@@ -16,29 +18,32 @@ impl Model for ArctanStep {
         a * (0.5 + eps.atan() / std::f64::consts::PI)
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
+    #[inline]
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let (a, x0, sigma) = (params[0], params[1], params[2]);
         let pi = std::f64::consts::PI;
         let eps = (x[0] - x0) / sigma;
         let eps2_1 = 1.0 + eps * eps;
-        let atan_term = 0.5 + eps.atan() / pi;
-
-        let da = atan_term;
-        let dx0 = -a / (pi * sigma * eps2_1);
-        let ds = -a * eps / (pi * sigma * eps2_1);
-
-        vec![da, dx0, ds]
+        out.set(0, || 0.5 + eps.atan() / pi);
+        out.set(1, || -a / (pi * sigma * eps2_1));
+        out.set(2, || -a * eps / (pi * sigma * eps2_1));
     }
 
-    #[inline]
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
-        let (a, x0, sigma) = (params[0], params[1], params[2]);
-        let pi = std::f64::consts::PI;
-        let eps = (x[0] - x0) / sigma;
-        let eps2_1 = 1.0 + eps * eps;
-        out[0] = 0.5 + eps.atan() / pi;
-        out[1] = -a / (pi * sigma * eps2_1);
-        out[2] = -a * eps / (pi * sigma * eps2_1);
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma) = (params[0], params[2]);
+        vec![size_or(a, 1.0), sigma.abs(), sigma.abs()]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
+    }
+
+    fn varpro_columns(&self) -> Option<Vec<usize>> {
+        Some(vec![0])
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -62,28 +67,32 @@ impl Model for TanhStep {
         a * 0.5 * (1.0 + eps.tanh())
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let (a, x0, sigma) = (params[0], params[1], params[2]);
-        let eps = (x[0] - x0) / sigma;
-        let t = eps.tanh();
-        let sech2 = 1.0 - t * t; // sech²(ε)
-
-        let da = 0.5 * (1.0 + t);
-        let dx0 = -a * sech2 / (2.0 * sigma);
-        let ds = -a * eps * sech2 / (2.0 * sigma);
-
-        vec![da, dx0, ds]
-    }
-
     #[inline]
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let (a, x0, sigma) = (params[0], params[1], params[2]);
         let eps = (x[0] - x0) / sigma;
         let t = eps.tanh();
         let sech2 = 1.0 - t * t;
-        out[0] = 0.5 * (1.0 + t);
-        out[1] = -a * sech2 / (2.0 * sigma);
-        out[2] = -a * eps * sech2 / (2.0 * sigma);
+        out.set(0, || 0.5 * (1.0 + t));
+        out.set(1, || -a * sech2 / (2.0 * sigma));
+        out.set(2, || -a * eps * sech2 / (2.0 * sigma));
+    }
+
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma) = (params[0], params[2]);
+        vec![size_or(a, 1.0), sigma.abs(), sigma.abs()]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
+    }
+
+    fn varpro_columns(&self) -> Option<Vec<usize>> {
+        Some(vec![0])
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -109,29 +118,32 @@ impl Model for ErfcStep {
         0.5 * a * libm::erfc(u)
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
+    #[inline]
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let (a, x0, sigma) = (params[0], params[1], params[2]);
         let sqrt2 = std::f64::consts::SQRT_2;
         let u = (x[0] - x0) / (sigma * sqrt2);
         let gauss = (-u * u).exp() / (sigma * (2.0 * std::f64::consts::PI).sqrt());
-
-        let da = 0.5 * libm::erfc(u);
-        let dx0 = a * gauss;
-        // ∂f/∂σ = A·exp(−u²)·u / (σ·√π) = √2 · u · (gauss as computed above)
-        let ds = a * u * gauss * std::f64::consts::SQRT_2;
-
-        vec![da, dx0, ds]
+        out.set(0, || 0.5 * libm::erfc(u));
+        out.set(1, || a * gauss);
+        out.set(2, || a * u * gauss * sqrt2);
     }
 
-    #[inline]
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
-        let (a, x0, sigma) = (params[0], params[1], params[2]);
-        let sqrt2 = std::f64::consts::SQRT_2;
-        let u = (x[0] - x0) / (sigma * sqrt2);
-        let gauss = (-u * u).exp() / (sigma * (2.0 * std::f64::consts::PI).sqrt());
-        out[0] = 0.5 * libm::erfc(u);
-        out[1] = a * gauss;
-        out[2] = a * u * gauss * sqrt2;
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma) = (params[0], params[2]);
+        vec![size_or(a, 1.0), sigma.abs(), sigma.abs()]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
+    }
+
+    fn varpro_columns(&self) -> Option<Vec<usize>> {
+        Some(vec![0])
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -142,6 +154,7 @@ impl Model for ErfcStep {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     // ── ArctanStep ────────────────────────────────────────────────────────────
@@ -166,9 +179,6 @@ mod tests {
 
     #[test]
     fn arctan_jacobian_finite_diff_check() {
-        // Upgraded from a single-point forward difference (h=1e-5,
-        // epsilon=1e-4) to a central difference (O(h^2)) swept over three
-        // parameter regimes and several x-points relative to the centre.
         let param_sets = [
             [2.0, 0.5, 0.8],   // nominal
             [1e-3, 0.0, 0.05], // small amplitude/width
@@ -178,15 +188,11 @@ mod tests {
             let (c, sigma) = (p[1], p[2]);
             for &mult in &[-3.0_f64, -1.0, -0.1, 0.0, 0.1, 1.0, 3.0] {
                 let x = [c + mult * sigma];
-                let j_analytical = ArctanStep.jacobian(&x, &p);
-                for i in 0..p.len() {
-                    let h = 1e-6 * p[i].abs().max(1.0);
-                    let (mut a, mut b) = (p, p);
-                    a[i] += h;
-                    b[i] -= h;
-                    let fd = (ArctanStep.eval(&x, &a) - ArctanStep.eval(&x, &b)) / (2.0 * h);
-                    assert_relative_eq!(j_analytical[i], fd, epsilon = 1e-7, max_relative = 1e-6);
-                }
+                let errors = difference_errors(&ArctanStep, &x, &p);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{p:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }
@@ -207,9 +213,6 @@ mod tests {
 
     #[test]
     fn tanh_jacobian_finite_diff_check() {
-        // Upgraded from a single-point forward difference (h=1e-5,
-        // epsilon=1e-4) to a central difference (O(h^2)) swept over three
-        // parameter regimes and several x-points relative to the centre.
         let param_sets = [
             [1.5, 1.0, 0.5],   // nominal
             [1e-3, 0.0, 0.05], // small amplitude/width
@@ -219,15 +222,11 @@ mod tests {
             let (c, sigma) = (p[1], p[2]);
             for &mult in &[-3.0_f64, -1.0, -0.1, 0.0, 0.1, 1.0, 3.0] {
                 let x = [c + mult * sigma];
-                let j_analytical = TanhStep.jacobian(&x, &p);
-                for i in 0..p.len() {
-                    let h = 1e-6 * p[i].abs().max(1.0);
-                    let (mut a, mut b) = (p, p);
-                    a[i] += h;
-                    b[i] -= h;
-                    let fd = (TanhStep.eval(&x, &a) - TanhStep.eval(&x, &b)) / (2.0 * h);
-                    assert_relative_eq!(j_analytical[i], fd, epsilon = 1e-7, max_relative = 1e-6);
-                }
+                let errors = difference_errors(&TanhStep, &x, &p);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{p:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }
@@ -249,9 +248,6 @@ mod tests {
 
     #[test]
     fn erfc_jacobian_finite_diff_check() {
-        // Upgraded from a single-point forward difference (h=1e-5,
-        // epsilon=1e-5) to a central difference (O(h^2)) swept over three
-        // parameter regimes and several x-points relative to the centre.
         let param_sets = [
             [1.0, 0.0, 1.0],   // nominal
             [1e-3, 0.0, 0.05], // small amplitude/width
@@ -261,15 +257,11 @@ mod tests {
             let (c, sigma) = (p[1], p[2]);
             for &mult in &[-3.0_f64, -1.0, -0.1, 0.0, 0.1, 1.0, 3.0] {
                 let x = [c + mult * sigma];
-                let j_analytical = ErfcStep.jacobian(&x, &p);
-                for i in 0..p.len() {
-                    let h = 1e-6 * p[i].abs().max(1.0);
-                    let (mut a, mut b) = (p, p);
-                    a[i] += h;
-                    b[i] -= h;
-                    let fd = (ErfcStep.eval(&x, &a) - ErfcStep.eval(&x, &b)) / (2.0 * h);
-                    assert_relative_eq!(j_analytical[i], fd, epsilon = 1e-7, max_relative = 1e-6);
-                }
+                let errors = difference_errors(&ErfcStep, &x, &p);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{p:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }

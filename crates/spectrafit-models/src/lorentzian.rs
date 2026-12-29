@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::partials::{for_rows, Partials, Tangent};
+use crate::{DerivativeRule, Model};
 
 /// Lorentzian kernel: `A / (1 + ((x₀ - c) / σ)²)`
 ///
@@ -12,33 +14,40 @@ impl Model for Lorentzian {
         a / (1.0 + d * d)
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let (a, c, sigma) = (params[0], params[1], params[2]);
-        let dx = x[0] - c;
-        let d = dx / sigma;
-        let big_d = 1.0 + d * d;
-
-        // ∂/∂amplitude = 1/D
-        let da = 1.0 / big_d;
-        // ∂/∂center    = 2*A*(x₀-c) / (σ²*D²)
-        let dc = 2.0 * a * dx / (sigma * sigma * big_d * big_d);
-        // ∂/∂sigma     = 2*A*(x₀-c)² / (σ³*D²)
-        let ds = 2.0 * a * dx * dx / (sigma * sigma * sigma * big_d * big_d);
-
-        vec![da, dc, ds]
-    }
-
     #[inline]
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let (a, c, sigma) = (params[0], params[1], params[2]);
         let dx = x[0] - c;
         let d = dx / sigma;
         let big_d = 1.0 + d * d;
         let big_d2 = big_d * big_d;
         let s2 = sigma * sigma;
-        out[0] = 1.0 / big_d;
-        out[1] = 2.0 * a * dx / (s2 * big_d2);
-        out[2] = 2.0 * a * dx * dx / (s2 * sigma * big_d2);
+        out.set(0, || 1.0 / big_d);
+        out.set(1, || 2.0 * a * dx / (s2 * big_d2));
+        out.set(2, || 2.0 * a * dx * dx / (s2 * sigma * big_d2));
+    }
+
+    fn jac_slice_into(&self, xs: &[f64], params: &[f64], tangents: &[Tangent], out: &mut [f64]) {
+        for_rows::<3, _>(xs.iter(), tangents, out, |x, out| {
+            self.jacobian_into(std::slice::from_ref(x), params, out);
+        });
+    }
+
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, sigma) = (params[0], params[2]);
+        vec![size_or(a, 1.0), sigma.abs(), sigma.abs()]
+    }
+
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
+    }
+
+    fn varpro_columns(&self) -> Option<Vec<usize>> {
+        Some(vec![0])
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -49,6 +58,7 @@ impl Model for Lorentzian {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     #[test]
@@ -82,11 +92,6 @@ mod tests {
         assert_relative_eq!(j[1], 0.0, epsilon = 1e-12);
     }
 
-    // Central-difference (O(h^2)) sweep over three parameter regimes and
-    // several x-points relative to the centre, replacing the old
-    // single-point forward differences (h=1e-6, epsilon=1e-5). Each test
-    // keeps its name (traceability) but now checks only its own parameter
-    // index across the full regime/x-point grid.
     const LORENTZIAN_REGIMES: [[f64; 3]; 3] = [
         [2.0, 0.0, 1.5],   // nominal
         [1e-3, 0.0, 0.05], // small amplitude/width
@@ -99,13 +104,8 @@ mod tests {
             let (c, sigma) = (p[1], p[2]);
             for &mult in &[-3.0_f64, -1.0, -0.1, 0.0, 0.1, 1.0, 3.0] {
                 let x = [c + mult * sigma];
-                let j = l.jacobian(&x, &p);
-                let h = 1e-6 * p[idx].abs().max(1.0);
-                let (mut a, mut b) = (p, p);
-                a[idx] += h;
-                b[idx] -= h;
-                let fd = (l.eval(&x, &a) - l.eval(&x, &b)) / (2.0 * h);
-                assert_relative_eq!(j[idx], fd, epsilon = 1e-7, max_relative = 1e-6);
+                let errors = difference_errors(&l, &x, &p);
+                assert!(errors[idx] < 1e-6, "{p:?} at {x:?}: {errors:?}");
             }
         }
     }

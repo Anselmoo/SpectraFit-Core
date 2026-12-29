@@ -3,7 +3,7 @@ import type { components } from "../openapi.gen";
 export type BenchReport = components["schemas"]["BenchReport"];
 export type Featured = components["schemas"]["Featured"];
 export type BackendProfile = components["schemas"]["BackendProfile"];
-// Showcase types (G18): the N-D fit + shared-model global fit carried on
+// Showcase types: the N-D fit + shared-model global fit carried on
 // analyzed[] and rendered by the sec-showcase Evidence panels.
 export type MultiDim = components["schemas"]["MultiDim"];
 export type Projection = components["schemas"]["Projection"];

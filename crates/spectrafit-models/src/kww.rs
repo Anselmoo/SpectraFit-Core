@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{Break, DerivativeRule, Model};
 
 /// Kohlrausch–Williams–Watts (KWW) stretched exponential: `A · exp(−(x/τ)^β)`.
 ///
@@ -24,21 +26,50 @@ impl Model for Kww {
         }
     }
 
-    /// Central finite-difference Jacobian. `∂/∂β` involves `ln(x/τ)` which diverges as
-    /// `x → 0⁺`, so a numerical Jacobian is used (matching `log_normal`).
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let mut p = params.to_vec();
-        (0..params.len())
-            .map(|i| {
-                let h = 1e-7_f64 * params[i].abs().max(1e-7);
-                p[i] = params[i] + h;
-                let f_plus = self.eval(x, &p);
-                p[i] = params[i] - h;
-                let f_minus = self.eval(x, &p);
-                p[i] = params[i];
-                (f_plus - f_minus) / (2.0 * h)
-            })
-            .collect()
+    /// With `r = (x/τ)^β`: `∂f/∂τ = f·r·β/τ` and `∂f/∂β = −f·r·ln(x/τ)`. At `x = 0`
+    /// both are 0, their limit for `β > 0`, and at `x < 0` the model is 0 for every
+    /// parameter value. Where the exponential underflows, `r` may have overflowed and
+    /// the two products are 0.
+    #[inline]
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
+        let (a, tau, beta) = (params[0], params[1], params[2]);
+        if x[0] > 0.0 {
+            let ratio = x[0] / tau;
+            let r = ratio.powf(beta);
+            let g = (-r).exp();
+            // A curve that has decayed to 0 has the partial 0, not 0 · ∞.
+            let decaying = |partial: f64| if g != 0.0 { partial } else { 0.0 };
+            out.set(0, || g);
+            out.set(1, || decaying(a * g * r * beta / tau));
+            out.set(2, || decaying(-a * g * r * ratio.ln()));
+        } else {
+            let start = f64::from(x[0] == 0.0);
+            out.set(0, || start);
+            out.set(1, || 0.0);
+            out.set(2, || 0.0);
+        }
+    }
+
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        vec![
+            size_or(params[0], 1.0),
+            params[1].abs(),
+            size_or(params[2], 1.0),
+        ]
+    }
+
+    /// `amplitude` is the value at `x = 0`.
+    fn linear_reach(&self, _params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        vec![Some(1.0), None, None]
+    }
+
+    /// The jump at 0, with a power law behind it.
+    fn breaks(&self, params: &[f64], _moves: &[bool]) -> Vec<Break> {
+        vec![Break::of_power(0.0, params[2])]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -115,5 +146,18 @@ mod tests {
             let single_exp = a * (-xi / tau).exp();
             assert_relative_eq!(kww_val, single_exp, epsilon = 1e-12);
         }
+    }
+
+    #[test]
+    fn derivative_at_and_below_zero_and_past_overflow() {
+        let m = Kww;
+        assert_eq!(m.jacobian(&[0.0], &[3.0, 2.0, 0.7]), [1.0, 0.0, 0.0]);
+        assert_eq!(m.jacobian(&[-1.0], &[3.0, 2.0, 0.7]), [0.0; 3]);
+        // (x/τ)^β overflows; the curve and its derivatives are 0.
+        assert_eq!(m.jacobian(&[1e200], &[3.0, 2.0, 2.0]), [0.0; 3]);
+        // At x = τ the derivative in β is 0 and the one in τ is A·β/(e·τ).
+        let j = m.jacobian(&[2.0], &[3.0, 2.0, 0.7]);
+        assert_relative_eq!(j[1], 3.0 * 0.7 / 2.0 / 1.0_f64.exp(), max_relative = 1e-15);
+        assert_eq!(j[2], 0.0);
     }
 }

@@ -5,7 +5,7 @@ The NIST StRD scenario modules ``tests/scenario/nist_strd/test_bennett5.py`` and
 ``xfail(strict=False)`` tests, one per NIST start, that track whether the LM
 solver stops on a convergence test and recovers the certified parameters.
 
-Since #93 ``FitResult.success`` is not a convergence signal. It is ``True`` only
+``FitResult.success`` is not a convergence signal. It is ``True`` only
 when a convergence test or a ``no_improvement_possible`` stop ends the fit
 **and** the end point passes the Gauss-Newton stationarity gate and the post-fit
 guards: a convergence stop at a non-stationary end point reads
@@ -41,7 +41,13 @@ _TRACKED_MODULES = ("test_bennett5.py", "test_mgh09.py")
 _CONSTANT_NAME = "_CONVERGENCE_TERMINATIONS"
 
 CONVERGENCE_TERMINATIONS: frozenset[str] = frozenset(
-    {"converged_ftol", "converged_gtol", "converged_xtol", "residuals_zero"},
+    {
+        "converged_ftol",
+        "converged_gtol",
+        "converged_xtol",
+        "residuals_zero",
+        "converged_at_floor",
+    },
 )
 
 _SUCCESS_BASED_SNIPPET = """

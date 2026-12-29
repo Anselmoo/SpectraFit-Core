@@ -1,5 +1,5 @@
 ---
-icon: lucide/link-2
+icon: core/sharing-parameters
 description: Two overlapping peaks tied to an identical line width via an ExprEdge, with the shared width annotated on the plot.
 tags:
   - Models
@@ -23,7 +23,7 @@ with identical broadening.
 
 The script below builds and fits the `ExprEdge` form, verifies the tie
 holds, then — in its "Equivalent form" section — re-solves the same problem
-with `Parameter.expr` and asserts the two surfaces agree to within `1e-6`, so
+with `Parameter.expr` and asserts the two surfaces agree to within $10^{-6}$, so
 both forms are demonstrated (and kept honest against each other) in one run
 rather than only asserted in prose.
 
@@ -76,7 +76,7 @@ There are **two equivalent ways** to express a parameter tie — choose whicheve
 | `ExprEdge` (graph-level) | Add an `ExprEdge` to `FitGraph.expr_edges` | When building or composing graphs programmatically; best for complex, multi-edge topologies. |
 | `Parameter.expr` (per-param) | Set `expr="source_node.param"` on the target `Parameter` | When building a node inline and the tie is a simple identity; no separate edge list needed. |
 
-Both surfaces compile to the **same** dependency-ordered tied-plan, so the fit result is **numerically identical** regardless of which surface you use. The LM-family solvers (`lm`, `trf`, `geodesic`, `dogleg`, `newton-cg`, `irls`) apply the tied-plan on every iteration. The `global` (differential-evolution) solver searches with the tied parameters held at their seed values and then applies the tie in its post-search LM refinement, so its **final result** is tie-correct. (`solver="varpro"` does not fit tied graphs at all — it rejects them; see the [Model Reference](../../reference/models/index.md#parameter-constraint-surfaces).) Setting the same target parameter via **both** surfaces simultaneously raises a `DuplicateExprTarget` error.
+Both surfaces compile to the **same** dependency-ordered tied-plan, so the fit result is **numerically identical** regardless of which surface you use. The LM-family solvers (`lm`, `trf`, `geodesic`, `dogleg`, `newton-cg`, `irls`) apply the tied-plan on every iteration. The `global` (differential-evolution) solver applies it to every candidate of its search and in the refinement after it. (`solver="varpro"` takes only ties of a nonlinear parameter that equals another one, and refuses the rest; see the [Model Reference](../../reference/models/index.md#parameter-constraint-surfaces).) Setting the same target parameter via **both** surfaces raises a `ValidationError` (`two ties set ...`) when the `FitGraph` is built.
 
 ## What just happened
 
@@ -90,7 +90,7 @@ Both surfaces compile to the **same** dependency-ordered tied-plan, so the fit r
 
 4. **Result inspection** — the `parameters` dict includes both `peak1.sigma` and `peak2.sigma`, but they are **numerically identical** because the tie is enforced. In the output above, both report ~0.6 (the true value).
 
-5. **Tie verification** — we confirm that the difference between `peak1.sigma` and `peak2.sigma` is negligible (< 1e-14 machine epsilon).
+5. **Tie verification** — we confirm that the difference between `peak1.sigma` and `peak2.sigma` is negligible (below $10^{-14}$).
 
 ## Equivalent form — using Parameter.expr (per-parameter)
 
@@ -110,7 +110,7 @@ a checked claim — the fit below runs independently against the same data.
 
 The equivalence check proves the two surfaces are not just similar but
 numerically interchangeable: same $\chi^2$, same tied `sigma`, to within
-`1e-6` — so the choice between `ExprEdge` and `Parameter.expr` really is
+$10^{-6}$ — so the choice between `ExprEdge` and `Parameter.expr` really is
 just a matter of which reads more naturally for a given graph.
 
 ```python
@@ -119,14 +119,13 @@ just a matter of which reads more naturally for a given graph.
 
 ## Equivalence guarantee
 
-`ExprEdge` and `Parameter.expr` are two syntax forms for the same constraint: both are compiled into the same dependency-ordered tied-plan that the solver evaluates on every iteration. The parity test `tests/parity/test_param_expr_surface_parity.py::test_param_expr_matches_expr_edge` asserts that recovered parameters and $\chi^2$ agree to `rel=1e-6` across the two surfaces.
+`ExprEdge` and `Parameter.expr` are two syntax forms for the same constraint: both are compiled into the same dependency-ordered tied-plan that the solver evaluates on every iteration. Both give the same parameters and the same $\chi^2$.
 
-**Do not use both at once.** Targeting the same parameter with both a `Parameter.expr` and a matching `ExprEdge` raises a `DuplicateExprTarget` error at compilation time.
+**Do not use both at once.** Targeting the same parameter with both a `Parameter.expr` and a matching `ExprEdge` raises a `ValidationError` when the `FitGraph` is built.
 
 ## See also
 
 - **Related examples**: [`fitting.md`](fitting.md) (basic single-fit), [`multi_dataset.md`](multi_dataset.md) (per-slice shared parameters).
-- **Tests**: `tests/unit/spectrafit_core/test_fit.py::test_fit_accepts_expr_edges` (ExprEdge end-to-end), `tests/unit/spectrafit_core/test_fit.py::test_fit_honors_parameter_expr` (Parameter.expr end-to-end), `tests/parity/test_param_expr_surface_parity.py::test_param_expr_matches_expr_edge` (equivalence invariant).
 - **API docs**: [`ExprEdge`][spectrafit_core.ExprEdge], [`FitGraph`][spectrafit_core.FitGraph], [`Parameter`][spectrafit_core.Parameter].
 - **Glossary**: [Glossary](../../glossary.md) — definitions for this page's
   project-specific terms (`ExprEdge`, `Parameter.expr`, `tied parameters`, `LM`).

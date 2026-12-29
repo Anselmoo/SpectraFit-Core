@@ -1,4 +1,6 @@
-use crate::Model;
+use crate::numdiff::size_or;
+use crate::Partials;
+use crate::{DerivativeRule, Model};
 
 /// Fano resonance lineshape used in XPS asymmetric peaks.
 ///
@@ -23,35 +25,8 @@ impl Model for Fano {
         a * num / den
     }
 
-    fn jacobian(&self, x: &[f64], params: &[f64]) -> Vec<f64> {
-        let (a, x0, gamma, q) = (params[0], params[1], params[2], params[3]);
-        let dx = x[0] - x0;
-        let eps = dx / gamma;
-        let qe = q + eps;
-        let e2_1 = 1.0 + eps * eps;
-        let fano = qe * qe / e2_1; // normalised Fano value
-
-        // ∂/∂amplitude
-        let da = fano;
-
-        // d(fano)/d(eps): use quotient rule
-        // f(ε) = (q+ε)²/(1+ε²)
-        // f'(ε) = [2(q+ε)(1+ε²) − (q+ε)²·2ε] / (1+ε²)²
-        //       = 2(q+ε)[(1+ε²) − (q+ε)ε] / (1+ε²)²
-        let dfano_deps = 2.0 * qe * (e2_1 - qe * eps) / (e2_1 * e2_1);
-
-        // ε = (x − x₀)/γ  →  ∂ε/∂x₀ = −1/γ,  ∂ε/∂γ = −ε/γ
-        let dc = a * dfano_deps * (-1.0 / gamma);
-        let dg = a * dfano_deps * (-eps / gamma);
-
-        // ∂/∂q:  d/dq [(q+ε)²/(1+ε²)] = 2(q+ε)/(1+ε²)
-        let dq = a * 2.0 * qe / e2_1;
-
-        vec![da, dc, dg, dq]
-    }
-
     #[inline]
-    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut [f64]) {
+    fn jacobian_into(&self, x: &[f64], params: &[f64], out: &mut Partials<'_>) {
         let (a, x0, gamma, q) = (params[0], params[1], params[2], params[3]);
         let dx = x[0] - x0;
         let eps = dx / gamma;
@@ -59,10 +34,30 @@ impl Model for Fano {
         let e2_1 = 1.0 + eps * eps;
         let fano = qe * qe / e2_1;
         let dfano_deps = 2.0 * qe * (e2_1 - qe * eps) / (e2_1 * e2_1);
-        out[0] = fano;
-        out[1] = a * dfano_deps * (-1.0 / gamma);
-        out[2] = a * dfano_deps * (-eps / gamma);
-        out[3] = a * 2.0 * qe / e2_1;
+        out.set(0, || fano);
+        out.set(1, || a * dfano_deps * (-1.0 / gamma));
+        out.set(2, || a * dfano_deps * (-eps / gamma));
+        out.set(3, || a * 2.0 * qe / e2_1);
+    }
+
+    /// The curve is quadratic in `q`, which is added to the reduced position.
+    fn feature_scales(&self, params: &[f64]) -> Vec<f64> {
+        let (a, gamma, q) = (params[0], params[2].abs(), params[3].abs());
+        vec![size_or(a, 1.0), gamma, gamma, 1.0 + q]
+    }
+
+    /// The highest point of the resonance is `1 + q²` times `amplitude`, at `ε = 1/q`.
+    fn linear_reach(&self, params: &[f64], _axis: &[f64]) -> Vec<Option<f64>> {
+        let height = 1.0 + params[3] * params[3];
+        vec![Some(height), None, None, None]
+    }
+
+    fn derivative_rule(&self) -> DerivativeRule {
+        DerivativeRule::Exact
+    }
+
+    fn varpro_columns(&self) -> Option<Vec<usize>> {
+        Some(vec![0])
     }
 
     fn param_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
@@ -78,6 +73,7 @@ impl Model for Fano {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numdiff::difference_errors;
     use approx::assert_relative_eq;
 
     #[test]
@@ -102,10 +98,6 @@ mod tests {
 
     #[test]
     fn jacobian_finite_diff_check() {
-        // Upgraded from a single-point forward difference (h=1e-5,
-        // epsilon=1e-4, O(h) truncation error the size of its own tolerance)
-        // to a central difference (O(h^2)) swept over three parameter
-        // regimes and several x-points relative to the resonance centre.
         let param_sets = [
             [2.0, 0.2, 0.8, 1.5],   // nominal
             [1e-3, 0.0, 0.05, 0.5], // small amplitude/width
@@ -115,15 +107,11 @@ mod tests {
             let (center, gamma) = (p[1], p[2]);
             for &mult in &[-3.0_f64, -1.0, -0.1, 0.0, 0.1, 1.0, 3.0] {
                 let x = [center + mult * gamma];
-                let j_anal = Fano.jacobian(&x, &p);
-                for i in 0..p.len() {
-                    let h = 1e-6 * p[i].abs().max(1.0);
-                    let (mut a, mut b) = (p, p);
-                    a[i] += h;
-                    b[i] -= h;
-                    let fd = (Fano.eval(&x, &a) - Fano.eval(&x, &b)) / (2.0 * h);
-                    assert_relative_eq!(j_anal[i], fd, epsilon = 1e-7, max_relative = 1e-6);
-                }
+                let errors = difference_errors(&Fano, &x, &p);
+                assert!(
+                    errors.iter().all(|e| *e < 1e-6),
+                    "{p:?} at {x:?}: {errors:?}"
+                );
             }
         }
     }

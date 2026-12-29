@@ -10,38 +10,43 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2, 8px);
-  padding: var(--space-3, 12px) var(--space-5, 24px);
-  border-radius: var(--radius-lg, 16px);
+  min-height: var(--control-md);
+  padding: var(--space-1, 4px) var(--space-4, 16px);
+  border-radius: var(--radius-sm);
   font-weight: 600;
-  font-size: 0.9rem;
+  font-size: 14px;
   line-height: 1.2;
   text-decoration: none;
   border: 1px solid transparent;
   cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
-}
-
-.sf-button:active {
-  transform: scale(0.98);
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .sf-button--primary {
-  background-color: var(--md-primary-fg-color--dark);
+  background-color: var(--accent-fill);
   color: var(--md-primary-bg-color);
 }
 
 .sf-button--primary:hover {
-  background-color: var(--md-primary-fg-color--darker, #0055b3);
+  background-color: var(--accent-fill-hover);
   color: var(--md-primary-bg-color);
+}
+
+.sf-button--primary:active {
+  background-color: var(--accent-fill-active);
 }
 
 .sf-button--secondary {
   background-color: transparent;
-  border-color: var(--md-default-fg-color--lightest);
+  border-color: var(--sf-control);
   color: var(--md-default-fg-color);
 }
 
 .sf-button--secondary:hover {
-  border-color: var(--md-accent-fg-color);
-  color: var(--md-accent-fg-color);
+  background-color: var(--sf-control-hover);
+  color: var(--md-default-fg-color);
+}
+
+.sf-button--secondary:active {
+  background-color: var(--sf-control-active);
 }

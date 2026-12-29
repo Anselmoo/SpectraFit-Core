@@ -269,7 +269,7 @@ def migrate_payload_to_current(payload: dict[str, Any]) -> dict[str, Any]:
     the assumption that Pydantic defaults cover the new fields; this validation
     *proves* that assumption per payload, so a stamp-only migration that yields
     a structurally invalid dict raises a ``pydantic.ValidationError`` here
-    instead of silently handing a broken payload downstream (EF-PY-10). The
+    instead of silently handing a broken payload downstream. The
     already-current identity path is left untouched (zero-cost, no validation).
     """
     current = payload.get("schemaVersion")

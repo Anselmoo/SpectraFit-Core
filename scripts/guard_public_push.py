@@ -32,8 +32,7 @@ Two invocation forms are supported:
 
 There is deliberately no environment-variable escape hatch. ``--no-verify``
 still skips every client-side hook, which is why the mirror repository must
-also restrict pushes server-side (see
-``docs/contributor-guide/github-mirror-workflow.md``).
+also restrict pushes server-side.
 """
 
 from __future__ import annotations
@@ -45,7 +44,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from publish_exclusions import is_excluded
+from publish_exclusions import git_paths, is_excluded
+from publish_hold import refusal as hold_refusal
+from publish_hold import repo_root
 
 ZERO_SHA = "0" * 40
 #: How many offending paths are printed before the list is summarised.
@@ -57,11 +58,6 @@ def is_github_url(url: str) -> bool:
     return "github.com" in url.lower()
 
 
-def _git_z(*args: str) -> set[str]:
-    out = subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
-    return {path for path in out.split("\0") if path}
-
-
 def excluded_paths_in(rev: str, remote: str = "") -> list[str]:
     """Return every non-publishable path ``rev`` would send to ``remote``.
 
@@ -69,7 +65,7 @@ def excluded_paths_in(rev: str, remote: str = "") -> list[str]:
     from ``rev`` but from none of ``remote``'s tracking refs (all of history
     when the remote has none yet, e.g. a first push into an empty mirror).
     """
-    paths = _git_z("ls-tree", "-r", "-z", "--name-only", rev)
+    paths = set(git_paths("ls-tree", "-r", "-z", "--name-only", rev))
     # --diff-filter=d: a deletion publishes no content, only what a commit adds
     # or changes does.
     history = [
@@ -84,7 +80,7 @@ def excluded_paths_in(rev: str, remote: str = "") -> list[str]:
     ]
     if remote:
         history += ["--not", f"--remotes={remote}"]
-    paths |= _git_z(*history)
+    paths.update(git_paths(*history))
     return sorted(path for path in paths if is_excluded(path))
 
 
@@ -147,6 +143,13 @@ def main(argv: list[str]) -> int:
 
     if not is_github_url(url):
         return 0
+
+    # Publish hold (scripts/publish_hold.py): while it exists, every push to a
+    # github.com remote is refused, whatever it carries (deletes included).
+    held = hold_refusal(repo_root(), f"a push to {url}")
+    if held is not None:
+        print(held, file=sys.stderr)
+        return 1
 
     status = 0
     for rev in revs:
