@@ -141,6 +141,9 @@ def _component(name: str, version: str, checkout: str = CHECKOUT) -> dict:
     return entry
 
 
+SERIAL = "urn:uuid:01234567-89ab-4cde-8f01-23456789abcd"
+
+
 def _sbom(checkout: str = CHECKOUT) -> dict:
     core = _component("spectrafit-core", "0.2.0-alpha.1", checkout)
     serde = _component("serde", "1.0.1")
@@ -893,6 +896,14 @@ def _set(value: object, *path: str | int) -> Callable[[dict], None]:
         _set("x", "components", 0, "comment"),
         _set("x", "metadata", "lifecycles"),
         _set("x", "serialNumber"),
+        _set("", "serialNumber"),
+        _set(None, "serialNumber"),
+        _set(SERIAL.removeprefix("urn:uuid:"), "serialNumber"),
+        _set(f"{SERIAL} ada", "serialNumber"),
+        _set(f"{SERIAL}\n", "serialNumber"),
+        _set(SERIAL.upper(), "serialNumber"),
+        _set("urn:uuid:01234567-89ab-1cde-8f01-23456789abcd", "serialNumber"),
+        _set("x", "annotations"),
         _set("bigbox", "metadata", "tools", 0, "name"),
         _set("ada", "metadata", "timestamp"),
         _set("bigbox", "metadata", "properties", 0, "value"),
@@ -915,6 +926,22 @@ def test_the_sbom_has_only_the_crates_of_the_lock_file(
     files[SBOM] = json.dumps(sbom).encode()
     _put_wheel(files)
     _refused(capsys, "cyclonedx")
+
+
+def test_a_random_serial_number_is_accepted_and_no_other_new_key(
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    files = _wheel_files()
+    sbom = _sbom()
+    sbom["serialNumber"] = SERIAL
+    files[SBOM] = json.dumps(sbom).encode()
+    _put_wheel(files)
+    assert _run() == 0, capsys.readouterr().err
+    sbom["annotations"] = SERIAL
+    files[SBOM] = json.dumps(sbom).encode()
+    _put_wheel(files)
+    _refused(capsys, "a key of the list")
 
 
 @pytest.mark.parametrize(

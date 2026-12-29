@@ -118,6 +118,10 @@ _PACKAGE_NAME = re.compile(rf"{PACKAGE}-[0-9a-z.]+(?:-cp\d+-abi3-[a-z0-9_]+\.whl
 _WHEEL_NAME = re.compile(rf"{PACKAGE}-([^-]+)-([^-]+)-([^-]+)-([^-]+)\.whl")
 _GENERATOR = re.compile(r"maturin \([0-9]+\.[0-9]+\.[0-9]+\)")
 _LICENCE = re.compile(r"[A-Za-z0-9.+-]+|[()]")
+# A random UUID (version 4) says nothing. One of version 1 holds the address of the network card.
+_SERIAL = re.compile(
+    r"urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+)
 _PACKAGE_START = "[[package]]\n"
 
 # ``/u/`` is only three bytes, and machine code holds them by chance: the distance of a call was
@@ -517,11 +521,14 @@ class _Sbom:
         """Check the whole list."""
         self.keys(
             sbom,
-            "bomFormat specVersion version metadata components dependencies",
+            "bomFormat specVersion version serialNumber metadata components dependencies",
             "the list",
         )
         fixed = (sbom["bomFormat"], sbom["specVersion"], sbom["version"])
         self.need(fixed == ("CycloneDX", "1.5", 1), "the format")
+        # A build with SOURCE_DATE_EPOCH has no serial number.
+        if "serialNumber" in sbom:
+            self.need(bool(_SERIAL.fullmatch(sbom["serialNumber"])), "the serial number")
         self.metadata(sbom["metadata"])
         self.need(bool(sbom["components"]), "a list without crates")
         for component in sbom["components"]:

@@ -831,6 +831,7 @@ This project follows repository release policy enforced by `repo-release-tools`.
   `testpypi:mirror` runs the same check on the wheels and the sdist of a version it fetches from TestPyPI, and copies nothing if there is a finding.
 - **`scripts/dist_compare.py` compares a wheel or an sdist with the commit it was built from.** Every file has to be one of the commit or one of a few generated files,
   which it works out again. The compiled part is searched for paths of home folders, servers and private networks. It needs no list of private words.
+  The list of components may have a random serial number, which the builds on GitHub write.
 - A release stops before PyPI if the GitHub environment `pypi` has no required reviewer.
 - The job summary of a release run lists the SHA-256 value of each package file.
 
