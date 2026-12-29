@@ -51,8 +51,21 @@ def test_sha_pinned_image_downloads_are_checked_on_github() -> None:
     workflow = yaml.safe_load((_ROOT / ".github" / "workflows" / "docker-pins.yml").read_text())
     assert ".gitlab/docker/Dockerfile.ci" in workflow[True]["pull_request"]["paths"]
     script = workflow["jobs"]["sha256"]["steps"][1]["run"]
-    for arg in ("LLVM_COV_SHA256", "LYCHEE_SHA256"):
+    for arg in (
+        "LLVM_COV_SHA256",
+        "LYCHEE_SHA256",
+        "SHELLCHECK_SHA256",
+        "NEXTEST_SHA256",
+        "MUTANTS_SHA256",
+        "CARGO_DENY",
+    ):
         assert arg in script
+    for event in ("pull_request", "push"):
+        assert set(workflow[True][event]["paths"]) >= {
+            ".gitlab/20-lint.yml",
+            "scripts/install_cargo_mutants.sh",
+            "scripts/install_cargo_nextest.sh",
+        }
 
 
 def _rule(name: str) -> dict[str, Any]:
@@ -120,3 +133,78 @@ def test_setup_uv_names_its_full_version() -> None:
     for path in (_ROOT / ".github" / "workflows").glob("*.yml"):
         for comment in re.findall(r"astral-sh/setup-uv@[0-9a-f]{40}  # (\S+)", path.read_text()):
             assert re.fullmatch(r"v\d+\.\d+\.\d+", comment), path.name
+
+
+def _detected() -> dict[str, list[tuple[str, str]]]:
+    """What the custom managers find: the name, then each file with the version in it."""
+    tracked = [
+        path
+        for folder in (".github/workflows", ".gitlab", "scripts", "tests/meta")
+        for path in (_ROOT / folder).rglob("*")
+        if path.is_file() and path.suffix in {".py", ".sh", ".toml", ".yml"}
+    ]
+    found: dict[str, list[tuple[str, str]]] = {}
+    for manager in json.loads(_CONFIG.read_text())["customManagers"]:
+        for path in [*tracked, _ROOT / ".pre-commit-config.yaml"]:
+            name = path.relative_to(_ROOT).as_posix()
+            if not any(re.search(p.strip("/"), name) for p in manager["managerFilePatterns"]):
+                continue
+            text = path.read_text(encoding="utf-8")
+            for pattern in manager["matchStrings"]:
+                matches = list(re.finditer(pattern.replace("(?<", "(?P<"), text))
+                for match in matches:
+                    dep = manager.get("depNameTemplate") or match["depName"]
+                    found.setdefault(dep, []).append((name, match["currentValue"]))
+    return found
+
+
+@pytest.mark.parametrize(
+    ("name", "files"),
+    [
+        (
+            "koalaman/shellcheck",
+            [
+                ".github/workflows/pre-commit-check.yml",
+                ".gitlab/20-lint.yml",
+                ".pre-commit-config.yaml",
+            ],
+        ),
+        ("rust-lang/rust", [".github/workflows/build-wheels.yml", "scripts/dev_wheel_build.sh"]),
+        ("ghcr.io/pyo3/maturin", ["scripts/dev_wheel_build.sh"]),
+        ("nextest-rs/nextest", ["scripts/install_cargo_nextest.sh"]),
+        ("cargo-mutants", ["scripts/install_cargo_mutants.sh"]),
+        ("EmbarkStudios/cargo-deny", [".gitlab/20-lint.yml"] * 2),
+        ("mypy", [".gitlab/20-lint.yml"]),
+        (
+            "twine",
+            [".github/workflows/build-wheels.yml", "tests/meta/test_upload_workflow_shape.py"],
+        ),
+        (
+            "packaging",
+            [".github/workflows/build-wheels.yml", "tests/meta/test_upload_workflow_shape.py"],
+        ),
+        ("mermaid", ["scripts/vendored_assets.toml"]),
+    ],
+)
+def test_a_pin_outside_the_manifests_is_found_at_each_place(name: str, files: list[str]) -> None:
+    """A pattern that no longer fits its file finds nothing, and Renovate does not say so."""
+    found = _detected()[name]
+    assert sorted(file for file, _ in found) == sorted(files)
+    assert len({version for _, version in found}) == 1
+
+
+def test_every_vendored_file_with_an_address_is_watched() -> None:
+    listed = tomllib.loads((_ROOT / "scripts" / "vendored_assets.toml").read_text())["asset"]
+    found = [
+        version
+        for places in _detected().values()
+        for file, version in places
+        if file == "scripts/vendored_assets.toml"
+    ]
+    assert sorted(found) == sorted(asset["version"] for asset in listed if "url" in asset)
+
+
+def test_the_rust_that_a_person_signs_off_is_not_moved_by_the_bot() -> None:
+    for manager in json.loads(_CONFIG.read_text())["customManagers"]:
+        for pattern in manager["managerFilePatterns"]:
+            assert not re.search(pattern.strip("/"), "scripts/third_party_notices.toml")

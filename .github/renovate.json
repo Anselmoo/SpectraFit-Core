@@ -5,7 +5,8 @@
     "config:recommended",
     ":semanticCommits",
     "helpers:pinGitHubActionDigests",
-    "customManagers:dockerfileVersions"
+    "customManagers:dockerfileVersions",
+    ":enablePreCommit"
   ],
   "timezone": "Europe/Berlin",
   "schedule": ["before 6am on monday"],
@@ -86,6 +87,66 @@
       "prBodyNotes": [
         "⚠️ This tool is SHA-256 pinned in `.gitlab/docker/Dockerfile.ci`: update the matching `*_SHA256` ARG in this PR. The `docker-pins` check stays red until it matches the release asset."
       ]
+    },
+    {
+      "description": "SHA-256-pinned downloads outside the image: the same, the digest is next to the version.",
+      "matchPackageNames": ["koalaman/shellcheck", "nextest-rs/nextest", "cargo-mutants", "EmbarkStudios/cargo-deny"],
+      "prBodyNotes": [
+        "⚠️ This tool is SHA-256 pinned next to its version: update the digest in every changed file of this PR. The `docker-pins` check stays red until it matches the download."
+      ]
+    },
+    {
+      "description": "The wheels are built with one Rust. The notices name its standard library, which a person compares by hand, so Renovate leaves scripts/third_party_notices.toml alone.",
+      "matchPackageNames": ["rust-lang/rust"],
+      "prBodyNotes": [
+        "⚠️ The `lint` check stays red until the standard library section of `scripts/third_party_notices.toml` is compared with the new release and `python3 scripts/third_party_notices.py --write` has run."
+      ]
+    },
+    {
+      "description": "The build image, the input of maturin-action and uv.lock name one maturin. Stands after the rule for the actions, which would take the input.",
+      "matchPackageNames": ["maturin", "ghcr.io/pyo3/maturin"],
+      "groupName": "maturin"
+    },
+    {
+      "description": "A pre-commit hook and the locked tool of the same name move together.",
+      "matchPackageNames": ["ruff", "astral-sh/ruff-pre-commit"],
+      "groupName": "ruff"
+    },
+    {
+      "description": "See ruff.",
+      "matchPackageNames": ["ty", "astral-sh/ty-pre-commit"],
+      "groupName": "ty"
+    },
+    {
+      "description": "See ruff.",
+      "matchPackageNames": ["repo-release-tools", "Anselmoo/repo-release-tools"],
+      "groupName": "repo-release-tools"
+    },
+    {
+      "description": "pyproject.toml states the lowest version of these tools; without this only the weekly lock file maintenance would move uv.lock, apart from the other places.",
+      "matchManagers": ["pep621"],
+      "matchPackageNames": ["maturin", "ruff", "ty", "repo-release-tools"],
+      "rangeStrategy": "update-lockfile"
+    },
+    {
+      "description": "The tag of the base image holds two versions. Python stays (see python), Node.js moves, to the even versions with long-term support.",
+      "matchPackageNames": ["nikolaik/python-nodejs"],
+      "versioning": "regex:^(?<compatibility>python\\d+\\.\\d+)-nodejs(?<major>\\d*[02468])-bookworm$",
+      "groupName": "Node.js"
+    },
+    {
+      "description": "The Node.js of the workflows and of the GitLab CI image.",
+      "matchDepNames": ["node"],
+      "groupName": "Node.js"
+    },
+    {
+      "description": "Files copied into docs/. Renovate can only change the version in the list, not the files, and no check sees the difference. So it reports the update and opens a PR only on request or for a security fix.",
+      "matchFileNames": ["scripts/vendored_assets.toml"],
+      "groupName": "vendored web assets",
+      "dependencyDashboardApproval": true,
+      "prBodyNotes": [
+        "⚠️ This PR changes only the `url`s in the list. Download the files from them, set `version` and `version_verified`, and run `uv run python scripts/check_vendored_assets.py --update`, as the head of `scripts/vendored_assets.toml` describes."
+      ]
     }
   ],
   "customManagers": [
@@ -100,12 +161,83 @@
     },
     {
       "customType": "regex",
-      "description": "ShellCheck version downloaded by the GitLab lint job.",
-      "managerFilePatterns": ["/^\\.gitlab/.+\\.ya?ml$/"],
-      "matchStrings": ["SHELLCHECK_VERSION=\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "description": "ShellCheck, downloaded by both pipelines and named for the local installation.",
+      "managerFilePatterns": [
+        "/^\\.gitlab/20-lint\\.yml$/",
+        "/^\\.github/workflows/pre-commit-check\\.yml$/",
+        "/^\\.pre-commit-config\\.yaml$/"
+      ],
+      "matchStrings": [
+        "SHELLCHECK_VERSION(?:=|: )\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"",
+        "Install shellcheck (?<currentValue>\\d+\\.\\d+\\.\\d+) locally"
+      ],
       "depNameTemplate": "koalaman/shellcheck",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "The Rust of the wheel builds. Same name as in the GitLab CI image, so all three move in one PR.",
+      "managerFilePatterns": ["/^scripts/dev_wheel_build\\.sh$/", "/^\\.github/workflows/build-wheels\\.yml$/"],
+      "matchStrings": [
+        "\\nRUST_VERSION=(?<currentValue>\\d+\\.\\d+\\.\\d+)\\n",
+        "rust-toolchain: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "rust-lang/rust",
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "The maturin image of the development wheel; the GitLab job names the same one.",
+      "managerFilePatterns": ["/^scripts/dev_wheel_build\\.sh$/"],
+      "matchStrings": ["\\nIMAGE=(?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})\\n"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "cargo-nextest, installed by scripts/install_cargo_nextest.sh. The repository has tags for other crates too.",
+      "managerFilePatterns": ["/^scripts/install_cargo_nextest\\.sh$/"],
+      "matchStrings": ["\\nNEXTEST_VERSION=\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "depNameTemplate": "nextest-rs/nextest",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^cargo-nextest-(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "cargo-mutants, built from its crate by scripts/install_cargo_mutants.sh.",
+      "managerFilePatterns": ["/^scripts/install_cargo_mutants\\.sh$/"],
+      "matchStrings": ["\\nMUTANTS_VERSION=\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "depNameTemplate": "cargo-mutants",
+      "datasourceTemplate": "crate"
+    },
+    {
+      "customType": "regex",
+      "description": "cargo-deny, downloaded by the GitLab lint job: the name of the archive and its address.",
+      "managerFilePatterns": ["/^\\.gitlab/20-lint\\.yml$/"],
+      "matchStrings": [
+        "CARGO_DENY: \"cargo-deny-(?<currentValue>\\d+\\.\\d+\\.\\d+)-",
+        "cargo-deny/releases/download/(?<currentValue>\\d+\\.\\d+\\.\\d+)/"
+      ],
+      "depNameTemplate": "EmbarkStudios/cargo-deny",
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "Tools that uv runs from outside the lock file. The test repeats the command of the workflow.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/build-wheels\\.yml$/",
+        "/^\\.gitlab/20-lint\\.yml$/",
+        "/^tests/meta/test_upload_workflow_shape\\.py$/"
+      ],
+      "matchStrings": ["--(?:with|from) (?<depName>[a-z][a-z0-9-]*)==(?<currentValue>\\d+(?:\\.\\d+)*)"],
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
+      "description": "Web files copied into docs/, by the version and the address in their list.",
+      "managerFilePatterns": ["/^scripts/vendored_assets\\.toml$/"],
+      "matchStrings": ["\\nurl = \"https://unpkg\\.com/(?<depName>(?:@[^/\"]+/)?[^@/\"]+)@(?<currentValue>[^/\"]+)/"],
+      "datasourceTemplate": "npm"
     }
   ]
 }

@@ -6,17 +6,24 @@ name: Docker pins
 # built on GitLab -- after the change has already landed through the
 # backport. This check fetches the pinned release assets and compares them to
 # the ARGs, so a version bump without its digest is red on the PR instead.
+# The same holds for the tools that scripts and the lint jobs of GitLab download.
 
 on:
   pull_request:
     branches: [main]
     paths:
       - ".gitlab/docker/Dockerfile.ci"
+      - ".gitlab/20-lint.yml"
+      - "scripts/install_cargo_mutants.sh"
+      - "scripts/install_cargo_nextest.sh"
       - ".github/workflows/docker-pins.yml"
   push:
     branches: [main]
     paths:
       - ".gitlab/docker/Dockerfile.ci"
+      - ".gitlab/20-lint.yml"
+      - "scripts/install_cargo_mutants.sh"
+      - "scripts/install_cargo_nextest.sh"
   workflow_dispatch:
 
 permissions:
@@ -40,6 +47,20 @@ jobs:
 
           text = Path(".gitlab/docker/Dockerfile.ci").read_text()
           arg = {m.group(1): m.group(2) for m in re.finditer(r"^ARG (\w+)=(\S+)$", text, re.M)}
+
+
+          def pin(path, pattern):
+              """The one match of the pattern, so a pin that was moved or rewritten is an error."""
+              (found,) = re.findall(pattern, Path(path).read_text(), re.M)
+              return found
+
+
+          lint = ".gitlab/20-lint.yml"
+          shellcheck = pin(lint, r'^\s+SHELLCHECK_VERSION="(\S+)"$')
+          deny = pin(lint, r'CARGO_DENY: "cargo-deny-([\d.]+)-x86_64-unknown-linux-musl"')
+          deny_url = pin(lint, r'"(https://github\.com/EmbarkStudios/cargo-deny/releases/download/\S+/)\$CARGO_DENY\.tar\.gz"')
+          nextest = pin("scripts/install_cargo_nextest.sh", r'^NEXTEST_VERSION="(\S+)"$')
+          mutants = pin("scripts/install_cargo_mutants.sh", r'^MUTANTS_VERSION="(\S+)"$')
           pins = {
               "cargo-llvm-cov": (
                   "https://github.com/taiki-e/cargo-llvm-cov/releases/download/"
@@ -51,6 +72,24 @@ jobs:
                   f"lychee-{arg['LYCHEE_VERSION']}/lychee-x86_64-unknown-linux-musl.tar.gz",
                   arg["LYCHEE_SHA256"],
               ),
+              "shellcheck": (
+                  "https://github.com/koalaman/shellcheck/releases/download/"
+                  f"v{shellcheck}/shellcheck-v{shellcheck}.linux.x86_64.tar.xz",
+                  pin(lint, r'^\s+SHELLCHECK_SHA256="(\S+)"$'),
+              ),
+              "cargo-deny": (
+                  f"{deny_url}cargo-deny-{deny}-x86_64-unknown-linux-musl.tar.gz",
+                  pin(lint, r'echo "([0-9a-f]{64})  \$CARGO_DENY\.tar\.gz"'),
+              ),
+              "cargo-nextest": (
+                  "https://github.com/nextest-rs/nextest/releases/download/"
+                  f"cargo-nextest-{nextest}/cargo-nextest-{nextest}-x86_64-unknown-linux-gnu.tar.gz",
+                  pin("scripts/install_cargo_nextest.sh", r'^NEXTEST_SHA256="(\S+)"$'),
+              ),
+              "cargo-mutants": (
+                  f"https://static.crates.io/crates/cargo-mutants/cargo-mutants-{mutants}.crate",
+                  pin("scripts/install_cargo_mutants.sh", r'^MUTANTS_SHA256="(\S+)"$'),
+              ),
           }
           failed = []
           for tool, (url, expected) in pins.items():
@@ -61,4 +100,4 @@ jobs:
               if not ok:
                   failed.append(tool)
           if failed:
-              sys.exit(f"::error::SHA-256 pin out of date for {', '.join(failed)} -- update the *_SHA256 ARG in .gitlab/docker/Dockerfile.ci")
+              sys.exit(f"::error::SHA-256 pin out of date for {', '.join(failed)} -- update the digest next to the version")
