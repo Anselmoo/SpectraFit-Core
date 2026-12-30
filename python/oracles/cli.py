@@ -189,6 +189,25 @@ def _resolve_run_backends(
     return resolved, baseline_id
 
 
+def _regression_lines(failed_ids: Sequence[str]) -> list[str]:
+    """Name the regressions of a run and, apart from them, the known failures that the gate does not count."""
+
+    def named(ids: Sequence[str]) -> str:
+        return ", ".join(ids[:6]) + ("…" if len(ids) > 6 else "")
+
+    regressions, _ = classify_known_failures(failed_ids, None)
+    known = [case_id for case_id in failed_ids if case_id not in regressions]
+    lines = []
+    if regressions:
+        lines.append(
+            f"  {len(regressions)} regression(s): {named(regressions)} "
+            "(see results.json `suite[*].regression`)",
+        )
+    if known:
+        lines.append(f"  {len(known)} known failure(s), not counted: {named(known)}")
+    return lines
+
+
 def _resource_line(backends: Sequence[Backend]) -> str:
     """One machine-parseable line of what the run cost the host.
 
@@ -315,13 +334,8 @@ def run(
         f"{manifest['max_abs_delta_r2']:.2e} · spectrafit win-rate "
         f"{manifest['spectrafit_win_rate']:.0%}",
     )
-    reg_ids = manifest.get("regression_case_ids") or []
-    if reg_ids:
-        preview = ", ".join(reg_ids[:6]) + ("…" if len(reg_ids) > 6 else "")
-        typer.echo(
-            f"  {len(reg_ids)} case(s) had backend regressions: {preview} "
-            "(see results.json `suite[*].regression`)",
-        )
+    for line in _regression_lines(manifest.get("regression_case_ids") or []):
+        typer.echo(line)
     typer.echo(
         "  serve it for the web UI: uv run poe serve  (then `cd web && npm run dev`)",
     )

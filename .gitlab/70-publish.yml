@@ -48,7 +48,8 @@
 #   means "don't wait for GitLab's full pipeline first", not "skip review".
 #   One exception, for an urgent repair: started with the variable HOTFIX_COMMIT
 #   set to the full SHA of the commit, the gate lets other paths through too.
-#   All later checks stay.
+#   All later checks stay. A state that landed this way cannot be released before
+#   the full pipeline has passed, see "Status of the full pipeline" below.
 # - publish:github:reset — `when: manual`, kept only as an emergency
 #   re-baseline: the original history-discarding orphan-snapshot publish
 #   (`scripts/publish_snapshot.sh`, unchanged), for the rare case the
@@ -64,6 +65,14 @@
 # three runs of publish_sync.py with `--check-timeout 2400`, each later one with
 # a fresh token; a rerun rebuilds the same commit and keeps waiting on it. The
 # job `timeout:` of 2h30m is within the project's 3h maximum.
+#
+# Status of the full pipeline: after its sync, publish:github sets the commit
+# status `gitlab/full-pipeline` on the commit of GitHub that names this
+# pipeline's commit (`publish_sync.py --mark-tested`). The job starts only after
+# every earlier stage has passed, so the status says exactly that. It also comes
+# when the fast lane has landed the commit before and there is nothing left to
+# sync. `.github/workflows/release.yml` refuses a tag on a commit without it. The
+# fast lane never sets it.
 #
 # dependencies: [] is required on all three jobs despite `publish:github`
 # having no `needs:` override — without it, GitLab implicitly tries to
@@ -125,6 +134,8 @@
 #       publish:github, publish:github:fast — Contents: read (fetch),
 #         Pull requests: write (sync PR), Checks: read + Commit statuses: read
 #         (waiting on the required checks);
+#       publish:github, a second token after the sync — Commit statuses: write
+#         and nothing else (the status of the full pipeline);
 #       publish:github:reset — the same plus Contents: write (its force-push
 #         of `main`) and Actions: write (the stale-run purge).
 #     The App must hold at least these permissions. A missing App, key or
@@ -263,6 +274,12 @@ publish:github:
         python3 -u scripts/publish_sync.py --remote github --branch main --sync-branch sync/gitlab --repo Anselmoo/SpectraFit-Core --check-timeout 2400 | tee "$sync_log"
         grep -q "required checks still pending" "$sync_log" || break
       done
+    - |
+      GITHUB_STATUS_TOKEN="$(python3 scripts/github_app_token.py --repo Anselmoo/SpectraFit-Core --permissions statuses=write)"
+    - |
+      export GITHUB_STATUS_TOKEN
+    - |
+      python3 scripts/publish_sync.py --remote github --branch main --repo Anselmoo/SpectraFit-Core --mark-tested
 
 publish:github:fast:
   stage: publish

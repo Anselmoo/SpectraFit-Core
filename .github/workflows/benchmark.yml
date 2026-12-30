@@ -160,15 +160,16 @@ jobs:
       # only ever consumed immediately by the next docs-pages.yml run, not
       # browsed by humans (the SHA-suffixed upload above is the durable one).
       # Also carries manifest.json (docs-pages.yml points
-      # docs/_render_benchmark_summary.py's BENCHMARK_MANIFEST_PATH at it) —
-      # small enough to bundle with report.html rather than a third artifact.
-      - name: Upload report.html + manifest.json (stable name, for docs-pages.yml pickup)
+      # docs/_render_benchmark_summary.py's BENCHMARK_MANIFEST_PATH at it) and
+      # results.json, which that script reads beside it for NIST StRD and the error bars.
+      - name: Upload report.html, manifest.json and results.json (stable name, for docs-pages.yml pickup)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
         with:
           name: benchmark-report-latest
           path: |
             .spectrafit_reports/benchmark/**/report.html
             .spectrafit_reports/benchmark/**/manifest.json
+            .spectrafit_reports/benchmark/**/results.json
           retention-days: 14
           if-no-files-found: warn
           overwrite: true

@@ -19,8 +19,8 @@ on Linux (x86_64 and aarch64), macOS (arm64 and x86_64) and Windows (x86_64).
 
 !!! note "This documentation describes an alpha"
     `pip install spectrafit-core` gives the stable version 0.1.3; its documentation is at tag
-    [v0.1.3](https://github.com/Anselmoo/SpectraFit-Core/tree/v0.1.3). This page describes 0.2.0a1, an alpha for
-    testing. It is installed by its exact version: `pip install spectrafit-core==0.2.0a1`. With `--pre`, `pip` takes the
+    [v0.1.3](https://github.com/Anselmoo/SpectraFit-Core/tree/v0.1.3). This page describes 0.2.0a2, an alpha for
+    testing. It is installed by its exact version: `pip install spectrafit-core==0.2.0a2`. With `--pre`, `pip` takes the
     newest version, pre-releases included, and does the same for the dependencies.
 
 ## Build from source
@@ -51,7 +51,7 @@ Then run your first fit from inside that checkout — `uv run python -c "import
 spectrafit_core"` should import cleanly.
 
 !!! note
-    **Status: alpha (0.2.0a1).** **Stable: 0.1.3.** Interfaces and the benchmark contract may still
+    **Status: alpha (0.2.0a2).** **Stable: 0.1.3.** Interfaces and the benchmark contract may still
     change; see the project's `LIMITATIONS.md` for known gaps.
 
 Either way, continue to [Quickstart](quickstart.md) to run your first fit.

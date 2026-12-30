@@ -1,6 +1,6 @@
 # Limitations
 
-`spectrafit-core` 0.2.0a1 is an **alpha** for testing; the stable version is 0.1.3. This page lists what
+`spectrafit-core` 0.2.0a2 is an **alpha** for testing; the stable version is 0.1.3. This page lists what
 can go wrong in a fit without a clear error, and where the published benchmark numbers stop. The dashboard shows
 the limits of the benchmark next to its results.
 
@@ -44,9 +44,9 @@ the limits of the benchmark next to its results.
   $172.5 \pm 22.1$ instead of $213.8 \pm 12.4$. `result.stationarity.stationary` is `True` there as well, because the
   engine's check cannot see a parameter that no longer acts on the model. Fit again from other start values, or bound
   the named parameters: with an upper bound of 10 on the rate, the same start reaches the minimum.
-- **For constant data `r_squared` says nothing.** If every `y` has the same value, a wrong curve can get an `r_squared` of 1, of somewhat less or of about
-  $-10^{29}$, depending on the value. A fit whose peak has vanished can then report success for one value and `degenerate_fit` for
-  another. Look at the residuals.
+- **For constant data `r_squared` is 1 or 0, with nothing between.** It is 1 only when the curve meets the data within the `tolerance` of the fit:
+  the root mean square of the residuals, relative to the data, is at most `tolerance`, and never more than $10^{-6}$. Data of zeros are met only by a curve
+  that is exactly 0. Look at the residuals of such data.
 
 ### Standard errors
 
@@ -142,9 +142,9 @@ the limits of the benchmark next to its results.
 - **The bands of a small dataset beside a large one are too narrow.** `bands` takes the degrees of freedom of the whole fit. For a
   dataset that shares no parameter with the others, a 95 % band beside one of 400 points holds in 81 % of the cases with 2 spare points and in 94 %
   with 18. [What the numbers of a fit mean](explanation/solver-selection.md) shows how to take the quantile of the dataset itself.
-- **A dataset that no node describes gives no warning.** It is compared with a curve of 0, and the fit can report success. Without
-  `sigma` its points widen the standard errors of all the others: in one example 70 times. Check that every dataset has a node, or
-  give `sigma`.
+- **A dataset that no node describes still counts.** It is compared with a curve of 0, and the fit can report success. The result
+  warns `dataset_without_model`. Without `sigma` its points widen the standard errors of all the others: in one example 70 times. Leave
+  the dataset out, or give it a node.
 
 ### Time and memory
 

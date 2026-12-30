@@ -42,6 +42,7 @@ def _from(job: str, *names: str) -> dict[str, str]:
 _JOBS = {
     RELEASE: {
         "provenance": {
+            "permissions": {"contents": "read", "statuses": "read"},
             "outputs": {
                 "core_sha": "${{ steps.read.outputs.core_sha }}",
                 "source_commit": "${{ steps.read.outputs.source_commit }}",
@@ -151,7 +152,7 @@ _UPLOADS = {
 """The condition and all inputs of each upload. PyPI is the address if none is given."""
 
 _STEPS_WITH_A_CONDITION = {
-    (RELEASE, "provenance"): ["startsWith(github.ref, 'refs/tags/v')"],
+    (RELEASE, "provenance"): ["startsWith(github.ref, 'refs/tags/v')"] * 2,
     (DEVELOPMENT, "check"): ["matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'"],
     **{upload: [condition] for upload, (condition, _) in _UPLOADS.items()},
 }
@@ -277,7 +278,11 @@ _SUMS = "sha256sum --strict"
 _INDEX = "release_check.py index"
 _VERIFY = [_INDEX, "stamp_dev_version.py verify-sums"]
 _KNOWN = {
-    (RELEASE, "provenance"): ["release_check.py tag", "stamp_dev_version.py provenance"],
+    (RELEASE, "provenance"): [
+        "release_check.py tag",
+        "release_check.py pipeline",
+        "stamp_dev_version.py provenance",
+    ],
     (RELEASE, "compare"): [_SUMS, "dist_compare.py dist"],
     (RELEASE, "testpypi-state"): [_INDEX],
     (RELEASE, "publish-testpypi"): [_SUMS],

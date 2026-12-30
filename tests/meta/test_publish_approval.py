@@ -5,6 +5,7 @@ None of them approves anything in the real list.
 
 from __future__ import annotations
 
+import json
 import os
 import pty
 import subprocess
@@ -62,6 +63,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _commit(tmp_path, {**files, ce.SETTINGS_FILE: SETTINGS, ce.LIST_FILE: empty})
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(pa.webbrowser, "open", mock.Mock())
     return tmp_path
 
 
@@ -199,7 +201,7 @@ def test_a_file_is_shown_in_full_when_the_approved_content_is_not_at_hand(
         text = ce.write_list(ce.FileList(other, frozenset(), commit))
         (repo / ce.LIST_FILE).write_text(text)
         capfd.readouterr()
-        assert pa.main(["review", "--diff"]) == 1
+        assert pa.main(["review", "--diff"]) == 0
         out = capfd.readouterr().out
         assert "  changed: README.md\n" in out
         assert "+one" in out
@@ -245,8 +247,122 @@ def test_the_exceptions_are_printed_as_they_have_to_be(
     assert "0 of 1 exceptions do not hold; 1 not looked at" in capsys.readouterr().out
 
 
+ONE = '[[allow]]\nkind = "host"\nreason = "r"\n[allow.files]\n'
+
+
+def _entry(name: str, text: str, count: int = 1) -> str:
+    return f'"{name}" = {{ count = {count}, sha256 = "{ce.digest(text.encode())}" }}\n'
+
+
+@pytest.fixture
+def approved(repo: Path, owner: mock.Mock) -> Path:
+    """The repository with everything approved, and two exceptions that hold."""
+    files = {"docs/a.md": "on bigbox\n", "docs/c.md": "a bigbox\n"}
+    allowed = SETTINGS + ONE + "".join(_entry(name, text) for name, text in files.items())
+    head = _commit(repo, {**files, ce.SETTINGS_FILE: allowed})
+    assert pa.main(["approve", head]) == 0
+    _git(repo, "commit", "-q", "-a", "-m", "the approval")
+    return repo
+
+
+def test_a_changed_file_without_a_finding_does_not_wait(
+    approved: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _commit(approved, {"README.md": "two\n"})
+    capsys.readouterr()
+    assert pa.main(["review"]) == 0
+    out = capsys.readouterr().out
+    assert "changed: README.md" in out
+    assert "Nothing waits" in out
+    assert "approve " not in out
+
+
+def test_an_approval_renews_the_exceptions_that_were_shown(approved: Path) -> None:
+    """The one that finds nothing any more leaves; what the commit has counts, not the folder."""
+    head = _commit(approved, {"docs/a.md": "bigbox and bigbox\n", "docs/c.md": "clean\n"})
+    assert pa.main(["review"]) == 1
+    (approved / "docs/a.md").write_text("not committed\n")
+    assert pa.main(["approve", head]) == 0
+    text = (approved / ce.SETTINGS_FILE).read_text()
+    assert text == SETTINGS + ONE + _entry("docs/a.md", "bigbox and bigbox\n", 2)
+    _git(approved, "checkout", "-q", "docs/a.md")
+    _git(approved, "commit", "-q", "-a", "-m", "the approval")
+    assert pa.main(["review"]) == 0
+
+
+def test_a_finding_without_an_exception_cannot_be_approved(
+    approved: Path,
+    owner: mock.Mock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    head = _commit(approved, {"README.md": "x\nbigbox\n"})
+    before = [(approved / name).read_text() for name in (ce.SETTINGS_FILE, ce.LIST_FILE)]
+    owner.reset_mock()
+    assert pa.main(["review"]) == 1
+    out = capsys.readouterr().out
+    assert "NOT ALLOWED: host: README.md:2" in out
+    assert "approve " not in out
+    assert pa.main(["approve", head]) == 2
+    owner.assert_not_called()
+    assert before == [(approved / name).read_text() for name in (ce.SETTINGS_FILE, ce.LIST_FILE)]
+
+
+def test_settings_in_another_layout_are_not_rewritten(approved: Path) -> None:
+    text = (approved / ce.SETTINGS_FILE).read_text().replace(" = { count", "={ count")
+    now = {("host", "docs/a.md"): ce.Allowance(2, ce.digest(b"x"))}
+    with pytest.raises(ce.ExportError, match="by hand"):
+        pa.renewed(text, now)
+
+
+def test_the_page_has_the_decisions_first_and_nothing_that_acts(
+    approved: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    files = {
+        "README.md": "<script>alert(1)</script>\u202e\n",
+        "docs/a.md": "top\nstill on bigbox\n",
+        "docs/new.md": "<img src=x onerror=y>\n",
+    }
+    head = _commit(approved, files)
+    folder = tmp_path_factory.mktemp("page")
+    notes = folder / "notes.json"
+    notes.write_text(json.dumps({"": "First.\n\nSecond.", "README.md": "Now with <b>."}))
+    page = folder / "page.html"
+    assert pa.main(["review", "--page", str(page), "--notes", str(notes)]) == 1
+    text = page.read_text(encoding="utf-8")
+    order = ["2 files need", "docs/a.md", "docs/new.md", "Changed files", "README.md", head]
+    places = [text.index(part, text.index("<main>") if part != order[0] else 0) for part in order]
+    assert places == sorted(places)
+    assert "<mark>    2  still on bigbox</mark>" in text
+    assert "Now with &lt;b&gt;." in text
+    assert "<p>First.</p><p>Second.</p>" in text
+    for active in ("<script", "<img src=x", "\u202e", "http://", "https://"):
+        assert active not in text
+    assert f"approve {head}" in text
+    pa.webbrowser.open.assert_not_called()
+
+
+def test_the_page_opens_only_for_a_person(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for person in (False, True):
+        monkeypatch.setattr(pa, "_at_a_terminal", lambda person=person: person)
+        assert pa.main(["review"]) == 1
+        assert pa.webbrowser.open.called is person
+    address = pa.webbrowser.open.call_args[0][0]
+    folder = Path(address.removeprefix("file://")).parent
+    assert folder.stat().st_mode & 0o077 == 0
+    assert repo not in folder.parents
+
+
+@pytest.mark.parametrize("text", ["[]", "{", '{"a": 1}'])
+def test_notes_that_are_no_sentences_are_refused(repo: Path, text: str) -> None:
+    (repo / "notes").write_text(text)
+    assert pa.main(["review", "--page", "x.html", "--notes", "notes"]) == 2
+    assert not (repo / "x.html").exists()
+
+
 def test_no_job_no_hook_and_no_task_approves() -> None:
-    """The command is for the owner's hand. These three scripts name it in their texts."""
+    """The command is for the owner's hand. These scripts name it in their texts."""
     places = [
         ROOT / name for name in (".gitlab-ci.yml", ".pre-commit-config.yaml", "pyproject.toml")
     ]
@@ -258,5 +374,6 @@ def test_no_job_no_hook_and_no_task_approves() -> None:
         if b"publish_approval" in path.read_bytes() and path.suffix != ".pyc"
     }
     assert named == {
-        f"scripts/{n}.py" for n in ("check_export", "publish_approval", "publish_exclusions")
+        f"scripts/{n}.py"
+        for n in ("approval_page", "check_export", "publish_approval", "publish_exclusions")
     }

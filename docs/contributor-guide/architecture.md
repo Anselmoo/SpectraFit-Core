@@ -165,6 +165,7 @@ independent of this page's filtering.
 |-- scripts/
 |   |-- audit/
 |   |-- checks/
+|   |-- approval_page.py
 |   |-- audit_bindings.py
 |   |-- audit_latex.py
 |   |-- backport_from_github.py
@@ -176,6 +177,7 @@ independent of this page's filtering.
 |   |-- bg.sh
 |   |-- binding_audit_notes.toml
 |   |-- build_without_fortran.sh
+|   |-- bundled_licenses.py
 |   |-- check_crate_conventions.py
 |   |-- check_export.py
 |   |-- check_method_register.py

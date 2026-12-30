@@ -33,6 +33,11 @@ has to approve its jobs. GitHub creates a missing environment by itself, without
 ``GITHUB_REPOSITORY``, ``GITHUB_API_URL`` and ``GITHUB_TOKEN``; the token of the workflow is enough,
 with the permission ``actions: read``.
 
+``pipeline COMMIT`` asks GitHub for the commit statuses of a commit and refuses unless the newest one
+named ``gitlab/full-pipeline`` is a success set by the bot of the sync. An urgent repair can reach
+GitHub before the pipeline on GitLab has ended; it cannot be released before. It reads the same three
+variables, with the permission ``statuses: read``.
+
 The SHA-256 values are read from the environment variable ``SUMS``, in the form of ``sha256sum``. A
 workflow hands them on as the output of a job, which no later job can change.
 
@@ -69,6 +74,9 @@ from stamp_dev_version import (
 
 INDEXES = {"testpypi": "https://test.pypi.org", "pypi": "https://pypi.org"}
 """The address of each index."""
+
+TESTED_CONTEXT = "gitlab/full-pipeline"
+"""The commit status that ``publish_sync.py --mark-tested`` sets."""
 
 _SOURCE_VERSION = re.compile(r"([0-9]+\.[0-9]+\.[0-9]+)-(alpha|beta|rc)\.([0-9]+)")
 _PHASES = {"alpha": "a", "beta": "b", "rc": "rc"}
@@ -250,6 +258,59 @@ def mirror_commit(tag: str, github: str) -> str:
     return found[0]
 
 
+def _ask_github(path: str, subject: str) -> object:
+    """Return the answer of the REST API of GitHub for a path of this repository.
+
+    Args:
+        path: The path behind the name of the repository.
+        subject: What is asked for, for the message.
+
+    Raises:
+        Refusal: If GitHub does not answer with JSON.
+    """
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    request = urllib.request.Request(
+        f"{api}/repos/{os.environ.get('GITHUB_REPOSITORY', '')}/{path}",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {os.environ.get('GITHUB_TOKEN', '')}",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        raise Refusal(f"GitHub answers {exc.code} for {subject}") from exc
+    except (OSError, ValueError) as exc:
+        raise Refusal(f"no usable answer for {subject}: {type(exc).__name__}") from exc
+
+
+def check_pipeline(commit: str) -> None:
+    """Refuse a commit for which the full pipeline on GitLab has not passed.
+
+    Args:
+        commit: The full hash of the commit on GitHub.
+
+    Raises:
+        Refusal: If the newest status of that name is missing, is no success or is from someone else.
+    """
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise Refusal(f"not the full hash of a commit: {commit!r}")
+    # The newest status comes first. The bot is known by its number, which its address starts with.
+    answer = _ask_github(f"commits/{commit}/statuses?per_page=100", f"the statuses of {commit}")
+    bot = int(SYNC_COMMITTER.partition("+")[0])
+    try:
+        found = [entry for entry in answer if entry["context"] == TESTED_CONTEXT]  # ty: ignore[not-iterable]
+        good = bool(found) and found[0]["state"] == "success" and found[0]["creator"]["id"] == bot
+    except (KeyError, TypeError) as exc:
+        raise Refusal(f"no usable answer for the statuses of {commit}") from exc
+    if not good:
+        raise Refusal(
+            f"{commit} has no status {TESTED_CONTEXT} from the sync: its full pipeline on GitLab has "
+            "not passed yet. When it has, run the failed job again",
+        )
+
+
 def check_approval(environment: str) -> None:
     """Refuse an environment that lets a job run without the approval of a person.
 
@@ -259,21 +320,11 @@ def check_approval(environment: str) -> None:
     Raises:
         Refusal: If it does not exist, cannot be read or has no reviewer.
     """
-    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-    request = urllib.request.Request(
-        f"{api}/repos/{os.environ.get('GITHUB_REPOSITORY', '')}/environments/{environment}",
-        headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {os.environ.get('GITHUB_TOKEN', '')}",
-        },
-    )
+    answer = _ask_github(f"environments/{environment}", f"the environment {environment!r}")
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            rules = json.load(response)["protection_rules"]
-            asked = any(r["type"] == "required_reviewers" and r.get("reviewers") for r in rules)
-    except urllib.error.HTTPError as exc:
-        raise Refusal(f"GitHub answers {exc.code} for the environment {environment!r}") from exc
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        rules = answer["protection_rules"]  # ty: ignore[not-subscriptable]
+        asked = any(r["type"] == "required_reviewers" and r.get("reviewers") for r in rules)
+    except (KeyError, TypeError) as exc:
         reason = type(exc).__name__
         raise Refusal(f"no usable answer for the environment {environment!r}: {reason}") from exc
     if not asked:
@@ -303,6 +354,7 @@ def _parser() -> argparse.ArgumentParser:
     index.add_argument("--attempts", type=int, default=_ATTEMPTS)
     commands.add_parser("releasable").add_argument("directory", type=Path)
     commands.add_parser("approval").add_argument("environment")
+    commands.add_parser("pipeline").add_argument("commit")
     tag = commands.add_parser("tag")
     tag.add_argument("tag")
     tag.add_argument("--main", required=True)
@@ -331,6 +383,9 @@ def main(argv: list[str] | None = None) -> int:
             case "approval":
                 check_approval(args.environment)
                 print(f"a person has to approve every job of {args.environment}")
+            case "pipeline":
+                check_pipeline(args.commit)
+                print(f"the full pipeline on GitLab has passed for {args.commit}")
             case "mirror":
                 print(mirror_commit(args.tag, args.github))
             case _:

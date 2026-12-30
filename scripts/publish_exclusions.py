@@ -26,10 +26,10 @@ module, not the TOML table, decides what is published.
 Every one of them reads its paths from git through :func:`git_paths`, so a name
 that git would print quoted is judged by its real spelling.
 
-The include list says what may be published; ``PUBLISH_FILES.txt`` names each file with the content
-that the owner has approved. Run as a script with ``--update-list``, this module writes new files below
+The include list says what may be published; ``PUBLISH_FILES.txt`` names each file that the
+owner has approved. Run as a script with ``--update-list``, this module writes new files below
 the marker of that list, where they wait for approval (see ``scripts/publish_approval.py``). Only a new
-or removed file changes the list; a new content is compared at the transfer.
+or removed file changes the list; a new content is searched for private words at the transfer.
 
 ``fnmatch``'s ``*`` spans ``/``, so a single ``"<dir>/*"`` pattern covers every
 nested path under that directory.

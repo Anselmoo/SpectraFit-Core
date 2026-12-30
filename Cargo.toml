@@ -15,7 +15,7 @@ resolver = "3"
 # target to pin (see `[[tool.rrt.version_targets]]` in pyproject.toml) instead of
 # twelve that can silently disagree.
 [workspace.package]
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 edition = "2021"
 # MSRV. A *derived* floor, not an independently bisected one: it is the highest
 # `rust-version` declared by any crate in the resolved dependency graph

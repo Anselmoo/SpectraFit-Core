@@ -555,7 +555,8 @@
             "parameter_poorly_determined",
             "noise_scale_uncertain",
             "relation_active",
-            "noise_ill_conditioned"
+            "noise_ill_conditioned",
+            "dataset_without_model"
           ],
           "type": "string"
         },

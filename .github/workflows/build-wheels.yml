@@ -81,6 +81,12 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
 
+      # The time of the commit instead of the time of the build, and no random serial number in the
+      # list of components, as in scripts/dev_wheel_build.sh.
+      - name: Take the time of the commit
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
       - name: Stamp provenance
         if: inputs.version != '' || inputs.core_sha != '' || inputs.source_commit != ''
         shell: bash
@@ -105,7 +111,7 @@ jobs:
           # A release is compiled from its source alone, not from a shared cache.
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           # The action hands the manylinux container only some env prefixes.
-          docker-options: -e SPECTRAFIT_CORE_SHA
+          docker-options: -e SPECTRAFIT_CORE_SHA -e SOURCE_DATE_EPOCH
           # manylinux_2_28 (AlmaLinux 8) rather than `auto` (manylinux2014,
           # CentOS 7). The build needs no Fortran compiler, CMake or LAPACK:
           # every crate, varpro included, builds on pure-Rust linear algebra
@@ -139,6 +145,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      # The time of the commit instead of the time of the build, and no random serial number in the
+      # list of components, as in scripts/dev_wheel_build.sh.
+      - name: Take the time of the commit
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
 
       - name: Stamp provenance
         if: inputs.version != '' || inputs.core_sha != '' || inputs.source_commit != ''

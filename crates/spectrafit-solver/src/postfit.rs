@@ -109,6 +109,8 @@ pub struct PostfitInputs<'a> {
     /// The noise of `datasets`: which of them carry σ, and the estimated scales of
     /// the others if the fit has any. The robust weights of `irls` are not in it.
     pub noise: &'a NoiseModel,
+    /// The tolerance of the solver, for the R² of constant data.
+    pub tolerance: f64,
 }
 
 /// Assemble the full [`FitResultSpec`] from a converged solve.
@@ -147,6 +149,7 @@ pub(crate) fn assemble_result(
         y_all,
         robust,
         noise,
+        tolerance,
     } = inputs;
     let n_iter_val = outcome.n_iter_val;
     let solve_ns = outcome.solve_ns;
@@ -268,8 +271,8 @@ pub(crate) fn assemble_result(
         (Some(_), Some(end)) => (&end.noise, Some(end.redundancy.clone())),
         (Some(_), None) => (noise, None),
     };
-    let statistics =
-        FitStatistics::of_fit(datasets, &best_fit, n_free, noise, redundancy.as_deref());
+    let spare = redundancy.as_deref();
+    let statistics = FitStatistics::of_fit(datasets, &best_fit, n_free, noise, spare, tolerance);
     let estimate = if collapsed {
         estimate.map(withhold_estimate)
     } else {
@@ -685,8 +688,8 @@ pub(crate) fn varpro_standard_errors(
     datasets: &[MeasurementSpec],
     noise: &NoiseModel,
     result: &mut FitResultSpec,
-    x_all: &[f64],
     held: &[bool],
+    tolerance: f64,
 ) -> Option<JacobianCovariance> {
     let theta: Vec<f64> = cg
         .free_keys
@@ -695,7 +698,11 @@ pub(crate) fn varpro_standard_errors(
         .collect();
     let magnitude = parameter_magnitudes(&free_parameters(cg, graph).ok()?, &theta);
     let levels = noise.levels(datasets);
-    let j = weighted_jacobian(cg, &result.parameters, x_all, &levels);
+    let x_all: Vec<f64> = datasets
+        .iter()
+        .flat_map(crate::dispatch::point_major_x)
+        .collect();
+    let j = weighted_jacobian(cg, &result.parameters, &x_all, &levels);
     if noise.kind().has_estimated_scales() {
         let jac_w = match &j {
             Some(j) => faer::Mat::from_fn(j.nrows(), j.ncols(), |i, c| j[(i, c)]),
@@ -703,7 +710,8 @@ pub(crate) fn varpro_standard_errors(
         };
         let redundancy = redundancies_of(noise, datasets, Some(&jac_w), JacobianSource::Analytic);
         let (spare, n_free) = (redundancy.as_deref(), theta.len());
-        FitStatistics::of_fit(datasets, &result.best_fit, n_free, noise, spare).store(result);
+        FitStatistics::of_fit(datasets, &result.best_fit, n_free, noise, spare, tolerance)
+            .store(result);
         result.dataset_slices = dataset_slices(datasets, &result.best_fit, noise, spare);
     }
     let estimate = j.as_ref().map(|j| {
@@ -2824,6 +2832,7 @@ mod tests {
                 y_all: &y_all,
                 robust: None,
                 noise: &spectrafit_types::NoiseModel::of(&[]),
+                tolerance: 1e-12,
             },
             init_fit,
         );
@@ -3731,6 +3740,7 @@ mod tests {
                 y_all: &y_all,
                 robust: None,
                 noise: &spectrafit_types::NoiseModel::of(std::slice::from_ref(&dataset)),
+                tolerance: 1e-12,
             },
             vec![0.0; 40],
         )
@@ -3874,6 +3884,7 @@ mod tests {
                 y_all: &y_all,
                 robust: None,
                 noise: &spectrafit_types::NoiseModel::of(std::slice::from_ref(&dataset)),
+                tolerance: 1e-12,
             },
             vec![0.0; 4],
         )
@@ -4063,6 +4074,7 @@ mod tests {
                     y_all: &y_all,
                     robust: None,
                     noise: &spectrafit_types::NoiseModel::of(&[]),
+                    tolerance: 1e-12,
                 },
                 vec![0.0; 4],
             )
@@ -4169,6 +4181,7 @@ mod tests {
                     y_all: &y_all,
                     robust: None,
                     noise: &spectrafit_types::NoiseModel::of(std::slice::from_ref(&dataset)),
+                    tolerance: 1e-12,
                 },
                 vec![0.0; 40],
             )
@@ -4315,6 +4328,7 @@ mod tests {
                     y_all: &y_all,
                     robust: None,
                     noise: &spectrafit_types::NoiseModel::of(&[]),
+                    tolerance: 1e-12,
                 },
                 vec![0.0; 4],
             )

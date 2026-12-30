@@ -20,7 +20,8 @@ by ``LSODA``, which must agree within a relative $10^{-8}$. The table holds the 
 values. As a last check, all values at $t = 0.4 \cdot 10^n$ are compared with the five
 digits printed by the CVODES example ``cvsRoberts_FSA_dns`` (SUNDIALS, file
 ``examples/cvodes/serial/cvsRoberts_FSA_dns_-sensi_sim_t.out``; BSD-3-Clause, copyright
-Lawrence Livermore National Security, Southern Methodist University and others).
+Lawrence Livermore National Security, Southern Methodist University and others; the text
+of the licence is in ``SUNDIALS.LICENSE`` beside this file).
 
 $y_2$ falls to $2 \cdot 10^{-8}$, so the absolute tolerance is set per species.
 

@@ -253,7 +253,7 @@ build:web:
 # results.json via `needs:` instead of re-running maturin + the benchmark a
 # second time.
 build:report_html:
-  rules: !reference [.rules_full_only, rules]
+  rules: !reference [.rules_benchmark, rules]
   stage: build
   # Real benchmark run + gate (the compile moved to build:ext:release,
   # pulled in via `needs:` above). Does not bundle report.html or run the
@@ -268,6 +268,13 @@ build:report_html:
       artifacts: true
     - job: build:ext:release
       artifacts: true
+    # The quick tests first: when one fails, the long run is not worth its time.
+    - job: lint:python
+      artifacts: false
+    - job: lint:rust
+      artifacts: false
+    - job: test:rust
+      artifacts: false
   cache:
     - key: "static-${CI_COMMIT_REF_SLUG}"
       paths:
@@ -333,11 +340,11 @@ build:report_html:
 # an absolute correctness signal (did spectrafit itself fail to converge on
 # any case) without waiting on the full multi-backend comparison. Parallel
 # job, NOT a replacement — build:report_html (the full comparative gate)
-# still runs on every push. Separate report category (spectrafit_solo) and a
+# still runs beside it. Separate report category (spectrafit_solo) and a
 # separate artifacts-solo/ directory so outputs never collide with
 # build:report_html's artifacts/results.json + artifacts/manifest.json.
 build:report_html:solo:
-  rules: !reference [.rules_full_only, rules]
+  rules: !reference [.rules_benchmark, rules]
   stage: build
   # Same 2h budget as its sibling build:report_html for consistency: the case
   # catalog walked is unchanged — only the backend fan-out shrinks (spectrafit
@@ -349,6 +356,13 @@ build:report_html:solo:
       artifacts: true
     - job: build:ext:release
       artifacts: true
+    # The quick tests first: when one fails, the long run is not worth its time.
+    - job: lint:python
+      artifacts: false
+    - job: lint:rust
+      artifacts: false
+    - job: test:rust
+      artifacts: false
   cache:
     - key: "static-${CI_COMMIT_REF_SLUG}"
       paths:
@@ -401,8 +415,7 @@ build:report_html:solo:
 # ALREADY-COMPUTED results.json/manifest.json + .spectrafit_reports/ tree
 # produced by build:report_html above (via `needs: artifacts: true`) instead
 # of re-running maturin + the real benchmark a second time in the same
-# pipeline. Runs on the SAME cadence as build:report_html (.rules_full_only —
-# every MR + every push to $CI_DEFAULT_BRANCH + every tag), reusing
+# pipeline. Runs on the SAME cadence as build:report_html (.rules_benchmark), reusing
 # build:report_html's already-computed results.json rather than redundantly
 # re-running the full ~1h+ benchmark a second time in the same pipeline.
 #
@@ -421,7 +434,7 @@ build:report_html:solo:
 # makes every nested `uv run` skip that check, same effect as the explicit
 # --no-sync flag used everywhere else in this file.
 build:report_html:bundle:
-  rules: !reference [.rules_full_only, rules]
+  rules: !reference [.rules_benchmark, rules]
   stage: build
   # No maturin, no benchmark re-run — just a Vite bundle + one Playwright
   # spec. 30m comfortably covers npm ci + tsc + vite build + the chromium

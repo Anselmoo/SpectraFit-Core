@@ -97,7 +97,7 @@ beta or a release candidate.
     It creates the branch `release/v<version>` from the present commit, for example
     `release/v0.2.0-alpha.1`, and commits the bump there. So start from an
     up-to-date `develop`. Everything below goes onto that branch.
-2. **For a final version**, set `date-released` in `CITATION.cff` and
+2. **For every version**, set `date-released` in `CITATION.cff` and
    `datePublished` in `codemeta.json` to the day of the tag, and use the same day
    in the changelog. If the tag slips to a later day, move all three dates first.
 3. Change the sentences on the status in `README.md`, `LIMITATIONS.md`,
@@ -122,10 +122,13 @@ beta or a release candidate.
    is still missing on `develop`; bring that back first with the job
    `backport:github`.
 
-    Before that second merge request, the maintainer approves every new or changed
-    file that will be published. The approvals stand in `PUBLISH_FILES.txt`, and
-    that file has to be committed and merged into `develop` as well. The sync takes
-    the list from `main` and refuses a file that is not approved there.
+    Before that second merge request, `python3 scripts/publish_approval.py review`
+    says whether something waits for the maintainer, and shows it as a page. A file
+    that becomes public for the first time needs an approval, and so does a file
+    with an exception of the private-content check that no longer holds. A changed
+    file that is public already passes when that check finds nothing in it.
+    `approve COMMIT` writes `PUBLISH_FILES.txt` and the exceptions; both files have
+    to be committed and merged into `develop` as well. The sync takes them from `main`.
 
 ## Step 2 -- build dry run
 
@@ -191,13 +194,15 @@ after the upload: PyPI never accepts a second file of the same name.
 
 Nothing carries tags from one side to the other. The commits on the two sides
 have different hashes, and the tag on GitLab says which state is meant, so it is
-set first. But set no tag before both of these hold:
+set first. But set no tag before all of these hold:
 
 1. **The sync has brought this commit to `main` on GitHub.** It runs only if
    `PUBLISH_HOLD.md` is gone, `PUBLISH_GITHUB` is `true`, and every published file is
-   approved with its present content (step 1). If it refuses, the repair is another
+   approved and passes the check for private content (step 1). If it refuses, the repair is another
    commit, and a tag that was set too early stays on the wrong one.
-2. **The start by hand on that commit is green**, when step 2 asks for it.
+2. **The commit on GitHub has the green status `gitlab/full-pipeline`.** The sync sets it when the
+   whole pipeline on GitLab has passed. `release.yml` stops at a tag without it.
+3. **The start by hand on that commit is green**, when step 2 asks for it.
 
 ```bash
 # 0. Is the commit on GitHub? The last command prints one line if it is.
@@ -278,6 +283,24 @@ for example from `0.2.0a1` to `0.2.0a2`, in a merge request into `develop`. Unti
 that is on `main`, the upload of development versions is red. After a final
 version, `next_version` moves on as well.
 
+## An urgent repair
+
+A repair that GitHub needs at once, such as a check that fails only on Windows, does not have to
+wait for the whole pipeline on GitLab:
+
+1. Merge the repair into `develop` and `main` as usual.
+2. In the pipeline of `main`, start `publish:github:fast` by hand with the variable
+   `HOTFIX_COMMIT` set to the full hash of the commit. It lets exactly this commit through and
+   never starts by itself.
+
+The approval of new files, the check for private content and the required checks on GitHub stay as
+they are: the commit lands on `main` of GitHub only when they are green. The pipeline on GitLab goes on
+meanwhile. Until it has passed, the commit has no status `gitlab/full-pipeline`, and a tag on it
+stops before anything is built. If the tag was too early, run the failed job again after that.
+
+The status needs the permission *Commit statuses: Read and write* of the GitHub App
+`spectrafit-core-sync`. Without it `publish:github` is red after the sync.
+
 ## A slow step is not a broken one
 
 What earlier runs showed:
@@ -351,7 +374,8 @@ provenance -> build -> version-guard -> testpypi-state -> publish-testpypi
 `compare` runs right after `build`, and both uploads wait for it.
 
 - **`provenance`** -- refuses a tag that is not on `main` or that has another
-  version than the source, and reads the GitLab commit from the trailer.
+  version than the source, or whose commit does not have the status `gitlab/full-pipeline`
+  from the bot of the sync, and reads the GitLab commit from the trailer.
 - **`build`** -- builds the wheels and the source distribution, once. It hands on
   the number of the artifact and the SHA-256 value of every file. All later jobs
   take the files by that number.

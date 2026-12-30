@@ -43,6 +43,9 @@ jobs:
     # trailer stops here; the tag-free dry run then builds unstamped.
     name: Read provenance
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: read  # to see whether the full pipeline on GitLab has passed
     outputs:
       core_sha: ${{ steps.read.outputs.core_sha }}
       source_commit: ${{ steps.read.outputs.source_commit }}
@@ -64,6 +67,15 @@ jobs:
           set -euo pipefail
           commit=$(git rev-parse HEAD)
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      # An urgent repair can be on main before that pipeline has ended. A tag then stops here; run the
+      # failed job again when the pipeline is green.
+      - name: Refuse a tag before the full pipeline on GitLab has passed
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          COMMIT: ${{ steps.commit.outputs.commit }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_check.py pipeline "$COMMIT"
 
       - name: Read the GitLab-Commit trailer
         id: read

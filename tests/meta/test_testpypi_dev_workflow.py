@@ -714,10 +714,16 @@ def _seconds(text: str) -> int:
     return sum(int(n) * {"h": 3600, "m": 60}[u] for n, u in re.findall(r"(\d+)([hm])", text))
 
 
+def _wait_loop(script: list[str]) -> int:
+    """The place of the loop that waits for the checks on GitHub."""
+    (place,) = [i for i, entry in enumerate(script) if "for wait_round in" in entry]
+    return place
+
+
 @pytest.mark.parametrize("job", ["publish:github", "publish:github:fast"])
 def test_the_wait_fits_ci_token_and_job(job: str) -> None:
     spec = _gitlab("70-publish.yml")[job]
-    loop = spec["script"][-1]
+    loop = spec["script"][_wait_loop(spec["script"])]
     rounds = len(re.search(r"for wait_round in ([0-9 ]+);", loop)[1].split())
     each = int(re.search(r"--check-timeout (\d+)", loop)[1])
     assert each < 3600  # a GitHub App token lives one hour
@@ -731,7 +737,8 @@ def test_the_wait_fits_ci_token_and_job(job: str) -> None:
 )
 def test_wait_loop(tmp_path: Path, pending: int, status: int, rounds: int) -> None:
     script = _gitlab("70-publish.yml")["publish:github"]["script"]
-    renew, loop = script[-2], script[-1]
+    place = _wait_loop(script)
+    renew, loop = script[place - 1], script[place]
     stub = tmp_path / "python3"
     stub.write_text(
         "#!/bin/sh\n"

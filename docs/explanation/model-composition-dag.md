@@ -26,7 +26,7 @@ beyond the last one. The curve of such a graph is that of one dataset:
 `evaluate(graph, result.parameters, data, dataset=i)`.
 
 Give `fit` all the datasets that the graph names, in that order. A dataset without points is refused. One that no node describes is compared with a curve of 0,
-without a warning: its points then enlarge `chi2`, lower `r_squared` and, without `sigma`, widen the
+and the result warns `dataset_without_model`: its points then enlarge `chi2`, lower `r_squared` and, without `sigma`, widen the
 standard errors of the other datasets. For the ties between nodes of one dataset, and for what to check
 after a joint fit, see [Multi-Dataset Joint Fitting](../tutorials/gallery/multi_dataset.md#check-every-dataset).
 

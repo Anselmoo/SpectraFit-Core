@@ -9,6 +9,10 @@ name: Wheel smoke
 # Windows wheel that does not import. Before this, the first install of a
 # built wheel happened after a tag, on TestPyPI.
 #
+# `compare` holds every file against the commit, as release.yml does before an upload, so that a
+# difference the comparison does not know is found here and not at the tag. `sdist` compiles
+# the engine from the sdist, as pip does where no wheel fits.
+#
 # Runs only when something that shapes the wheel changes. Not a required
 # check (yet).
 
@@ -21,6 +25,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "pyproject.toml"
+      - "scripts/dist_compare.py"
       - ".github/workflows/build-wheels.yml"
       - ".github/workflows/wheel-smoke.yml"
   push:
@@ -31,6 +36,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "pyproject.toml"
+      - "scripts/dist_compare.py"
       - ".github/workflows/build-wheels.yml"
       - ".github/workflows/wheel-smoke.yml"
   workflow_dispatch:
@@ -45,6 +51,57 @@ permissions:
 jobs:
   build:
     uses: ./.github/workflows/build-wheels.yml
+
+  compare:
+    name: Files against the commit
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Download distributions
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: dist/
+
+      - name: Compare the files with the commit
+        run: python3 scripts/dist_compare.py dist --commit HEAD
+
+  sdist:
+    name: Engine compiled from the sdist
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
+        with:
+          python-version: "3.13"
+
+      - name: Download distributions
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/dist
+
+      # With the Rust of the runner.
+      - name: Compile and install the sdist
+        working-directory: ${{ runner.temp }}
+        run: python -m pip install --no-cache-dir dist/spectrafit_core-*.tar.gz
+
+      - name: One fit
+        working-directory: ${{ runner.temp }}
+        run: |
+          python - <<'EOF'
+          import numpy as np
+          from spectrafit_core import MeasurementData, compose, fit, gaussian
+
+          x = np.linspace(-5, 5, 200)
+          y = 3.0 * np.exp(-0.5 * ((x - 0.5) / 1.2) ** 2)
+          graph = compose([gaussian("peak1", amplitude=1.0, center=0.0, sigma=1.0)]).build()
+          result = fit(graph, MeasurementData(x=x.tolist(), y=y.tolist()))
+          assert result.success and result.r_squared > 0.999, result.r_squared
+          EOF
 
   smoke-linux:
     name: Linux wheel in python:${{ matrix.python }}-slim on ${{ matrix.runner }}

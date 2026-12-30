@@ -364,12 +364,17 @@ def test_only_the_upload_jobs_can_identify_themselves_to_an_index() -> None:
 def test_a_tag_is_checked_before_anything_is_built() -> None:
     """The tag has to be on main, with the version of the source files."""
     job = _job("provenance")
-    checkout, check, commit, read = job["steps"]
+    checkout, check, commit, tested, read = job["steps"]
     assert checkout["with"] == {"fetch-depth": 0}
     assert check["if"] == "startsWith(github.ref, 'refs/tags/v')", "also in a start by hand"
     assert "release_check.py tag" in check["run"]
     assert "--main origin/main" in check["run"]
     assert "git rev-parse HEAD" in commit["run"]
+    assert tested["if"] == check["if"], "a tag needs the full pipeline on GitLab"
+    assert tested["run"] == 'python3 scripts/release_check.py pipeline "$COMMIT"'
+    assert tested["env"]["COMMIT"] == "${{ steps.commit.outputs.commit }}"
+    assert job["permissions"] == {"contents": "read", "statuses": "read"}
+    assert not any("continue-on-error" in step for step in job["steps"])
     assert read["id"] == "read"
     for name in set(_jobs()) - {"provenance"}:
         assert "provenance" in _transitive_needs(name), name
@@ -681,6 +686,26 @@ def test_release_builds_through_the_shared_build_workflow() -> None:
     assert "workflow_call" in yaml.safe_load(_BUILD_WORKFLOW.read_text())[True]
 
 
+def test_wheel_smoke_compares_as_the_release_does() -> None:
+    """A difference that the comparison does not know shows before the tag, on the same files."""
+    workflow = yaml.safe_load(_SMOKE_WORKFLOW.read_text())
+    call = "python3 scripts/dist_compare.py dist --commit HEAD"
+    steps = workflow["jobs"]["compare"]["steps"]
+    assert steps[-1]["run"] == call
+    assert call in "\n".join(s.get("run", "") for s in _job("compare")["steps"])
+    fetch = {"artifact-ids": "${{ needs.build.outputs.artifact_id }}", "path": "dist/"}
+    assert steps[1]["with"] == fetch
+    for event in ("pull_request", "push"):
+        assert "scripts/dist_compare.py" in workflow[True][event]["paths"]
+
+
+def test_wheel_smoke_compiles_the_sdist_without_the_checkout() -> None:
+    steps = yaml.safe_load(_SMOKE_WORKFLOW.read_text())["jobs"]["sdist"]["steps"]
+    assert not any("actions/checkout" in s.get("uses", "") for s in steps)
+    (install,) = [s["run"] for s in steps if "pip install" in s.get("run", "")]
+    assert install.endswith(".tar.gz")
+
+
 def test_wheel_smoke_installs_every_wheel_outside_the_checkout() -> None:
     jobs = yaml.safe_load(_SMOKE_WORKFLOW.read_text())["jobs"]
     linux = jobs["smoke-linux"]
@@ -755,11 +780,16 @@ def test_build_inputs_are_optional_and_reach_the_container() -> None:
         "core_sha": "",
         "source_commit": "",
     }
-    assert _build_wheels_step()["with"]["docker-options"] == "-e SPECTRAFIT_CORE_SHA"
+    assert _build_wheels_step()["with"]["docker-options"] == (
+        "-e SPECTRAFIT_CORE_SHA -e SOURCE_DATE_EPOCH"
+    )
     for name in ("build-wheels", "build-sdist"):
         steps = _build_job(name)["steps"]
         (stamp,) = [s for s in steps if s.get("name") == "Stamp provenance"]
         assert "inputs.core_sha != ''" in stamp["if"]
+        (epoch,) = [s for s in steps if "SOURCE_DATE_EPOCH=" in s.get("run", "")]
+        assert steps.index(epoch) < steps.index(stamp)
+        assert "git log -1 --format=%ct" in epoch["run"]
     # Exported only when set: an empty value would compile as "" instead of "unknown".
     wheels = "\n".join(s.get("run", "") for s in _build_job("build-wheels")["steps"])
     assert 'if [ -n "$CORE_SHA" ]; then echo "SPECTRAFIT_CORE_SHA=' in wheels

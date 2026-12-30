@@ -614,10 +614,21 @@ def test_a_file_has_to_be_listed_and_approved(settings: ce.Settings) -> None:
     ]
 
 
-def test_an_approval_ends_with_the_content_it_was_given_for(settings: ce.Settings) -> None:
-    findings = ce.check({"a": b"one\n", "b": b"other\n"}, settings, _listed(a="one\n", b="one\n"))
-    assert findings == [("changed", "b", 0, "since the approval")]
-    assert "other" not in ce.report(findings)
+def test_an_approved_file_may_change_as_long_as_nothing_is_found_in_it(
+    settings: ce.Settings,
+) -> None:
+    listed = _listed(a="one\n")
+    assert ce.check({"a": b"other\n"}, settings, listed) == []
+    findings = ce.check({"a": b"other\nran on bigbox\n"}, settings, listed)
+    assert [(kind, line) for kind, _, line, _ in findings] == [("host", 2)]
+
+
+def test_an_exception_ends_with_the_content_of_an_approved_file() -> None:
+    allowing = _allowing("host", {"a": (1, "on bigbox\n")})
+    listed = _listed(a="on bigbox\n")
+    assert ce.check({"a": b"on bigbox\n"}, allowing, listed) == []
+    kinds = {kind for kind, *_ in ce.check({"a": b"on bigbox, later\n"}, allowing, listed)}
+    assert kinds == {"allowance", "host"}
 
 
 COMMIT = "0a" * 20

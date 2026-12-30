@@ -50,6 +50,7 @@ import json
 import math
 import os
 from collections.abc import Mapping, Sequence
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
@@ -280,6 +281,29 @@ def results_missing(manifest_path: Path) -> bool:
     return not manifest_path.with_name("results.json").is_file()
 
 
+def other_version(manifest: dict[str, Any]) -> str | None:
+    """Name the version of a run that does not belong to this documentation.
+
+    The known-failure list and the thresholds of this commit say nothing about another
+    version: a case that was repaired since would look like a new failure.
+
+    Args:
+        manifest (dict[str, Any]): Parsed ``manifest.json`` of the run.
+
+    Returns:
+        str | None: ``None`` when the run was made with the version that is documented here,
+        otherwise the version of the run in words.
+    """
+    made_with = manifest.get("engine_version")
+    try:
+        documented = version("spectrafit-core")
+    except PackageNotFoundError:
+        documented = None
+    if made_with and made_with == documented:
+        return None
+    return f"version {made_with}" if made_with else "an earlier version"
+
+
 class NistView(BaseModel):
     """Comparison of one run with the certified values of NIST StRD.
 
@@ -470,6 +494,7 @@ def _format_summary(
     error_bars: ErrorBarView | None = None,
     no_results: bool = False,
     accuracy: AccuracyView | None = None,
+    other: str | None = None,
 ) -> str:
     """Render the manifest's headline fields as a markdown page.
 
@@ -481,7 +506,9 @@ def _format_summary(
     it instead of the manifest's stored ``gate_state`` and ``regressions``. With
     *ci_runner* the speedup row and the run line state that timings come from a CI
     runner. *error_bars* is the result from :func:`error_bar_view`, *no_results* that of
-    :func:`results_missing`, *accuracy* the verdict of :func:`accuracy_view`.
+    :func:`results_missing`, *accuracy* the verdict of :func:`accuracy_view`. *other* is
+    the result of :func:`other_version`; with it the page gives the measured numbers of the
+    run and no verdict.
     """
     gate_badge = "✅ **PASS**" if gate.state == "pass" else f"❌ **{gate.state.upper()}**"
     baseline = manifest["baseline_solver_id"]
@@ -495,6 +522,22 @@ def _format_summary(
         if ci_runner
         else ""
     )
+    verdicts = (
+        f"| Regressions | {gate.regressions} |\n"
+        f"| Known failures | {len(gate.known_failures)} |\n"
+        f"| Gate ({checks}) | {gate_badge} |\n"
+    )
+    after_table = (
+        "The home page shows the verdict on the accuracy. The gate also checks the speed, "
+        f"so the two can differ.\n{_format_known_failures_section(gate)}"
+    )
+    if other:
+        accuracy = None
+        verdicts = f"| Accuracy and gate | not judged, the run was made with {other} |\n"
+        after_table = (
+            "The checks belong to the version of this documentation. They follow with its first "
+            "benchmark run.\n"
+        )
     return f"""\
 ---
 icon: lucide/gauge
@@ -517,15 +560,11 @@ this number is produced and what it gates.{timing_note}
 | Metric | Value |
 | --- | --- |
 {_format_accuracy_rows(accuracy)}{_format_error_bar_row(error_bars, no_results=no_results)}| Max $\\lvert\\Delta r^2\\rvert$ vs. `{baseline}`, without `optfn` and `robust` | {_power_of_ten(max_dr2)} |
-| Regressions | {gate.regressions} |
-| Known failures | {len(gate.known_failures)} |
-| Gate ({checks}) | {gate_badge} |
-| Geomean speedup vs. `{baseline}`{speedup_label} | {speedup:.2f}× |
+{verdicts}| Geomean speedup vs. `{baseline}`{speedup_label} | {speedup:.2f}× |
 {_format_median_rows(manifest)}| spectrafit win rate (largest $r^2$ × speedup) | {win_rate:.1%} |
 <!-- --8<-- [end:figures] -->
 
-The home page shows the verdict on the accuracy. The gate also checks the speed, so the two can differ.
-{_format_known_failures_section(gate)}
+{after_table}
 The geometric mean averages the ratio of the two times over all cases; the median is the ratio of the case in the middle. A few cases with
 a very large gain raise the mean, so the median is closer to what a single fit gains.
 
@@ -1338,6 +1377,19 @@ def _format_hero_proof(manifest: dict[str, Any], gate: GateView, accuracy: Accur
 """
 
 
+def _format_hero_other_version(other: str) -> str:
+    """Render the strip of the home page while no run of this version exists."""
+    return f"""\
+<div class="sf-hero__proof">
+  <span class="sf-hero__proof-badge sf-hero__proof-badge--pending">Accuracy check not run yet</span>
+  <a class="sf-hero__proof-link" href="{{{{ 'performance/' | url }}}}">Full benchmark &rarr;</a>
+  <ul class="sf-hero__proof-list">
+    <li>The last benchmark was made with {other}.</li>
+  </ul>
+</div>
+"""
+
+
 def render(manifest_path: str | None, *, ci_runner: bool = False) -> tuple[Path, Path]:
     """Write ``docs/performance/index.md`` and the hero proof strip, returning both paths.
 
@@ -1360,6 +1412,7 @@ def render(manifest_path: str | None, *, ci_runner: bool = False) -> tuple[Path,
     gate = gate_view(manifest, failed_check=statistics_failed(Path(manifest_path)))
     error_bars = error_bar_view(Path(manifest_path))
     no_results = results_missing(Path(manifest_path))
+    other = other_version(manifest)
     accuracy = accuracy_view(
         manifest,
         gate,
@@ -1375,10 +1428,14 @@ def render(manifest_path: str | None, *, ci_runner: bool = False) -> tuple[Path,
             error_bars=error_bars,
             no_results=no_results,
             accuracy=accuracy,
+            other=other,
         ),
         encoding="utf-8",
     )
-    HERO_PROOF_PATH.write_text(_format_hero_proof(manifest, gate, accuracy), encoding="utf-8")
+    hero = (
+        _format_hero_other_version(other) if other else _format_hero_proof(manifest, gate, accuracy)
+    )
+    HERO_PROOF_PATH.write_text(hero, encoding="utf-8")
     return PAGE_PATH, HERO_PROOF_PATH
 
 

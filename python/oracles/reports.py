@@ -25,6 +25,7 @@ import shutil
 import statistics
 from collections.abc import Sequence
 from datetime import UTC, date
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, cast
 
@@ -554,7 +555,11 @@ def write_run(
         # `per_case_points` is per-run-manifest-only (see its docstring): built
         # AFTER the dict handed to `_update_index` below, on a COPY, so it never
         # rides into index.json's accumulated history.
-        run_manifest = {**manifest, "per_case_points": _per_case_points(report)}
+        run_manifest = {
+            **manifest,
+            "per_case_points": _per_case_points(report),
+            "engine_version": engine_version(),
+        }
         (run_dir / "manifest.json").write_text(
             json.dumps(run_manifest, indent=2, allow_nan=False) + "\n",
             encoding="utf-8",
@@ -570,6 +575,18 @@ def write_run(
             shutil.rmtree(run_dir, ignore_errors=True)
         raise
     return run_dir
+
+
+def engine_version() -> str | None:
+    """Version of the installed engine, or ``None`` without an installed package.
+
+    The run keeps it in its ``manifest.json``, so that the documentation judges a run only
+    with the known-failure list of the same version.
+    """
+    try:
+        return version("spectrafit-core")
+    except PackageNotFoundError:
+        return None
 
 
 def _update_index(manifest: dict[str, Any], root: Path = REPORTS_ROOT) -> None:

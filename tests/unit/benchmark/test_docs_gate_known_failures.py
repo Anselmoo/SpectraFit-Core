@@ -375,3 +375,52 @@ def test_a_missing_results_file_is_named_on_both_pages(tmp_path: Path) -> None:
     assert "<strong>Error bars:</strong> result missing" in hero
     rows = renderer._format_summary(manifest, {}, gate, no_results=True, accuracy=accuracy)
     assert "| not known, a result is missing |" in rows
+
+
+@pytest.mark.parametrize(
+    ("made_with", "words"),
+    [("1.0", None), ("0.9", "version 0.9"), (None, "an earlier version")],
+)
+def test_a_run_of_another_version_gets_no_verdict(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    made_with: str | None,
+    words: str | None,
+) -> None:
+    """A case that was repaired since is off the list, and an old run would show it as new."""
+    monkeypatch.setattr(renderer, "version", lambda _: "1.0")
+    monkeypatch.setattr(renderer, "_render_figures", lambda _: {})
+    monkeypatch.setattr(renderer, "PAGE_PATH", tmp_path / "page" / "index.md")
+    monkeypatch.setattr(renderer, "HERO_PROOF_PATH", tmp_path / "hero" / "proof.html")
+    manifest = _manifest(["EZ-001", *SHIPPED_IDS])
+    if made_with:
+        manifest["engine_version"] = made_with
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    page, hero = (p.read_text(encoding="utf-8") for p in renderer.render(str(path)))
+    if words is None:
+        assert "Accuracy check failed" in hero
+        assert "| Regressions | 1 |" in page
+        return
+    assert "Accuracy check not run yet" in hero
+    assert f"made with {words}" in hero
+    assert f"not judged, the run was made with {words} |" in page
+    for verdict in ("failed", "FAIL", "PASS", "New failures", "Regressions |", "known-failures"):
+        assert verdict not in hero + page
+    assert "17.49×" in page, "the measured numbers stay"
+
+
+def test_a_run_keeps_the_version_of_its_engine() -> None:
+    from importlib.metadata import version
+
+    from oracles.reports import engine_version
+
+    assert engine_version() == version("spectrafit-core")
+
+
+def test_the_docs_get_every_file_that_the_page_reads() -> None:
+    root = RENDERER_PATH.parents[1]
+    text = (root / ".github" / "workflows" / "benchmark.yml").read_text(encoding="utf-8")
+    upload = text.partition("name: benchmark-report-latest")[2].partition("retention-days")[0]
+    for name in ("report.html", "manifest.json", "results.json"):
+        assert f".spectrafit_reports/benchmark/**/{name}" in upload

@@ -58,10 +58,16 @@ status`` of the caller's checkout is unaffected.
 
 The finished sync commit is checked before anything is pushed
 (``export_refusal``, ``scripts/check_export.py``): its files, message, author
-and committer for private content, and its files against the list the owner has
-approved, each with the SHA-256 of the approved content. Both the private words and the list are read from GitLab ``HEAD``;
+and committer for private content, and its files against the list of those the owner
+has approved. A changed file passes if nothing private is found in it. Both the private words and the list are read from GitLab ``HEAD``;
 without them, or with a single finding, nothing is sent. A dry run makes the
 same check.
+
+``--mark-tested`` sends no files. The full-pipeline job calls it after the sync, when every
+earlier stage on GitLab has passed: the commit on GitHub whose trailer names GitLab ``HEAD`` gets
+the commit status ``TESTED_CONTEXT``. An urgent repair can land before that pipeline has ended, so
+the release on GitHub refuses a tag on a commit without this status (``scripts/release_check.py
+pipeline``). The status is written with ``GITHUB_STATUS_TOKEN``, a token for nothing else.
 
 CWE-522 hardening: ``GITHUB_TOKEN`` is never embedded in a remote URL or
 written to ``.git/config`` — git fetch auth over HTTPS uses the same
@@ -101,6 +107,9 @@ from publish_hold import refusal as hold_refusal
 SYNC_TRAILER = "GitLab-Commit"
 
 _API_ROOT = "https://api.github.com"
+
+#: The commit status that says the whole pipeline on GitLab has passed. ``release_check.py`` has the same name.
+TESTED_CONTEXT = "gitlab/full-pipeline"
 
 #: How many offending paths an error message names.
 MAX_LISTED = 10
@@ -564,6 +573,26 @@ def wait_for_checks(
         sleep(interval)
 
 
+def set_tested_status(repo: str, sha: str, token: str) -> None:
+    """Say on GitHub that the whole pipeline on GitLab has passed for the content of ``sha``.
+
+    Raises:
+        SyncError: GitHub did not take the status.
+    """
+    status, payload = _api_request(
+        f"{_API_ROOT}/repos/{repo}/statuses/{sha}",
+        token,
+        method="POST",
+        payload={
+            "state": "success",
+            "context": TESTED_CONTEXT,
+            "description": "The full pipeline on GitLab has passed for this state",
+        },
+    )
+    if status != 201:
+        raise SyncError(f"setting the status of {sha} failed (HTTP {status}): {payload!r}")
+
+
 # --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
@@ -618,6 +647,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--no-land",
         action="store_true",
         help="Push the sync branch and open/update the PR, but do not land it.",
+    )
+    parser.add_argument(
+        "--mark-tested",
+        action="store_true",
+        help=(
+            "Send no files. Set the status that the full pipeline has passed on the "
+            "commit of GitHub that was synced from HEAD, if there is one."
+        ),
     )
     return parser.parse_args(argv)
 
@@ -808,6 +845,39 @@ def sync_guard(repo_root: Path, remote_ref: str) -> tuple[int, str] | None:
     return None
 
 
+def synced_commits(repo_root: Path, remote_ref: str, source: str) -> list[str]:
+    """Return the commits on the first-parent line of ``remote_ref`` that were synced from ``source``."""
+    pattern = f"--grep=^{SYNC_TRAILER}: {source}$"
+    found = _git(repo_root, "log", "--first-parent", "--format=%H", pattern, remote_ref).stdout
+    return [sha for sha in found.split() if sync_source(repo_root, sha) == source]
+
+
+def _mark_tested(args: argparse.Namespace, repo_root: Path, remote_ref: str) -> int:
+    """Set the status on the commit that was synced from ``HEAD``; without one there is nothing to do."""
+    token = os.environ.get("GITHUB_STATUS_TOKEN")
+    if not token:
+        print("publish_sync: FAILED — GITHUB_STATUS_TOKEN is not set in the environment.")
+        return 1
+    try:
+        head = rev_parse(repo_root, "HEAD")
+        commits = synced_commits(repo_root, remote_ref, head)
+        for sha in commits:
+            set_tested_status(args.repo, sha, token)
+            print(f"publish_sync: {sha} has the status {TESTED_CONTEXT}")
+    except subprocess.CalledProcessError as exc:
+        print(f"publish_sync: FAILED to find the synced commit — {exc.stderr or exc}")
+        return 1
+    except SyncError as exc:
+        print(f"publish_sync: FAILED — {exc}")
+        return 1
+    if not commits:
+        print(
+            f"publish_sync: no commit on {remote_ref} was synced from {head[:10]}, so none gets the "
+            "status. If its sync is still waiting for checks, run this job again after it.",
+        )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse CLI args and run the GitLab -> GitHub sync."""
     args = _parse_args(argv)
@@ -831,6 +901,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     remote_ref = f"{args.remote}/{args.branch}"
+    if args.mark_tested:
+        return _mark_tested(args, repo_root, remote_ref)
     try:
         parent_sha = rev_parse(repo_root, remote_ref)
         remote_tree = rev_parse(repo_root, f"{remote_ref}^{{tree}}")

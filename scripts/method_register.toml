@@ -1157,10 +1157,10 @@ extra_files = [
 id = "derived-widths"
 title = "Area and full width at half maximum of a peak"
 reference = """
-J. E. Dennis, R. B. Schnabel, Numerical Methods for Unconstrained Optimization and Nonlinear \
-Equations, SIAM (1996)"""
-doi = "10.1137/1.9781611971200"
-reference_status = "verified"
+No literature reference: own derivation from the definitions of the kernels, given in the documentation of \
+the module."""
+doi = ""
+reference_status = "no-doi"
 implementation = "crates/spectrafit-models/src/derived.rs::derived"
 oracle_test = "crates/spectrafit-models/tests/derived_closed_forms.rs::derived_closed_forms_match_the_mpmath_reference"
 licence = "MIT, own code."
@@ -1228,7 +1228,8 @@ licence = "MIT, own code."
 oracle_licence = "MIT, own test; the expected values are worked out by hand."
 notes = """
 One less the residual over the total sum of squares, without sigma and with one mean over all \
-datasets. It is 1 for constant data and can be negative."""
+datasets. For constant data it is 1 if the curve meets them within the tolerance of the solver and 0 if not. It can be \
+negative."""
 
 [[method]]
 id = "akaike-criterion"

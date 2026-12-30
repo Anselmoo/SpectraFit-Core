@@ -443,7 +443,7 @@ A closed set, decided by the ``sigma`` and the ``noise`` of the request and by
   $r^\mathsf{T} \Sigma^{-1} r$ for the residuals $r$, also in ``aic`` and ``bic``, and the covariance of the
   parameters $(J^\mathsf{T} \Sigma^{-1} J)^{-1}$. With a bandwidth of 0 the points are independent, and the
   result is that of ``"known_sigma"``.
-- ``"partial_sigma"``: only in results that a development build stored. For ``"irls"`` with
+- ``"partial_sigma"``: only in results that a pre-release version stored. For ``"irls"`` with
   ``sigma`` on some datasets it estimated no scale for the others and took 1 in the units of
   ``y``; the statistics are those of ``"scale_from_residuals"``. Such a fit is
   ``"partial_sigma_scaled"`` now.
@@ -520,7 +520,8 @@ class ResultWarning(BaseModel):
         kind (Literal["dof_clamped", "parameter_at_bound",
             "parameter_unidentified", "covariance_ill_conditioned",
             "parameter_poorly_determined", "noise_scale_uncertain",
-            "relation_active", "noise_ill_conditioned"]): What
+            "relation_active", "noise_ill_conditioned",
+            "dataset_without_model"]): What
             the warning is about. ``"dof_clamped"``: the fit used no more
             points than it has free parameters, so ``dof`` was clamped to 1
             and the reduced statistics are not meaningful.
@@ -586,12 +587,15 @@ class ResultWarning(BaseModel):
             condition number above $10^8$ (``FitResult.kappa_lower_bound``). Some combinations of neighbouring
             points then count as almost free of noise, and a small error of the covariance, or of the model
             there, changes the fit and its standard errors a lot. Above $10^{12}$ the fit is refused.
+            ``"dataset_without_model"``: every node of the graph states another ``dataset_index``, so the curve of
+            at least one dataset is 0. Its points tell nothing about any parameter and still count in ``chi2``,
+            ``r_squared`` and the other statistics. The message names the datasets by their index.
         message (str): Human-readable detail (counts involved); not a stable
             key.
         parameters (tuple[str, ...]): The parameters the warning names, as keys of
             ``FitResult.parameters`` (``"a.center"``), in the order of the
             message. Empty for a warning about the whole fit
-            (``"dof_clamped"``), and for a result stored without this field.
+            (such as ``"dof_clamped"``), and for a result stored without this field.
 
     """
 
@@ -604,6 +608,7 @@ class ResultWarning(BaseModel):
         "noise_scale_uncertain",
         "relation_active",
         "noise_ill_conditioned",
+        "dataset_without_model",
     ]
     message: str
     parameters: tuple[str, ...] = ()
@@ -831,7 +836,7 @@ class FitResult(BaseModel):
             some datasets, an estimated noise level for each of the others),
             ``"scale_per_dataset"`` (an estimated one for each dataset, on
             request), ``"poisson"`` (counts, with ``objective="poisson"``), ``"banded"`` (the covariance matrix of
-            correlated noise) or ``"partial_sigma"`` (stored by a development build). Set on every result the
+            correlated noise) or ``"partial_sigma"`` (stored by a pre-release version). Set on every result the
             engine returns; ``None``
             only in a result stored before the field existed, whose
             statistics are unweighted.
@@ -861,7 +866,9 @@ class FitResult(BaseModel):
             ``rss`` is not finite, and for a result stored without it.
         r_squared (float): Coefficient of determination
             $R^2 = 1 - \mathrm{rss}/\sum_i (y_i - \bar{y})^2$, unweighted with
-            and without ``sigma``.
+            and without ``sigma``. Data that are constant to rounding have no scatter to
+            explain: it is then 1 for a curve that meets them to rounding and 0 for any other.
+            Data of zeros are met only by a curve that is exactly 0.
         dof (int): Degrees of freedom ``n_points_used − n_free``, clamped to a
             minimum of 1 so the reduced statistics stay finite. When the fit
             is exactly determined or over-parameterised the true value is
@@ -1174,7 +1181,8 @@ class FitResult(BaseModel):
             ``"parameter_poorly_determined"`` when the standard error of a free
             parameter is larger than the parameter's own size,
             ``"relation_active"`` when a relation of the graph ends on its limit,
-            ``"noise_ill_conditioned"`` when the covariance matrix of the noise is close to a singular one.
+            ``"noise_ill_conditioned"`` when the covariance matrix of the noise is close to a singular one,
+            ``"dataset_without_model"`` when no node of the graph describes one of the datasets.
             Empty when there is nothing to report.
 
     """

@@ -117,10 +117,18 @@ pub struct Migration {
     pub step: MigrationStep,
 }
 
-/// The older schemas this build knows. Empty: no release has written an envelope yet.
+/// The older schemas this build knows.
 ///
 /// Whoever changes `schema/hashes.json` after a release adds the released hash here.
-pub const MIGRATIONS: &[Migration] = &[];
+pub const MIGRATIONS: &[Migration] = &[
+    // 0.2.0-alpha.1. The result can have one more kind of warning since.
+    Migration {
+        wire_type: WireType::Result,
+        from: "4fe58080b040d9dc380415cb6d44f6bb75de849a356f4cb5987b1753b59c549a",
+        to: "51a79802d20a6415f945d699efa7b2725442173a1aa06bbf41e49c9530a14f39",
+        step: MigrationStep::Unchanged,
+    },
+];
 
 /// The first two fields of an envelope. The rest is read once they are right, since another
 /// `wire_major` may have other fields.

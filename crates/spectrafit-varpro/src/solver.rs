@@ -248,7 +248,9 @@ pub fn solve_varpro_with_noise(
         components,
     } = evaluate_curves(&compiled, &parameters, all_params, &x_concat)?;
     let residuals = y_concat.iter().zip(&best_fit).map(|(y, f)| y - f).collect();
-    let stats = FitStatistics::of_fit(datasets, &best_fit, compiled.free_keys.len(), noise, None);
+    let n_free = compiled.free_keys.len();
+    let tolerance = options.effective_tolerance();
+    let stats = FitStatistics::of_fit(datasets, &best_fit, n_free, noise, None, tolerance);
 
     // ── 6. Parameters on a bound ─────────────────────────────────────────────
     // Flagged here, with no standard error of their own. The standard errors

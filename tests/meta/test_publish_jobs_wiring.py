@@ -163,3 +163,23 @@ def test_credential_expiry_job_runs_only_on_its_schedule_or_by_hand() -> None:
     block = _job_block(path.read_text(encoding="utf-8"), "credentials:expiry")
     assert 'if: \'$CI_PIPELINE_SOURCE == "schedule" && $CREDENTIAL_CHECK == "true"\'' in block
     assert "python3 scripts/credential_expiry.py --days 30" in block
+
+
+def test_only_the_full_lane_marks_a_commit_as_tested_after_its_sync() -> None:
+    """The fast lane does not wait for the tests, so it must not say that they have passed."""
+    text = _text()
+    entries = _script_entries(_job_block(text, "publish:github"))
+    sync, mint, export, mark = entries[-4:]
+    assert "publish_sync.py" in sync
+    assert "--mark-tested" not in sync
+    assert mint == _MINT.format(perms="statuses=write").replace(
+        "GITHUB_TOKEN",
+        "GITHUB_STATUS_TOKEN",
+    )
+    assert export == "export GITHUB_STATUS_TOKEN"
+    assert mark.startswith("python3 scripts/publish_sync.py ")
+    assert mark.endswith(" --mark-tested")
+    assert not re.search(r"^  needs:", _job_block(text, "publish:github"), re.MULTILINE)
+    for job in ("publish:github:fast", "publish:github:reset"):
+        assert "--mark-tested" not in _job_block(text, job)
+        assert "statuses=write" not in _job_block(text, job)

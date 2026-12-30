@@ -187,6 +187,19 @@ fn a_known_older_schema_is_brought_to_the_present_one() {
     assert_eq!(e.kind(), "unknown_schema_hash");
 }
 
+/// A result stored by 0.2.0-alpha.1 opens as it is.
+#[test]
+fn a_result_of_the_first_alpha_opens_unchanged() {
+    let payload = r#"{"warnings": [{"kind": "noise_ill_conditioned", "message": "m"}]}"#;
+    let hash = "4fe58080b040d9dc380415cb6d44f6bb75de849a356f4cb5987b1753b59c549a";
+    let stored = format!(
+        r#"{{"magic": "sfwire", "wire_major": 1, "schema_hash": "{hash}", "payload": {payload}}}"#
+    );
+    assert_ne!(hash, WireType::Result.schema_hash());
+    let opened = open_payload(WireType::Result, &stored).expect("a known schema");
+    assert_eq!(opened, payload);
+}
+
 /// A list of steps that ends nowhere or turns in a circle is an error, not an endless loop.
 #[test]
 fn a_list_that_does_not_reach_the_present_schema_is_an_error() {

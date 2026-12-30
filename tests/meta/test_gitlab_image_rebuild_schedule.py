@@ -31,8 +31,8 @@ def _rules_blocks() -> dict[str, str]:
 
 def test_shared_rule_anchors_carry_the_guard() -> None:
     blocks = _rules_blocks()
-    for anchor in ("00-defaults.yml:.rules_default", "00-defaults.yml:.rules_full_only"):
-        assert _GUARD.search(blocks[anchor]), anchor
+    for anchor in ("default", "full_only", "benchmark"):
+        assert _GUARD.search(blocks[f"00-defaults.yml:.rules_{anchor}"]), anchor
 
 
 def test_every_other_job_is_guarded_or_inherits_an_anchor() -> None:
@@ -41,7 +41,7 @@ def test_every_other_job_is_guarded_or_inherits_an_anchor() -> None:
         name = key.split(":", 1)[1]
         if name.startswith(".") or name in {"build:ci-image", "test:ci-image"}:
             continue
-        inherits = "!reference [.rules_default" in rules or "!reference [.rules_full_only" in rules
+        inherits = re.search(r"!reference \[\.rules_(default|full_only|benchmark)\b", rules)
         mr_only = (
             rules.strip().startswith("- if: '$CI_PIPELINE_SOURCE == \"merge_request_event\"'")
             and "\n    - if" not in rules.strip()

@@ -1493,7 +1493,7 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "spectrafit-builder"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "approx",
  "serde_json",
@@ -1503,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "spectrafit-core"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "crossbeam-epoch",
  "faer",
@@ -1521,7 +1521,7 @@ dependencies = [
 
 [[package]]
 name = "spectrafit-dogleg"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "approx",
  "faer",
@@ -1531,7 +1531,7 @@ dependencies = [
 
 [[package]]
 name = "spectrafit-graph"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "approx",
  "nalgebra",
@@ -1546,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "spectrafit-levenberg-marquardt"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "approx",
  "faer",
@@ -1559,7 +1559,7 @@ dependencies = [
 
 [[package]]
 name = "spectrafit-models"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "approx",
  "faer",
@@ -1572,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "spectrafit-newton-cg"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "approx",
  "faer",
@@ -1582,7 +1582,7 @@ dependencies = [
 
 [[package]]
 name = "spectrafit-ode"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "diffsol",
  "thiserror 2.0.24",
@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "spectrafit-solver"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "approx",
  "faer",
@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "spectrafit-trust-region"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "approx",
  "faer",
@@ -1622,7 +1622,7 @@ dependencies = [
 
 [[package]]
 name = "spectrafit-types"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1631,7 +1631,7 @@ dependencies = [
 
 [[package]]
 name = "spectrafit-varpro"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "approx",
  "faer",

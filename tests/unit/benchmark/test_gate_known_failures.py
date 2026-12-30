@@ -34,7 +34,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from oracles import cli
-from oracles.cli import GateThresholds, _gate_load_suite_ids, app, build_gate_report
+from oracles.cli import (
+    GateThresholds,
+    _gate_load_suite_ids,
+    _regression_lines,
+    app,
+    build_gate_report,
+)
 from oracles.known_failures import (
     KNOWN_FAILURES,
     KnownFailure,
@@ -398,3 +404,17 @@ def test_cli_json_reports_known_failures(
         },
     ]
     assert set(payload["axes"]) == {"speed", "accuracy", "regressions"}
+
+
+def test_the_end_of_a_run_counts_known_failures_apart() -> None:
+    known = KNOWN_FAILURES[0].case_id
+    assert _regression_lines([]) == []
+    assert _regression_lines([known]) == [f"  1 known failure(s), not counted: {known}"]
+    both = _regression_lines(["NEW-1", known, "NEW-2"])
+    assert both[0].startswith("  2 regression(s): NEW-1, NEW-2 (")
+    assert both[1:] == [f"  1 known failure(s), not counted: {known}"]
+
+
+def test_the_end_of_a_run_shortens_long_lists() -> None:
+    (line,) = _regression_lines([f"NEW-{i}" for i in range(8)])
+    assert line.startswith("  8 regression(s): NEW-0, NEW-1, NEW-2, NEW-3, NEW-4, NEW-5… (")

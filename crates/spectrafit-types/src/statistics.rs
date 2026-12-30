@@ -220,6 +220,9 @@ impl FitStatistics {
     ///
     /// `redundancy` is that of each dataset. Only the reduced χ² of
     /// [`NoiseModelKind::PartialSigmaScaled`] reads it, and is NaN without.
+    ///
+    /// `tolerance` is that of the solver ([`FitOptionsSpec::effective_tolerance`](crate::types::FitOptionsSpec::effective_tolerance)).
+    /// Only the R² of constant data reads it.
     #[must_use]
     pub fn of_fit(
         datasets: &[MeasurementSpec],
@@ -227,6 +230,7 @@ impl FitStatistics {
         n_free: usize,
         noise: &NoiseModel,
         redundancy: Option<&[f64]>,
+        tolerance: f64,
     ) -> Self {
         let kind = noise.kind();
         let n_total = datasets.iter().map(|ds| ds.y.len()).sum();
@@ -239,7 +243,7 @@ impl FitStatistics {
             deviance(datasets, best_fit, kind),
             n_total,
             n_free,
-            total_sum_of_squares(datasets),
+            r_squared(datasets, rss, tolerance),
         );
         if kind != NoiseModelKind::PartialSigmaScaled {
             return common;
@@ -266,7 +270,7 @@ impl FitStatistics {
     /// # Arguments
     /// * `n_total` — number of points the fit used, over all datasets.
     /// * `n_free`  — number of free parameters; `dof = max(n_total − n_free, 1)`.
-    /// * `ss_tot`  — total sum of squares `Σ(y − ȳ)²`.
+    /// * `r_squared` — see [`r_squared`].
     fn new(
         noise_model: NoiseModelKind,
         rss: f64,
@@ -274,7 +278,7 @@ impl FitStatistics {
         deviance: f64,
         n_total: usize,
         n_free: usize,
-        ss_tot: f64,
+        r_squared: f64,
     ) -> Self {
         let spare = n_total as i64 - n_free as i64;
         let dof = spare.max(1);
@@ -283,11 +287,7 @@ impl FitStatistics {
         Self {
             rss,
             chi2,
-            r_squared: if ss_tot > 0.0 {
-                1.0 - rss / ss_tot
-            } else {
-                1.0
-            },
+            r_squared,
             reduced_chi2: chi2 / dof as f64,
             residual_variance,
             aic: deviance + 2.0 * n_free as f64,
@@ -479,6 +479,45 @@ pub fn dataset_slices(
     Some(slices)
 }
 
+/// The rounding of data, relative to their size.
+const ROUNDING: f64 = 64.0 * f64::EPSILON;
+
+/// The largest distance from constant data, relative to their size, that still counts as meeting them. A fit with
+/// a loose tolerance ends far closer than the tolerance: within 1e-8 of the data for one of 1e-4.
+const FARTHEST: f64 = 1e-6;
+
+/// `1 − rss/Σ(y − ȳ)²`: how much better the curve is than the best constant.
+///
+/// Data without scatter leave nothing to explain, and `Σ(y − ȳ)²` is the rounding error of the mean. A curve
+/// that meets such data has 1, every other one 0. It meets them within the `tolerance` of the solver, root mean square
+/// and relative to their size, but at least within rounding and at most within [`FARTHEST`]. Only the curve 0 meets
+/// zeros.
+fn r_squared(datasets: &[MeasurementSpec], rss: f64, tolerance: f64) -> f64 {
+    if !is_constant(datasets) {
+        let total = total_sum_of_squares(datasets);
+        // The squares of data below about 1e-162 are 0; then there is nothing to compare with.
+        return if total > 0.0 { 1.0 - rss / total } else { 1.0 };
+    }
+    let limit = tolerance.clamp(ROUNDING, FARTHEST);
+    let energy: f64 = datasets.iter().flat_map(|ds| &ds.y).map(|v| v * v).sum();
+    if rss.is_nan() {
+        f64::NAN
+    } else if rss <= limit.powi(2) * energy {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// Whether all points of `datasets` have one value to rounding; also when there is no point.
+fn is_constant(datasets: &[MeasurementSpec]) -> bool {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &v in datasets.iter().flat_map(|ds| &ds.y) {
+        (lo, hi) = (lo.min(v), hi.max(v));
+    }
+    hi - lo <= ROUNDING * lo.abs().max(hi.abs())
+}
+
 /// `Σ(y − ȳ)²` over every point of `datasets`, with one mean for all of them.
 fn total_sum_of_squares(datasets: &[MeasurementSpec]) -> f64 {
     let y = || datasets.iter().flat_map(|ds| &ds.y);
@@ -507,7 +546,15 @@ mod tests {
             NoiseModelKind::KnownSigma | NoiseModelKind::Poisson | NoiseModelKind::Banded => chi2,
             _ => scaled_deviance(rss, n_total, RSS_FLOOR),
         };
-        FitStatistics::new(kind, rss, chi2, deviance, n_total, n_free, ss_tot)
+        FitStatistics::new(
+            kind,
+            rss,
+            chi2,
+            deviance,
+            n_total,
+            n_free,
+            1.0 - rss / ss_tot,
+        )
     }
 
     /// The statistics in a fixed order, for comparisons field by field.
@@ -526,7 +573,7 @@ mod tests {
     fn statistics_are_finite_or_nan_with_failure() {
         let inf = f64::INFINITY;
         let cases = [
-            ("n_total=0", 0.5, 0, 0, 0.0),
+            ("n_total=0", 0.5, 0, 0, 1.0),
             ("rss=inf", inf, 10, 2, 1.0),
             ("rss=inf,ss_tot=inf", inf, 10, 2, inf),
         ];
@@ -550,6 +597,55 @@ mod tests {
             assert!(healthy.all_finite());
             assert_eq!(healthy.non_finite_as_nan(), healthy);
         }
+    }
+
+    /// Constant data: 1 for a curve that meets them, 0 for any other, whatever the level and the
+    /// number of points. Data that scatter by more than rounding keep the definition.
+    #[test]
+    fn r_squared_of_constant_data_is_one_or_zero() {
+        let data = |y: Vec<f64>| vec![spec(&y, None)];
+        for level in [0.0, 0.1, 0.3, -2.0, 1e3, 1e-200] {
+            for n in [1, 101, 100_000] {
+                let flat = data(vec![level; n]);
+                assert_eq!(r_squared(&flat, 0.0, 1e-12), 1.0, "{level} {n}");
+                let size = if level == 0.0 { 1.0 } else { level * level };
+                if size > 0.0 {
+                    let misfit = 1e-20 * size * n as f64;
+                    assert_eq!(r_squared(&flat, misfit, 1e-12), 0.0, "{level} {n}");
+                }
+                assert!(r_squared(&flat, f64::NAN, 1e-12).is_nan());
+            }
+        }
+        let within = data(vec![1.0, 1.0 + 60.0 * f64::EPSILON]);
+        assert_eq!(r_squared(&within, 1.0, 1e-12), 0.0);
+        let beyond = data(vec![1.0, 1.0 + 70.0 * f64::EPSILON]);
+        assert!(r_squared(&beyond, 1.0, 1e-12) < -1e20);
+        let underflow = data(vec![0.0, 1e-200, 3e-200]);
+        assert_eq!(r_squared(&underflow, 0.0, 1e-12), 1.0);
+        let steps = [data(vec![1.0; 3]), data(vec![2.0; 3])].concat();
+        assert_eq!(r_squared(&steps, 0.75, 1e-12), 0.5);
+    }
+
+    /// The curve meets constant data within the tolerance of the solver, but at least within rounding and never
+    /// farther than a millionth of their size.
+    #[test]
+    fn r_squared_of_constant_data_follows_the_tolerance() {
+        let flat = [spec(&[-3.0; 50], None)];
+        let at = |distance: f64, tolerance: f64| {
+            r_squared(&flat, 50.0 * (3.0 * distance).powi(2), tolerance)
+        };
+        for (tolerance, limit) in [
+            (0.0, 64.0 * f64::EPSILON),
+            (1e-12, 1e-12),
+            (1e-8, 1e-8),
+            (1e-6, 1e-6),
+            (0.5, 1e-6),
+        ] {
+            assert_eq!(at(0.99 * limit, tolerance), 1.0, "{tolerance}");
+            assert_eq!(at(1.01 * limit, tolerance), 0.0, "{tolerance}");
+        }
+        let zeros = [spec(&[0.0; 50], None)];
+        assert_eq!(r_squared(&zeros, 1e-300, 1e-6), 0.0);
     }
 
     /// The deviance of AIC and BIC per noise model: χ² with a known σ,
@@ -702,7 +798,7 @@ mod tests {
             } else {
                 NoiseModel::of(&data)
             };
-            let s = FitStatistics::of_fit(&data, &best_fit, 1, &noise, Some(&redundancy));
+            let s = FitStatistics::of_fit(&data, &best_fit, 1, &noise, Some(&redundancy), 1e-12);
             assert_eq!((s.rss, s.chi2, s.dof), (21.0, chi2, 2));
             assert_eq!(s.reduced_chi2, chi2 / divisor);
             assert_eq!(s.noise_model, noise.kind());
@@ -767,7 +863,7 @@ mod tests {
         let data = [spec(&[3.0, 0.0], None), spec(&[7.0], None)];
         let curve = [5.0, 0.25, 4.0];
         let noise = NoiseModel::poisson();
-        let s = FitStatistics::of_fit(&data, &curve, 1, &noise, None);
+        let s = FitStatistics::of_fit(&data, &curve, 1, &noise, None, 1e-12);
         let want = 0.935_046_257_404_055_9 + 0.5 + 1.834_621_031_095_917_6;
         assert!((s.chi2 - want).abs() < 1e-14 && (s.aic - want - 2.0).abs() < 1e-14);
         assert_eq!((s.rss, s.residual_variance), (13.0625, None));
@@ -792,8 +888,9 @@ mod tests {
         let best_fit = [2.0, 2.0, 4.0];
         let slices = dataset_slices(&data, &best_fit, &noise, None).expect("two datasets");
         assert_eq!(slices[1].chi2, 1.0);
-        let reduced =
-            |r: Option<&[f64]>| FitStatistics::of_fit(&data, &best_fit, 1, &noise, r).reduced_chi2;
+        let reduced = |r: Option<&[f64]>| {
+            FitStatistics::of_fit(&data, &best_fit, 1, &noise, r, 1e-12).reduced_chi2
+        };
         for (spare, divisor) in [(0.0, 1.0), (0.99, 1.0), (1.0, 1.0), (1.25, 1.25)] {
             assert_eq!(reduced(Some(&[spare, 50.0])), 8.0 / divisor, "{spare}");
         }

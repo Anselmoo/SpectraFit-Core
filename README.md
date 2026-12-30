@@ -21,7 +21,7 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23043544.svg)](https://doi.org/10.5281/zenodo.23043544)
 [![SoftwareX](https://img.shields.io/badge/SoftwareX-10.1016%2Fj.softx.2026.103310-blue)](https://doi.org/10.1016/j.softx.2026.103310)
 
-> **Status: alpha (0.2.0a1).** **Stable: 0.1.3.** The alpha is for testing; its interfaces and the benchmark contract may still change. See [LIMITATIONS.md](LIMITATIONS.md) for disclosed gaps.
+> **Status: alpha (0.2.0a2).** **Stable: 0.1.3.** The alpha is for testing; its interfaces and the benchmark contract may still change. See [LIMITATIONS.md](LIMITATIONS.md) for disclosed gaps.
 
 **Reproducibility archive:** results and figures regenerated from the published release, [doi:10.5281/zenodo.23171640](https://doi.org/10.5281/zenodo.23171640).
 
@@ -46,8 +46,8 @@ pip install spectrafit-core   # or: uv add spectrafit-core
 ```
 
 > `pip install spectrafit-core` gives the stable version 0.1.3; its documentation is at tag
-> [v0.1.3](https://github.com/Anselmoo/SpectraFit-Core/tree/v0.1.3). This page describes 0.2.0a1, an alpha for
-> testing. It is installed by its exact version: `pip install spectrafit-core==0.2.0a1`. With `--pre`, `pip` takes the
+> [v0.1.3](https://github.com/Anselmoo/SpectraFit-Core/tree/v0.1.3). This page describes 0.2.0a2, an alpha for
+> testing. It is installed by its exact version: `pip install spectrafit-core==0.2.0a2`. With `--pre`, `pip` takes the
 > newest version, pre-releases included, and does the same for the dependencies.
 
 To build from source (Rust toolchain + maturin required):

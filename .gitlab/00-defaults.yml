@@ -125,3 +125,43 @@ variables:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_TAG'
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+# ---------------------------------------------------------------------------
+# Rule set of the benchmark: `.rules_full_only`, but in a merge request only when a file
+# changed that the numbers or the report can depend on. A change of texts, dates or check
+# scripts alone does not start it; that saves more than an hour.
+#
+# The default branch and tags always run it, so no published number rests on this list, and
+# a file missing from it is found there at the latest. `changes` compares with the target
+# branch of the merge request.
+# ---------------------------------------------------------------------------
+.rules_benchmark:
+  rules:
+    - if: '$CI_IMAGE_REBUILD == "true"'
+      when: never
+    - if: '$CREDENTIAL_CHECK == "true"'
+      when: never
+    - if: '$MUTATION_TESTS == "true"'
+      when: never
+    - if: '$BACKPORT_GITHUB == "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - crates/**/*
+        - Cargo.toml
+        - Cargo.lock
+        - python/**/*
+        - pyproject.toml
+        - uv.lock
+        - .python-version
+        - benchmark/**/*
+        - tests/audit/**/*
+        - tests/conftest.py
+        - web/**/*
+        - .gitlab-ci.yml
+        - .gitlab/00-defaults.yml
+        - .gitlab/10-setup.yml
+        - .gitlab/50-build.yml
+        - .gitlab/docker/**/*
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

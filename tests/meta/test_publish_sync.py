@@ -700,22 +700,23 @@ def test_main_sends_nothing_when_the_export_is_refused(
     pr_mock.assert_not_called()
 
 
-def test_main_sends_nothing_after_an_approved_file_changed(
+@pytest.mark.parametrize(("later", "sent"), [("later\n", True), ("on bigbox\n", False)])
+def test_an_approved_file_that_changed_is_sent_only_without_a_finding(
     tmp_path: Path,
     monkeypatch,
     capsys,
+    later: str,
+    sent: bool,
 ) -> None:
     repo, remote = _make_repo_with_remote(tmp_path)
     _commit(repo, {"docs/a.md": "approved\n"}, "approved")
-    _commit(repo, {"docs/a.md": "later\n", ce.LIST_FILE: _approving(repo)}, "later")
+    _commit(repo, {"docs/a.md": later, ce.LIST_FILE: _approving(repo)}, "later")
     before = _git(remote, "for-each-ref").stdout
 
-    assert _run_main(repo, monkeypatch) == 1
+    assert (_run_main(repo, monkeypatch, "--no-pr") == 0) is sent
 
-    out = capsys.readouterr().out
-    assert "changed: docs/a.md (since the approval)" in out
-    assert "later" not in out
-    assert _git(remote, "for-each-ref").stdout == before
+    assert "bigbox" not in capsys.readouterr().out
+    assert (_git(remote, "for-each-ref").stdout != before) is sent
 
 
 def test_main_does_not_show_the_text_of_an_error_nobody_expected(
@@ -1055,3 +1056,74 @@ def test_a_git_failure_in_the_guard_is_reported_not_raised(
         "publish_sync: FAILED to check the sync boundary — fatal: bad object"
         in capsys.readouterr().out
     )
+
+
+# --- the status of the full pipeline ----------------------------------------------
+
+
+def _mark(repo: Path, monkeypatch, answer: int = 201) -> tuple[int, list[tuple]]:
+    """Run ``--mark-tested`` and return its exit code with the calls to GitHub."""
+    calls: list[tuple] = []
+
+    def api(url: str, token: str, method: str = "GET", payload: dict | None = None) -> tuple:
+        calls.append((method, url.partition("/statuses/")[2], token, payload))
+        return answer, {}
+
+    monkeypatch.setattr(sync, "_api_request", api)
+    monkeypatch.setenv("GITHUB_STATUS_TOKEN", "status-token")
+    return _run_main(repo, monkeypatch, "--mark-tested"), calls
+
+
+def test_the_commit_that_was_synced_from_head_is_marked(tmp_path: Path, monkeypatch) -> None:
+    """Also when a newer state has landed since, and never another commit."""
+    repo, remote = _make_repo_with_remote(tmp_path)
+    tested = _commit(repo, {"a.txt": "2\n"}, "g2")
+    newer = _commit(repo, {"a.txt": "3\n"}, "g3")
+    marked = _sync_boundary_on_remote(tmp_path, remote, {"a.txt": "2\n"}, tested)
+    _sync_boundary_on_remote(tmp_path, remote, {"a.txt": "3\n"}, newer)
+    before = _git(remote, "for-each-ref").stdout
+    _git(repo, "checkout", "-q", "--detach", tested)
+
+    code, calls = _mark(repo, monkeypatch)
+    assert code == 0
+    ((method, sha, token, payload),) = calls
+    assert (method, sha, token) == ("POST", marked, "status-token")
+    assert payload["state"] == "success"
+    assert payload["context"] == sync.TESTED_CONTEXT
+    assert tested not in str(payload), "nothing of GitLab but the fact"
+    assert _git(remote, "for-each-ref").stdout == before
+
+
+@pytest.mark.parametrize(
+    ("content", "committer"),
+    [(None, ""), ("2\n", "noreply@github.com"), ("changed\n", _BOT[1])],
+    ids=["not synced", "other committer", "other content"],
+)
+def test_no_other_commit_is_marked(
+    tmp_path: Path,
+    monkeypatch,
+    content: str | None,
+    committer: str,
+) -> None:
+    repo, remote = _make_repo_with_remote(tmp_path)
+    head = _commit(repo, {"a.txt": "2\n"}, "g2")
+    if content is not None:
+        message = f"sync: gitlab main\n\nGitLab-Commit: {head}"
+        _push_to_remote(tmp_path, remote, {"a.txt": content}, message, committer)
+    assert _mark(repo, monkeypatch) == (0, [])
+
+
+def test_a_status_that_github_refuses_is_red(tmp_path: Path, monkeypatch) -> None:
+    repo, remote = _make_repo_with_remote(tmp_path)
+    head = _commit(repo, {"a.txt": "2\n"}, "g2")
+    _sync_boundary_on_remote(tmp_path, remote, {"a.txt": "2\n"}, head)
+    assert _mark(repo, monkeypatch, answer=403)[0] == 1
+    monkeypatch.delenv("GITHUB_STATUS_TOKEN")
+    assert _run_main(repo, monkeypatch, "--mark-tested") == 1
+
+
+def test_the_release_asks_for_the_same_status_from_the_same_bot() -> None:
+    import release_check  # ty: ignore[unresolved-import]
+
+    assert release_check.TESTED_CONTEXT == sync.TESTED_CONTEXT
+    assert release_check.SYNC_COMMITTER == sync._BOT_EMAIL

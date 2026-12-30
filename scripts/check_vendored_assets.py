@@ -20,7 +20,7 @@ manifest, so CI never depends on npm being reachable:
                        WARNS rather than fails: a new upstream release is
                        information, not a reason to break an unrelated build.
 
-Exit codes: 0 all good, 1 a hash mismatch or a missing file.
+Exit codes: 0 all good, 1 a hash mismatch, a missing file or a missing licence.
 """
 
 from __future__ import annotations
@@ -33,6 +33,8 @@ import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+from bundled_licenses import title_of
 
 REPO = Path(__file__).resolve().parents[1]
 MANIFEST = Path(__file__).resolve().parent / "vendored_assets.toml"
@@ -49,8 +51,26 @@ def load_assets() -> list[dict]:
     return tomllib.loads(MANIFEST.read_text())["asset"]
 
 
+def license_problem(asset: dict) -> str | None:
+    """Return what is wrong with the licence file of `asset`, or None.
+
+    A published copy has to carry its licence. One with ``bundles`` holds other libraries, and its file
+    names the version and the hash of the script it was written for, so that another script cannot leave the old list behind.
+    """
+    name = asset.get("license")
+    if not name:
+        return "no licence file is named in the manifest"
+    path = REPO / name
+    if not path.is_file() or not path.read_text(encoding="utf-8").strip():
+        return f"the licence file is missing or empty: {name}"
+    first = path.read_text(encoding="utf-8").partition("\n")[0]
+    if "bundles" in asset and first != title_of(asset):
+        return f"{name} is of another script; run scripts/bundled_licenses.py {asset['name']}"
+    return None
+
+
 def check(assets: list[dict]) -> int:
-    """Hash every vendored file and compare with the manifest."""
+    """Hash every vendored file, compare with the manifest and look for its licence."""
     failures = 0
     for a in assets:
         path = REPO / a["path"]
@@ -69,14 +89,9 @@ def check(assets: list[dict]) -> int:
         verified = "" if a.get("version_verified") else "  (version unverified)"
         print(f"  ok       {a['name']:20s} {a['version']:10s} {size_mb:5.2f} MB{verified}")
 
-        lic = a.get("license")
-        if lic and not (REPO / lic).exists():
-            print(f"           WARNING declared licence file is missing: {lic}")
-        elif not lic:
-            # Not a failure: a missing licence file does not break the build.
-            # It is still a real gap for a redistributed third-party asset, so
-            # it is said out loud on every run rather than filed and forgotten.
-            print(f"           WARNING no licence vendored alongside {a['name']}")
+        if problem := license_problem(a):
+            print(f"  LICENCE  {a['name']:20s} {problem}")
+            failures += 1
     return failures
 
 

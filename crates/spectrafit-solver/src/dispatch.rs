@@ -27,8 +27,8 @@ use spectrafit_graph::{check_points, evaluate_compiled, CompiledGraph};
 use spectrafit_types::{
     CoreError, FitGraphSpec, FitOptionsSpec, FitResultSpec, FitStatistics, JacobianMode,
     MeasurementSpec, ModelNodeSpec, ModelTypeStr, NoiseModel, NoiseModelKind, ObjectiveKind,
-    OdeSolveSpec, ParameterSpec, RegularisationSpec, SpecErrorKind, TerminationKind,
-    TerminationReason,
+    OdeSolveSpec, ParameterSpec, RegularisationSpec, ResultWarningSpec, SpecErrorKind,
+    TerminationKind, TerminationReason,
 };
 use spectrafit_varpro::Effort;
 
@@ -524,6 +524,7 @@ pub fn fit(
     // one restart and the one for a flat region.
     let kept = crate::resolution::applies(graph).then(|| datasets.clone());
     let measured = influence.then(|| datasets.clone());
+    let without_model = datasets_without_model(graph, datasets.len());
     let (mut result, extent) = fit_unchecked(graph, datasets, options)?;
     // A stationary budget stop keeps the standard errors of its derived
     // quantities. Not for `irls` or a fit with estimated noise scales: its weights
@@ -580,6 +581,8 @@ pub fn fit(
     if let Some(correlation) = correlation {
         correlation.report(&mut result);
     }
+    let without_model = ResultWarningSpec::datasets_without_model(&without_model);
+    result.warnings.extend(without_model);
     result.operators = spectrafit_graph::operator_runs(graph);
     result.ode_solves = ode_solves(graph);
     result.diagnostics_unavailable = result.unavailable_statistics();
@@ -591,6 +594,16 @@ pub fn fit(
         );
     }
     Ok(result.named())
+}
+
+/// The indices of the datasets, out of `n_datasets`, that no node of `graph` describes. A node without a
+/// `dataset_index` describes all of them.
+fn datasets_without_model(graph: &FitGraphSpec, n_datasets: usize) -> Vec<usize> {
+    let described = |dataset: usize| {
+        let mut nodes = graph.nodes.iter().map(|node| node.dataset_index);
+        nodes.any(|index| index.is_none_or(|index| index == dataset))
+    };
+    (0..n_datasets).filter(|&d| !described(d)).collect()
 }
 
 /// The solver and the tolerances of every `kinetic_ode` node, as the engine reads them.
@@ -1174,6 +1187,7 @@ fn solve_lm_family(
             y_all: &y_all,
             robust,
             noise,
+            tolerance: options.effective_tolerance(),
         },
         init_fit,
     )?;
@@ -1866,7 +1880,7 @@ fn run_varpro_guarded(
     effort: &mut Option<Effort>,
 ) -> Result<FitResultSpec, CoreError> {
     let result = solve_varpro_path(graph, datasets, noise, options, effort)?;
-    let result = finalize_varpro_result(graph, datasets, noise, options.ridge, result);
+    let result = finalize_varpro_result(graph, datasets, noise, options, result);
     Ok(result)
 }
 
@@ -1893,9 +1907,10 @@ fn finalize_varpro_result(
     graph: &FitGraphSpec,
     datasets: &[MeasurementSpec],
     noise: &NoiseModel,
-    ridge: Option<f64>,
+    options: &FitOptionsSpec,
     mut result: FitResultSpec,
 ) -> FitResultSpec {
+    let (ridge, tolerance) = (options.ridge, options.effective_tolerance());
     let x_all: Vec<f64> = datasets.iter().flat_map(point_major_x).collect();
     let y_all: Vec<f64> = datasets
         .iter()
@@ -1926,8 +1941,8 @@ fn finalize_varpro_result(
                 datasets,
                 noise,
                 &mut result,
-                &x_all,
                 &held,
+                tolerance,
             );
             let covariance = estimate.as_ref().and_then(postfit::covariance_rows);
             result.numerical_rank = postfit::rank_of(estimate.as_ref());
@@ -4064,7 +4079,7 @@ mod tests {
             &graph,
             &datasets,
             &NoiseModel::of(&datasets),
-            None,
+            &FitOptionsSpec::default(),
             at_optimum.clone(),
         );
         assert!(good.success, "{}", good.message);
@@ -4074,7 +4089,13 @@ mod tests {
         let stalled = |mut result: FitResultSpec| {
             result.success = false;
             result.message = "no_improvement_possible".to_string();
-            finalize_varpro_result(&graph, &datasets, &NoiseModel::of(&datasets), None, result)
+            finalize_varpro_result(
+                &graph,
+                &datasets,
+                &NoiseModel::of(&datasets),
+                &FitOptionsSpec::default(),
+                result,
+            )
         };
         let good = stalled(at_optimum.clone());
         assert!(good.success, "the end point is a minimum: {}", good.message);
@@ -4094,8 +4115,13 @@ mod tests {
         moved.best_fit = evaluate_compiled(&cg, &flat, &x).expect("eval");
         moved.residuals = y.iter().zip(&moved.best_fit).map(|(a, b)| a - b).collect();
         assert!(!stalled(moved.clone()).success, "no minimum, no success");
-        let bad =
-            finalize_varpro_result(&graph, &datasets, &NoiseModel::of(&datasets), None, moved);
+        let bad = finalize_varpro_result(
+            &graph,
+            &datasets,
+            &NoiseModel::of(&datasets),
+            &FitOptionsSpec::default(),
+            moved,
+        );
         assert!(!bad.success, "a non-stationary end point must not succeed");
         let record = bad.stationarity.expect("record");
         assert!(!record.stationary, "{record:?}");

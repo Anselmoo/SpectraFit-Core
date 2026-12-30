@@ -125,7 +125,7 @@ _SERIAL = re.compile(
 _PACKAGE_START = "[[package]]\n"
 
 # ``/u/`` is only three bytes, and machine code holds them by chance: the distance of a call was
-# ``/U\``. So the start of a name has to follow, four characters long.
+# ``/U\``. So four characters of a path have to follow.
 _PRIVATE_PATH = re.compile(
     r"(?i)[a-z]:/+(?:users|a)/|/(?:home|users|root|builds|mnt|srv|var/folders|__w|data|scratch|tmp)/"
     r"|/u/(?=[a-z0-9._/-]{4})",

@@ -9,7 +9,7 @@
 
 [project]
 name = "spectrafit-core"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 description = "High-performance numerical fitting framework: Rust kernel + Pydantic schemas"
 readme = "README.md"
 # The code of the project is MIT; the rest is for what is ported or linked in (THIRD_PARTY_NOTICES).
@@ -730,5 +730,5 @@ convention = "google"
 [tool.spectrafit]
 next_version = "0.2.0"
 # The pre-release that comes next, and the base of the uploads to TestPyPI. Move it on
-# right after each release: once v0.2.0a1 is tagged, it has to be 0.2.0a2.
-next_prerelease = "0.2.0a1"
+# right after each release: once v0.2.0a2 is tagged, it has to be 0.2.0a3.
+next_prerelease = "0.2.0a2"

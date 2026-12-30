@@ -22,7 +22,6 @@ The kinds:
 * ``archive``: a packed file inside the export, which is not looked into;
 * ``identity``: the author or committer of a commit is not the one of the settings;
 * ``unlisted``, ``unapproved``: the file is not on the list, or the owner has not approved it yet;
-* ``changed``: the owner has approved the file with another content;
 * ``private-file``: the export holds one of the two files of this check;
 * ``allowance``: a file has another number of findings of a kind than the settings allow, or the same
   number with another content. The allowance does not count then, so its findings are reported too.
@@ -53,11 +52,13 @@ pattern ends before the private part does: it finds the start of a home path or 
 key, and other content could follow. ``scripts/publish_approval.py exceptions`` prints the entries.
 
 :data:`LIST_FILE` has one path per line. Those above the line :data:`NEW_MARKER` are approved, each
-with the SHA-256 of the content that the owner has approved; those below it are new. The owner
-approves with ``scripts/publish_approval.py``. A later content is a finding of the kind ``changed``.
+with the SHA-256 of the content that the owner has looked at; those below it are new. The owner
+approves with ``scripts/publish_approval.py``. An approval is for the file: a later content passes
+when this check finds nothing in it, and the SHA-256 only tells the review what changed since.
 
-The check is a search by pattern, and no pattern finds every log or every secret. What holds in the
-end is that the owner looks at the difference before each approval. The check does not recognise:
+The check is a search by pattern, and no pattern finds every log or every secret. The owner looks at
+a file when it becomes public and when something is found in it. In a file that is public already,
+nobody has to look at what the check does not recognise:
 
 * names of persons, unpublished results in prose, text in pictures, and encoded content such as
   Base64;
@@ -110,13 +111,13 @@ NEW_MARKER = "# NEW, NOT APPROVED:"
 LIST_HEAD = f"""\
 # Files that may be published. PRIVATE: this list is never published itself.
 # Above the line "{NEW_MARKER.removeprefix("# ")}" are the files the owner has approved, each with the
-# SHA-256 of the approved content. A file that is not there, or has another content, stops the publish.
-# See what waits:  python3 scripts/publish_approval.py review --diff | less
+# SHA-256 of the content that was looked at. A file that is not there stops the publish. Another content
+# passes if scripts/check_export.py finds nothing in it.
+# See what waits:  python3 scripts/publish_approval.py review
 # Approve it:      python3 scripts/publish_approval.py approve COMMIT
 #                  Only the owner runs this, by hand, after looking.
 # New files:       python3 scripts/publish_exclusions.py --update-list   (approves nothing)
-# The check for logs and secrets knows forms, not meaning. It does not find every one: what holds in
-# the end is the owner's look at the difference before each approval.
+# The check for logs and secrets knows forms, not meaning, and does not find every one.
 """
 """The first lines of the list, for its reader."""
 
@@ -354,7 +355,7 @@ class FileList(NamedTuple):
     """The content of :data:`LIST_FILE`.
 
     Attributes:
-        approved (dict[str, str]): The SHA-256 of the approved content by path.
+        approved (dict[str, str]): The SHA-256 of the content that was looked at, by path.
         new (frozenset[str]): The paths that wait for approval.
         commit (str | None): The commit from which the approved content was taken.
     """
@@ -791,6 +792,11 @@ def _in_file(path: str, data: bytes, settings: Settings) -> list[_Match]:
     return found
 
 
+def places(path: str, data: bytes, settings: Settings) -> list[tuple[str, int]]:
+    """Give kind and line of everything found in a file, allowed or not; line 0 is the whole file."""
+    return sorted({(match.kind, match.line) for match in _in_file(path, data, settings)})
+
+
 def shown_path(path: str, settings: Settings) -> str:
     """Give a path for the output, with ``***`` for each private part that is not allowed.
 
@@ -866,18 +872,16 @@ def check(
             Finding(kind, shown, line) for kind, line, _ in matches if (kind, path) not in held
         }
         if listed is not None and not package:
-            findings |= _not_approved(path, shown, files[path], listed)
+            findings |= _not_approved(path, shown, listed)
     return sorted(findings)
 
 
-def _not_approved(path: str, shown: str, data: bytes, listed: FileList) -> set[Finding]:
-    """Compare a file with the list; empty if the owner has approved it with this content."""
+def _not_approved(path: str, shown: str, listed: FileList) -> set[Finding]:
+    """Look for a file on the list; empty if the owner has approved it, with whatever content."""
     if path in listed.new:
         return {Finding("unapproved", shown, 0)}
     if path not in listed.approved:
         return {Finding("unlisted", shown, 0)}
-    if listed.approved[path] != digest(data):
-        return {Finding("changed", shown, 0, "since the approval")}
     return set()
 
 

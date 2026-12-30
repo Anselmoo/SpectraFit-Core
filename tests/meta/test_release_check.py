@@ -565,3 +565,56 @@ def test_an_answer_that_is_no_environment_is_refused(
 ) -> None:
     environment(200, ["other"])
     assert release.main(["approval", "pypi"]) == 1
+
+
+# --- the pipeline on GitLab ------------------------------------------------------
+
+_COMMIT = "c" * 40
+_BOT_ID = 334580965
+
+
+def _status(
+    state: str = "success",
+    creator: int = _BOT_ID,
+    name: str = "gitlab/full-pipeline",
+) -> dict:
+    return {"state": state, "context": name, "creator": {"id": creator}}
+
+
+@pytest.mark.parametrize(
+    ("status", "answer", "good"),
+    [
+        (200, [_status()], True),
+        (200, [_status(name="other", state="failure"), _status(), _status("failure")], True),
+        (200, [], False),
+        (200, [_status(name="other")], False),
+        (200, [_status("pending")], False),
+        (200, [_status("failure"), _status()], False),
+        (200, [_status(creator=1)], False),
+        (200, [_status(creator=1), _status()], False),
+        (200, [{**_status(), "creator": None}], False),
+        (200, {"message": "other"}, False),
+        (200, None, False),
+        (403, [_status()], False),
+        (404, [_status()], False),
+    ],
+)
+def test_only_the_newest_status_from_the_sync_counts(
+    environment: Callable[[int, object], list[str]],
+    status: int,
+    answer: object,
+    good: bool,
+) -> None:
+    asked = environment(status, answer)
+    assert (release.main(["pipeline", _COMMIT]) == 0) is good
+    assert asked == [f"/repos/owner/project/commits/{_COMMIT}/statuses?per_page=100 Bearer made-up"]
+
+
+@pytest.mark.parametrize("commit", ["", "main", "c" * 39, "c" * 41, "C" * 40, "../" + "c" * 40])
+def test_only_a_full_hash_is_asked_for(
+    environment: Callable[[int, object], list[str]],
+    commit: str,
+) -> None:
+    asked = environment(200, [_status()])
+    assert release.main(["pipeline", commit]) == 1
+    assert not asked

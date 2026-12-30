@@ -96,7 +96,7 @@ An envelope that cannot be used raises `SpecError` before the graph is compiled.
 Then the payload is checked like a bare one. The line and column of a `ParseError` count from the start of the payload.
 
 `WireEnvelope[...]` in Python accepts the hash of its own version only. Payloads of older schemas are for the engine,
-which brings them to its own schema where it knows how. So far there is no older schema with an envelope.
+which brings them to its own schema where it knows how. So far that is the result of 0.2.0-alpha.1, which is valid as it is.
 
 ## The schemas and their hashes
 

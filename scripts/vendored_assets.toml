@@ -17,7 +17,8 @@
 #   1. download it from the pinned `url`
 #   2. `uv run python scripts/check_vendored_assets.py --update` to rewrite the
 #      hashes from what is now on disk
-#   3. review the diff — an unexpected hash change is the whole point of this file
+#   3. for an asset with `bundles`: `uv run python scripts/bundled_licenses.py <name>`
+#   4. review the diff — an unexpected hash change is the whole point of this file
 #
 # `--check-upstream` re-fetches each pinned URL and compares. It is opt-in and
 # never runs in the default check, so CI does not depend on npm being reachable
@@ -31,6 +32,9 @@ url = "https://unpkg.com/mermaid@11.16.1/dist/mermaid.min.js"
 path = "docs/javascripts/mermaid.min.js"
 sha256 = "18327bef70d96fb505fe7287d9f6a7362ebf07ff6576ddfaffb1a06f3e1a2954"
 license = "docs/javascripts/mermaid.LICENSE"
+# The script holds other libraries. `scripts/bundled_licenses.py` writes their licences
+# into the file above; run it after an upgrade. It finds them in the source map, except for those named here.
+bundles = ["@mermaid-js/parser 1.2.0"]
 # Vendored specifically to stop the docs executing an UNPINNED major: Zensical's
 # bundle fetched `unpkg.com/mermaid@11` at page load, so every reader ran
 # whatever upstream had published that day. Vendoring also enables the
@@ -154,16 +158,18 @@ path = "docs/fonts/ibm-plex-sans-700.woff2"
 sha256 = "0ee7512b5d3b040fe7c0b874df0965b357777d3929f627dfea202ff63834d05d"
 license = "docs/fonts/OFL-ibm-plex-sans.txt"
 
-# JetBrains Mono: a LOCAL DERIVATIVE, like `katex-css` above. The variable TTF of
-# `ofl/jetbrainsmono/` in the `google/fonts` GitHub repository was instanced to
-# static weights and converted to woff2; the revision was not recorded, so there
-# is no upstream file to compare with. The license reserves no font name.
+# JetBrains Mono: a LOCAL DERIVATIVE, like `katex-css` above. The variable TTF of version 2.211,
+# https://raw.githubusercontent.com/google/fonts/2e05c1cf00a6e4f40a4b931600a90881c26e15cd/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf
+# (SHA-256 48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda), was instanced to
+# static weights and converted to woff2. fontTools makes the same outlines, metrics, characters and
+# features from it for all four weights; only the time stamp, the checksum and the woff2 flag in `head`
+# differ, so no hash of upstream can match. The license reserves no font name.
 # `web/src/style/fonts/` holds the same bytes.
 
 [[asset]]
 name = "jetbrains-mono-400"
-version = "unknown"
-version_verified = false         # no static woff2 exists upstream to compare against — see the comment above
+version = "2.211"
+version_verified = true          # instanced again from the file above and compared table by table, 2026-12-28
 modified = true                  # instanced (variable TTF -> static weight) + converted to woff2, not a copy
 path = "docs/fonts/jetbrains-mono-400.woff2"
 sha256 = "87ba948def76b8c765cfe0ae67dc8f6b7556e4e04c7b0afa04d37e68f15db2da"
@@ -171,8 +177,8 @@ license = "docs/fonts/OFL-jetbrains-mono.txt"
 
 [[asset]]
 name = "jetbrains-mono-500"
-version = "unknown"
-version_verified = false
+version = "2.211"
+version_verified = true
 modified = true
 path = "docs/fonts/jetbrains-mono-500.woff2"
 sha256 = "e16dc43ab2df25fad69b856ec32479f5bb8ae3634e56be6a987f6f77b8c20380"
@@ -180,8 +186,8 @@ license = "docs/fonts/OFL-jetbrains-mono.txt"
 
 [[asset]]
 name = "jetbrains-mono-600"
-version = "unknown"
-version_verified = false
+version = "2.211"
+version_verified = true
 modified = true
 path = "docs/fonts/jetbrains-mono-600.woff2"
 sha256 = "41ba1ac4abc5d8cbdfa0b152a2ae56041a75ad58374149421c1db11144008ed0"
@@ -189,8 +195,8 @@ license = "docs/fonts/OFL-jetbrains-mono.txt"
 
 [[asset]]
 name = "jetbrains-mono-700"
-version = "unknown"
-version_verified = false
+version = "2.211"
+version_verified = true
 modified = true
 path = "docs/fonts/jetbrains-mono-700.woff2"
 sha256 = "44f7fca4746a093e21386bb0c59c094784e53428bea9cf97829cac33a9d52ca5"

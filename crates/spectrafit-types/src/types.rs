@@ -1778,6 +1778,11 @@ pub enum ResultWarningKind {
     /// the standard errors with it. The fit is refused above 1e12. The warning names no
     /// parameter, and `success` does not depend on it.
     NoiseIllConditioned,
+    /// At least one dataset of a joint fit has no model: every node states another one in its `dataset_index`. The
+    /// curve there is 0, so the points tell nothing about any parameter and still count in the statistics. The message
+    /// names the datasets by their index in the request. The warning names no parameter, and
+    /// `success` does not depend on it.
+    DatasetWithoutModel,
 }
 
 /// A typed warning about a fit result.
@@ -1802,6 +1807,27 @@ impl ResultWarningSpec {
         ((n_points as i64) - (n_free as i64) < 1).then(|| Self {
             kind: ResultWarningKind::DofClamped,
             message: format!("dof clamped to 1: {n_points} points used, {n_free} free parameters"),
+            parameters: Vec::new(),
+        })
+    }
+
+    /// The warning for datasets that no node of the graph describes, naming them by `indices`, or `None`
+    /// when there is none.
+    #[must_use]
+    pub fn datasets_without_model(indices: &[usize]) -> Option<Self> {
+        let (datasets, verb) = match indices.len() {
+            0 => return None,
+            1 => ("dataset", "has"),
+            _ => ("datasets", "have"),
+        };
+        let named: Vec<String> = indices.iter().map(usize::to_string).collect();
+        Some(Self {
+            kind: ResultWarningKind::DatasetWithoutModel,
+            message: format!(
+                "{datasets} {} {verb} no model: every node is for another dataset, so the curve there is 0 and \
+                 the points still count in the statistics",
+                named.join(", ")
+            ),
             parameters: Vec::new(),
         })
     }
@@ -2442,7 +2468,8 @@ pub struct FitResultSpec {
     #[serde(default)]
     pub residual_variance: Option<f64>,
     /// Coefficient of determination R² ∈ [−∞, 1], `1 − rss/Σ(y − ȳ)²` with
-    /// and without `sigma`; NaN (`null`) when not finite, as `rss`.
+    /// and without `sigma`; NaN (`null`) when not finite, as `rss`. For data that
+    /// are constant to rounding it is 1 when the curve meets them to rounding and 0 otherwise.
     #[serde(deserialize_with = "deser_stat")]
     pub r_squared: f64,
     /// Degrees of freedom `n_points_used − n_free`, clamped to a minimum of 1

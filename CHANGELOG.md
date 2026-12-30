@@ -24,7 +24,40 @@ This project follows repository release policy enforced by `repo-release-tools`.
 
 ## [Unreleased]
 
-## [0.2.0-alpha.1] - 2026-12-30
+## [0.2.0-alpha.2] - 2026-12-30
+### Added
+
+- **A warning for a dataset that no node describes.** In a joint fit where every node has a `dataset_index`, a dataset without a node is
+  compared with a curve of 0. The result now says so with the warning `dataset_without_model`, which names the datasets by their index. 0.2.0a1 cannot
+  read a stored result that carries this warning. The engine opens an envelope with a result of 0.2.0a1; `WireEnvelope` in Python takes only
+  the schema of its own version, as before, and refuses it. A result stored without an envelope can be read as it is.
+
+- **The licences of the libraries inside the diagram script of the documentation.** `mermaid.LICENSE` now holds the texts of all 73 packages in the vendored
+  mermaid, taken from the npm packages of exactly these versions by `scripts/bundled_licenses.py`. A vendored file without a licence, or with the list of another script,
+  now fails `scripts/check_vendored_assets.py` instead of giving a warning.
+- **The licences in the benchmark report.** The single-file `report.html` carries the licence texts of React, d3, KaTeX, Observable Plot and its fonts at its end. The
+  build stops when one is missing.
+- **A release needs the full pipeline.** An urgent repair can reach GitHub before the pipeline on GitLab has ended. A tag on such a commit now stops
+  before anything is built, until that pipeline has passed. The release guide has a section on it.
+- **A changed file that is public already needs no new approval.** It passes when the check for private content finds nothing in it. The owner still approves a file that
+  becomes public for the first time, and a changed file for which the check has an exception that no longer holds. What the check cannot recognise, such as an unpublished result in prose or
+  the text in a picture, is no longer looked at in a changed file.
+- **The review of the published files is a page.** `scripts/publish_approval.py review` writes one HTML file and opens it: the decisions come first with the
+  place marked, then the changed files by topic. `approve COMMIT` renews the exceptions that were shown there too.
+- **The packages are compared with the commit in every pull request that changes them.** This ran only at a tag, so a difference that the comparison
+  did not know stopped the release. The packages also carry the time of the commit now, and the engine is compiled once from the sdist.
+
+### Fixed
+
+- **`r_squared` of constant data has a meaning.** If every `y` had the same value, it compared rounding errors and could be 1 for a wrong curve or about
+  $-10^{29}$. It is now 1 when the curve meets the data within the `tolerance` of the fit and 0 otherwise; data of zeros are met only by a curve that is exactly 0. A fit whose peak vanished on such data
+  is `degenerate_fit` for every value of the data but 0, if the position or the width of the peak was free. The distance is the root mean square of the
+  residuals relative to the data, never more than $10^{-6}$, however loose the `tolerance`. The values of all other data are unchanged.
+- **The documentation judges a benchmark only if it was made with the version shown.** The pages of 0.2.0a1 said "Accuracy check failed", because they
+  held a run of 0.1.3 against the known failures of 0.2.0a1. The run also passes its results for NIST StRD and the error bars on now.
+- **The end of a benchmark run names known failures apart from regressions.** It called both "backend regressions", also when the gate counted none.
+
+## [0.2.0-alpha.1] - 2026-12-29
 ### Added
 
 - **The home page says in one line what the package is written in**: "Runs in Rust · Used from Python".
@@ -1538,7 +1571,7 @@ This project follows repository release policy enforced by `repo-release-tools`.
   from git or with another worktree inside. Ignored files do not count.
   A worktree whose disk is away is no longer forgotten.
 - **The comparison of a package with its commit no longer takes machine code for a path.** The bytes of a call in the Linux wheel read as `/U\`, and
-  `scripts/dist_compare.py` refused the wheel as if it held the path of a home folder. For `/u/`, its shortest pattern, four more characters of a name have to follow now.
+  `scripts/dist_compare.py` refused the wheel as if it held the path of a home folder. For `/u/`, its shortest pattern, four more characters of a path have to follow now.
 - **The check of the packages before an upload uses the versions of `twine` and `packaging` that the upload itself uses.** It took the newest
   ones, which can accept metadata that the upload then refuses, after the tag is set. A test ties both to the pinned upload action.
   Warnings of `twine` stop the build as well.
@@ -2512,7 +2545,7 @@ This project follows repository release policy enforced by `repo-release-tools`.
   "first public release" instead of "public sneak preview" (also in the docs
   site announce banner; both rrt patterns in `pyproject.toml` follow), and a
   *Contributing* section that welcomes issues
-  and pull requests on GitHub and names the MPCDF GitLab as the second, synced
+  and pull requests on GitHub and names the GitLab of the institute as the second, synced
   home. The mirror notice and two bits of internal jargon are gone.
 - **Renovate replaces Dependabot, including the GitLab CI image.**
   `.github/renovate.json` covers cargo, npm, `uv.lock`, GitHub Actions (kept

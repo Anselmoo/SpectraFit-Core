@@ -22,8 +22,8 @@ tags:
 
 !!! note "This documentation describes an alpha"
     `pip install spectrafit-core` gives the stable version 0.1.3; its documentation is at tag
-    [v0.1.3](https://github.com/Anselmoo/SpectraFit-Core/tree/v0.1.3). This page describes 0.2.0a1, an alpha for
-    testing. It is installed by its exact version: `pip install spectrafit-core==0.2.0a1`. With `--pre`, `pip` takes the
+    [v0.1.3](https://github.com/Anselmoo/SpectraFit-Core/tree/v0.1.3). This page describes 0.2.0a2, an alpha for
+    testing. It is installed by its exact version: `pip install spectrafit-core==0.2.0a2`. With `--pre`, `pip` takes the
     newest version, pre-releases included, and does the same for the dependencies.
 
 ## What is this?
@@ -83,7 +83,7 @@ To cite the exact version of the software you used, cite its Zenodo archive:
 - **Author:** Anselm W. Hahn
   ([ORCID: 0000-0003-4543-4833](https://orcid.org/0000-0003-4543-4833))
 - **Type:** software
-- **Version:** stable 0.1.3, released 2026-11-16 (first release 0.1.0, 2026-09-29); 0.2.0a1 is an alpha for testing
+- **Version:** stable 0.1.3, released 2026-11-16 (first release 0.1.0, 2026-09-29); 0.2.0a2 is an alpha for testing
 - **DOI:** [10.5281/zenodo.23043544](https://doi.org/10.5281/zenodo.23043544)
   (concept DOI: always resolves to the latest archived version)
 - **License:** MIT

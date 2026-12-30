@@ -214,7 +214,7 @@ for index, (data, piece) in enumerate(zip(datasets, result.dataset_slices, stric
 ```
 
 If one is far lower than the others, fit that dataset alone, or fit all again with `solver="varpro"` or from other start values. A dataset
-that no node describes shows here too: it is compared with a curve of 0, and no warning says so.
+that no node describes shows here too: it is compared with a curve of 0, and the result warns `dataset_without_model`.
 
 `piece.best_fit` is the curve of a dataset at its points. For another grid name the dataset:
 

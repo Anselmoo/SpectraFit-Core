@@ -737,7 +737,10 @@ fn a_scale_that_cannot_be_computed_withholds_the_errors() {
             let kinds: Vec<_> = r.warnings.iter().map(|w| w.kind).collect();
             assert_eq!(
                 kinds,
-                [ResultWarningKind::CovarianceIllConditioned],
+                [
+                    ResultWarningKind::CovarianceIllConditioned,
+                    ResultWarningKind::DatasetWithoutModel
+                ],
                 "{solver}"
             );
         }

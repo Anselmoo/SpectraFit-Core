@@ -7,10 +7,9 @@
 #
 # build:report_html:bundle (50-build.yml) is an optional need so
 # artifacts/report.html is downloaded when this pipeline produced one.
-# build:report_html:bundle runs on the SAME .rules_full_only cadence as
-# build:report_html itself (every MR, every push to $CI_DEFAULT_BRANCH, every
-# tag), so a fresh report.html is normally available whenever `pages` also
-# runs. One known gap remains: build:report_html's correctness gate failing
+# build:report_html:bundle runs on the SAME .rules_benchmark cadence as
+# build:report_html itself (every push to $CI_DEFAULT_BRANCH, every tag), so a
+# fresh report.html is normally available whenever `pages` also runs. One known gap remains: build:report_html's correctness gate failing
 # upstream skips build:report_html:bundle via `needs:`. GitLab Pages deploys
 # replace the ENTIRE published `public/` tree on every deploy (no incremental
 # merge). That has two consequences. `pages` runs on $CI_DEFAULT_BRANCH only: a

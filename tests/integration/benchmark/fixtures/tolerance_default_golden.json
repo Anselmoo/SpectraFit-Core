@@ -1740,6 +1740,6 @@
   "numpy": "2.5.5",
   "optimistix": "0.1.0",
   "scipy": "1.18.1",
-  "spectrafit-core": "0.2.0a1"
+  "spectrafit-core": "0.2.0a2"
  }
 }

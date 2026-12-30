@@ -16,7 +16,7 @@ A fit reports numbers such as `reduced_chi2`, `aic` and a standard error for eac
 | `reduced_chi2` | with given errors: how large the residuals are, measured in these errors | without `sigma` it is the variance of the noise, in the units of `y` squared |
 | `stderr` | how far the parameter would scatter if you measured again | `None` where the data do not determine it, and on a bound |
 | `aic`, `bic` | which of several plausible models fits the same data better; lower is better | only for the same data and the same `noise_model` |
-| `r_squared` | the share of the scatter of `y` that the curve explains | a high value does not prove the model, and for constant `y` it has no meaning |
+| `r_squared` | the share of the scatter of `y` that the curve explains | a high value does not prove the model; for constant `y` it is 1 when the curve meets the data and 0 otherwise |
 
 They depend on what you told the fit about the noise. The result names the case in `noise_model`:
 
@@ -162,7 +162,7 @@ $$
 R^2 = 1 - \mathrm{rss} \Big/ \sum_i (y_i - \bar{y})^2
 $$
 
-For constant `y` `r_squared` has no meaning: it can be 1, somewhat less, or a very large negative number, also for a wrong curve. A statistic that is not finite is `NaN` (`null` in JSON).
+For `y` that is constant to rounding, `r_squared` is 1 when the curve meets the data within the `tolerance` of the fit, at most $10^{-6}$ relative to the data, and 0 for every other curve. A statistic that is not finite is `NaN` (`null` in JSON).
 
 ### Covariance and standard errors
 
