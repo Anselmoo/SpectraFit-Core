@@ -1,17 +1,12 @@
-"""Structure checks for the GitHub CI and Claude review workflows.
+"""Structure checks for the GitHub CI and the review workflow.
 
-Two failures these pin, both found on the public mirror:
-
-* the CI tested Linux/CPython 3.13 only, while the classifiers promise macOS,
-  Windows and ``requires-python >=3.13`` (so 3.14) -- ``test-matrix`` covers
-  the rest;
-* the Claude review workflow ran, billed and posted nothing, because in
-  ``prompt:`` mode the action denies ``gh pr comment`` unless ``claude_args``
-  allows it.
+The CI once tested Linux/CPython 3.13 only, while the classifiers promise macOS, Windows and
+``requires-python >=3.13`` (so 3.14) -- ``test-matrix`` covers the rest.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -52,73 +47,60 @@ def test_no_workflow_step_or_job_runs_on_cancel() -> None:
     assert not offenders, f"use !cancelled() instead of always(): {offenders}"
 
 
-def test_reviews_run_on_sonnet_never_opus() -> None:
-    """Policy: Claude reviews use Sonnet (or Haiku), never Opus."""
-    jobs = _load("claude-code-review.yml")["jobs"]
-    (step,) = [
-        s for s in jobs["claude-report-run"]["steps"] if "claude-code-action" in s.get("uses", "")
-    ]
-    args = step["with"]["claude_args"]
-    assert "--model claude-sonnet-5" in args
-    assert "opus" not in args.lower()
+def _review() -> tuple[dict, dict]:
+    """The review job and its step that runs the action."""
+    job = _load("review.yml")["jobs"]["review"]
+    (step,) = [s for s in job["steps"] if s["uses"].startswith("Anselmoo/pr-review-gate@")]
+    return job, step
 
 
-def test_exactly_one_claude_review_per_pr() -> None:
-    """One review, one sticky comment: a second reviewer saw the first one's
-    comment as "already reviewed", stopped, and billed for nothing (PR #11)."""
-    text = (_WORKFLOWS / "claude-code-review.yml").read_text()
-    assert text.count("anthropics/claude-code-action@") == 1
-    assert "plugins:" not in text
+def test_exactly_one_workflow_reviews_a_pull_request() -> None:
+    """Two reviewers bill twice, and one can take the comment of the other for its own."""
+    texts = {path.name: path.read_text(encoding="utf-8") for path in _WORKFLOWS.glob("*.yml")}
+    assert [name for name, text in texts.items() if "pr-review-gate@" in text] == ["review.yml"]
+    assert [
+        name
+        for name, text in texts.items()
+        if "claude-code-action@" in text and re.search(r"(?m)^  pull_request:", text)
+    ] == []
 
 
-def test_review_gate_is_always_reported_and_overridable() -> None:
-    """`claude-review-gate` is a required status: every PR path must set it."""
-    workflow = _load("claude-code-review.yml")
-    jobs = workflow["jobs"]
-    text = (_WORKFLOWS / "claude-code-review.yml").read_text()
-    assert text.count("claude-review-gate") >= 4
-    assert "statuses" in jobs["claude-report-run"]["permissions"]
-    skip_if = jobs["claude-review-gate-skip"]["if"]
-    assert "sync/gitlab" in skip_if
-    assert "dependabot[bot]" in skip_if
-    override = jobs["claude-override"]
-    assert "/claude-override" in override["if"]
-    assert "author_association" in override["if"]
-    # PyYAML (YAML 1.1) reads the unquoted `on:` key as True.
-    assert "issue_comment" in workflow[True]
+def test_the_review_searches_with_sonnet_and_opus_only_checks() -> None:
+    """Opus looks at serious findings, or at a whole pull request with the label for it."""
+    inputs = _review()[1]["with"]
+    assert "opus" not in inputs.get("model", "claude-sonnet-5-6")
+    assert inputs.get("second_opinion", "label") in {"label", "never"}
 
 
-def test_review_subagents_run_in_the_foreground() -> None:
-    """Headless runs end when Claude ends its turn; background subagents are lost."""
-    jobs = _load("claude-code-review.yml")["jobs"]
-    assert (jobs["claude-report-run"].get("env") or {}).get(
-        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
-    ) == "1"
+def test_the_review_signs_in_without_a_stored_key() -> None:
+    job, step = _review()
+    assert re.fullmatch(r"Anselmoo/pr-review-gate@[0-9a-f]{40}", step["uses"])
+    assert job["permissions"]["id-token"] == "write"
+    assert job["permissions"]["contents"] == "read"
+    inputs = step["with"]
+    assert not {"anthropic_api_key", "claude_code_oauth_token"} & inputs.keys()
+    identifiers = {name: value for name, value in inputs.items() if name.startswith("anthropic_")}
+    assert len(identifiers) == 4
+    for name, value in identifiers.items():
+        assert value == f"${{{{ secrets.{name.upper()} }}}}"
 
 
-def test_workflow_changing_prs_get_a_red_gate() -> None:
-    """Claude cannot run on a PR that edits the review workflow: red, not green."""
-    jobs = _load("claude-code-review.yml")["jobs"]
-    (post,) = [
-        s
-        for s in jobs["claude-report-run"]["steps"]
-        if s.get("name") == "Post review report and set the gate"
-    ]
-    script = post["run"]
-    not_run = script[script.index('CLAUDE_STEP_OUTCOME") == "success"') :]
-    not_run = not_run[: not_run.index("sys.exit(0)")]
-    assert 'gate("failure"' in not_run
-    assert "/claude-override" in not_run
+def test_the_review_skips_the_sync_and_the_update_bot_alike_in_both_places() -> None:
+    """The condition starts a run after a push for these authors only, the input lets them pass."""
+    job, step = _review()
+    listed = re.search(r"fromJSON\('(\[[^']*\])'\)", job["if"])
+    assert listed is not None
+    skipped = step["with"]["skip_authors"].split(",")
+    assert json.loads(listed[1]) == skipped
+    assert sorted(skipped) == ["renovate[bot]", "spectrafit-core-sync[bot]"]
 
 
-def test_status_descriptions_carry_no_emoji() -> None:
-    """GitHub rejects 4-byte Unicode in commit-status descriptions (HTTP 422)."""
-    import re
-
-    text = (_WORKFLOWS / "claude-code-review.yml").read_text()
-    for line in text.splitlines():
-        if "description=" in line or 'gate("' in line:
-            assert not re.search(r"[\U00010000-\U0010FFFF]", line), line.strip()
+def test_the_agent_that_reviews_exists() -> None:
+    """The action goes on without a missing agent and only mentions it in the comment."""
+    for line in _review()[1]["with"]["agents"].splitlines():
+        name = line.partition(":")[0].strip()
+        folder = _WORKFLOWS.parents[1] / ".claude" / "agents"
+        assert (folder / f"{name}.agent.md").is_file(), name
 
 
 def test_macos_job_runs_the_tests_of_the_exponential_backend() -> None:

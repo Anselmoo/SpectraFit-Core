@@ -79,6 +79,7 @@ PUBLISH_INCLUDE: tuple[str, ...] = (
     "codemeta.json",
     ".zenodo.json",
     "CONTRIBUTING.md",
+    "REVIEW.md",
     "CODE_OF_CONDUCT.md",
     "SECURITY.md",
     "LIMITATIONS.md",

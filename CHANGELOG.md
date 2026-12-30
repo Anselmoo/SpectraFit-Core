@@ -23,6 +23,10 @@ This project follows repository release policy enforced by `repo-release-tools`.
 > by entry.
 
 ## [Unreleased]
+### Changed
+
+- **Pull requests on GitHub are reviewed by [PR Review Gate](https://github.com/Anselmoo/pr-review-gate).** It reviews once when a pull request is ready and signs in without
+  a stored key. `REVIEW.md` holds the rules for the reviewer. The status `review-gate` replaces `claude-review-gate` and is not a required check.
 
 ## [0.2.0-alpha.2] - 2026-12-30
 ### Added

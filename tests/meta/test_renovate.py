@@ -1,11 +1,8 @@
-"""Renovate is the one update bot, and its PRs cannot become a review bypass.
+"""Renovate is the one update bot.
 
 * Renovate replaced Dependabot for every ecosystem, including the GitLab CI
   image: each ``ARG *_VERSION`` in ``.gitlab/docker/Dockerfile.ci`` carries a
   ``# renovate:`` annotation (``customManagers:dockerfileVersions``).
-* Bot PRs skip the paid Claude review only when the bot itself opened them
-  from a branch of this repository -- a fork branch named ``renovate/...``
-  must still be reviewed.
 """
 
 from __future__ import annotations
@@ -38,13 +35,6 @@ def test_every_image_version_arg_is_annotated_for_renovate() -> None:
     for i, line in enumerate(header):
         if re.match(r"ARG \w+_VERSION=", line):
             assert header[i - 1].startswith("# renovate: datasource="), f"unannotated: {line}"
-
-
-def test_bot_review_skip_requires_the_bot_author_and_a_same_repo_branch() -> None:
-    text = (_ROOT / ".github" / "workflows" / "claude-code-review.yml").read_text()
-    for bot in ("renovate[bot]", "dependabot[bot]"):
-        assert f"github.event.pull_request.user.login == '{bot}'" in text
-    assert text.count("github.event.pull_request.head.repo.full_name == github.repository") >= 3
 
 
 def test_sha_pinned_image_downloads_are_checked_on_github() -> None:

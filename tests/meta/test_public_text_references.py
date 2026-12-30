@@ -59,9 +59,6 @@ _OTHER_HASH = (".css", ".svg", ".tex")
 """Files in which ``#`` starts a colour or a macro argument; every other form is searched."""
 
 _ALLOWED: dict[str, set[str]] = {
-    # Public pull requests on GitHub.
-    ".github/workflows/claude-code-review.yml": {"#52"},
-    "tests/meta/test_ci_workflows.py": {"#11"},
     # Numbers in the model catalogue and in the name of a benchmark case.
     "python/oracles/models.py": {"#10"},
     "tests/audit/test_audit_saturation_marker.py": {"#10"},
