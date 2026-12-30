@@ -96,7 +96,7 @@ set -euo pipefail
 STAMP=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/stamp_dev_version.py
 OUT_DIR=${DEV_WHEEL_OUT:-target/dev-wheel}
 IMAGE=ghcr.io/pyo3/maturin:v1.17.0@sha256:6e723130120ea0835868c53a3f216dd9bc89c95a5c9a90a3cb9377a08b6613cc
-RUST_VERSION=1.100.1
+RUST_VERSION=1.101.0
 PYTHON_BIN=/opt/python/cp313-cp313/bin/python
 DOCKER=${DEV_WHEEL_DOCKER:-docker}
 REMOTE=${DEV_WHEEL_REMOTE:-gitlab}
